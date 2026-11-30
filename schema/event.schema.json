@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event",
+  "description": "Everything the UI needs to react to. Times are on the caller's clock.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "durationMs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "blinkNudge"
+        }
+      },
+      "required": [
+        "type",
+        "startedAt",
+        "durationMs"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "endsAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "warningStarted"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "startedAt",
+        "endsAt"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "type": {
+          "type": "string",
+          "const": "warningEnded"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "outcome"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "endsAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "strict": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "breakStarted"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "startedAt",
+        "endsAt",
+        "strict"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "type": {
+          "type": "string",
+          "const": "breakEnded"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "outcome"
+      ]
+    },
+    {
+      "description": "`until` is `None` for an indefinite pause.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "paused"
+        },
+        "until": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "resumed"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  ],
+  "$defs": {
+    "BreakKind": {
+      "type": "string",
+      "enum": [
+        "short",
+        "long"
+      ]
+    },
+    "Outcome": {
+      "description": "How a warning or break ended.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "skipped",
+            "snoozed"
+          ]
+        },
+        {
+          "description": "The break ran its full length (or the user was away for it).",
+          "type": "string",
+          "const": "completed"
+        },
+        {
+          "description": "The warning ended because its break started.",
+          "type": "string",
+          "const": "started"
+        },
+        {
+          "description": "Ended by a pause, by the user being away, or by another break replacing it.",
+          "type": "string",
+          "const": "cancelled"
+        }
+      ]
+    }
+  }
+}

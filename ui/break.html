@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blink break</title>
+  </head>
+  <body class="break">
+    <canvas id="glow"></canvas>
+    <main class="content">
+      <h1 id="title">Eye break</h1>
+      <p class="message" id="message"></p>
+      <div class="countdown" id="countdown">0:20</div>
+      <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+      <div class="actions" id="actions">
+        <button id="snooze" type="button">Snooze</button>
+        <button id="skip" type="button">Skip</button>
+      </div>
+      <div class="error" id="error"></div>
+    </main>
+    <script type="module" src="/src/break.ts"></script>
+  </body>
+</html>

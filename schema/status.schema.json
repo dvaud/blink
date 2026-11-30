@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Status",
+  "type": "object",
+  "properties": {
+    "current": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CurrentPhase"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nextBlinkInMs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "nextBreak": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Upcoming"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pausedUntil": {
+      "description": "Set while paused; `None` with state `paused` means paused until resumed.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "state": {
+      "$ref": "#/$defs/State"
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "$defs": {
+    "BreakKind": {
+      "type": "string",
+      "enum": [
+        "short",
+        "long"
+      ]
+    },
+    "CurrentPhase": {
+      "description": "The warning or break in progress, if any.",
+      "type": "object",
+      "properties": {
+        "endsAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseKind"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "strict": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "phase",
+        "kind",
+        "startedAt",
+        "endsAt",
+        "strict"
+      ]
+    },
+    "PhaseKind": {
+      "type": "string",
+      "enum": [
+        "warning",
+        "break"
+      ]
+    },
+    "State": {
+      "description": "The overall state, as shown in the tray.",
+      "type": "string",
+      "enum": [
+        "working",
+        "idle",
+        "busy",
+        "paused",
+        "warning",
+        "onBreak"
+      ]
+    },
+    "Upcoming": {
+      "type": "object",
+      "properties": {
+        "inMs": {
+          "description": "Active time left until the break is due.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/BreakKind"
+        }
+      },
+      "required": [
+        "kind",
+        "inMs"
+      ]
+    }
+  }
+}

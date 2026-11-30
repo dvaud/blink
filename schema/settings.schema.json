@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings",
+  "type": "object",
+  "properties": {
+    "blink": {
+      "description": "Short, click-through nudges to blink.",
+      "$ref": "#/$defs/ReminderSettings",
+      "default": {
+        "durationSecs": 3,
+        "enabled": true,
+        "intervalSecs": 300
+      }
+    },
+    "launchAtLogin": {
+      "type": "boolean",
+      "default": false
+    },
+    "longBreak": {
+      "description": "Longer breaks to get up and move.",
+      "$ref": "#/$defs/ReminderSettings",
+      "default": {
+        "durationSecs": 300,
+        "enabled": true,
+        "intervalSecs": 3600
+      }
+    },
+    "preBreakWarningSecs": {
+      "description": "Seconds of warning before a break starts (0 starts breaks without warning).",
+      "type": "integer",
+      "format": "uint32",
+      "default": 10,
+      "minimum": 0
+    },
+    "shortBreak": {
+      "description": "Eye breaks (20-20-20 rule by default).",
+      "$ref": "#/$defs/ReminderSettings",
+      "default": {
+        "durationSecs": 20,
+        "enabled": true,
+        "intervalSecs": 1200
+      }
+    },
+    "smartPause": {
+      "$ref": "#/$defs/SmartPause",
+      "default": {
+        "callsEnabled": true,
+        "fullscreenEnabled": true,
+        "idleEnabled": true,
+        "idleThresholdSecs": 120
+      }
+    },
+    "snoozeSecs": {
+      "description": "How long \"Snooze\" postpones a break.",
+      "type": "integer",
+      "format": "uint32",
+      "default": 300,
+      "minimum": 0
+    },
+    "strictMode": {
+      "description": "Strict mode removes Skip, Snooze and Pause while a break is running.",
+      "type": "boolean",
+      "default": false
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "default": 1,
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "ReminderSettings": {
+      "type": "object",
+      "properties": {
+        "durationSecs": {
+          "description": "How long the reminder or break lasts, in seconds.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "intervalSecs": {
+          "description": "Seconds of active use between reminders.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "intervalSecs",
+        "durationSecs"
+      ]
+    },
+    "SmartPause": {
+      "type": "object",
+      "properties": {
+        "callsEnabled": {
+          "description": "Hold reminders while the microphone is in use (calls, meetings).",
+          "type": "boolean",
+          "default": true
+        },
+        "fullscreenEnabled": {
+          "description": "Hold reminders while a fullscreen app (video, game, presentation) is in front.",
+          "type": "boolean",
+          "default": true
+        },
+        "idleEnabled": {
+          "description": "Stop the timers while the user is away from the keyboard and mouse.",
+          "type": "boolean",
+          "default": true
+        },
+        "idleThresholdSecs": {
+          "description": "Seconds without input after which the user counts as away.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 120,
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
