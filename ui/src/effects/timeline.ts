@@ -21,6 +21,15 @@ export function blinkKeyframes(t: number): { progress: number; label: number } {
   return { progress: grow * (1 - recede), label: labelIn * (1 - labelOut) };
 }
 
+/**
+ * With reduced motion, a glow at `progress` is the full-cover frame (drawn at progress 1, or not
+ * at all at 0) shown at `opacity`: it fades in and out instead of growing and receding.
+ */
+export function stillFrame(progress: number): { drawn: 0 | 1; opacity: number } {
+  const opacity = clamp01(progress);
+  return { drawn: opacity > 0 ? 1 : 0, opacity };
+}
+
 /** Runs `frame` on every animation frame until it returns false. Nothing runs while idle. */
 export function animate(frame: (now: number) => boolean): Promise<void> {
   return new Promise((resolve) => {

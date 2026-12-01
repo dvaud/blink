@@ -1,0 +1,79 @@
+name: Release
+
+# Push a tag such as v0.2.0 (scripts/set-version.sh first) to build signed installers and update
+# packages for Windows and macOS and attach them, with latest.json for the updater, to a draft
+# GitHub release. Publishing the draft is what makes installed copies update. See README,
+# "Releases".
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Release (${{ matrix.name }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            rust-targets: ""
+            args: ""
+          - name: macOS
+            os: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the version
+        shell: bash
+        run: scripts/check-version.sh "$GITHUB_REF_NAME"
+      - run: npm ci
+      - name: Set up code signing
+        shell: bash
+        run: scripts/ci-signing.sh
+        env:
+          UPDATER: required
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      # Builds, signs, uploads the installers and update packages, and writes latest.json.
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A feed elsewhere (for example a public repo while this one is private).
+          BLINK_UPDATE_URL: ${{ vars.BLINK_UPDATE_URL }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Blink ${{ github.ref_name }}
+          releaseBody: Download the installer for your system below. Installed copies of Blink update themselves once this release is published.
+          releaseDraft: true
+          includeUpdaterJson: true
+          args: ${{ matrix.args }} ${{ env.TAURI_BUILD_ARGS }}

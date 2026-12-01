@@ -5,22 +5,51 @@ mod commands;
 mod engine;
 mod persist;
 mod platform;
+mod shortcuts;
 mod surfaces;
 mod tray;
+mod updater;
 
 use blink_core::Scheduler;
 use tauri::{Manager, RunEvent};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
 pub fn run() {
     tauri::Builder::default()
         // A second launch just opens the settings of the running instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            surfaces::open_settings(app)
+            let app = app.clone();
+            std::thread::spawn(move || surfaces::open_settings(&app));
         }))
+        // Logs go to the terminal and to Blink.log in the OS log folder (see README), where
+        // testers on Windows and macOS can find them. The pages log here too (ui/src/lib/log.ts).
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .targets([
+                    Target::new(TargetKind::Stdout),
+                    Target::new(TargetKind::LogDir {
+                        file_name: Some("Blink".into()),
+                    }),
+                ])
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                })
+                // Keep dependencies quiet unless something goes wrong.
+                .level_for("tao", log::LevelFilter::Warn)
+                .level_for("wry", log::LevelFilter::Warn)
+                .timezone_strategy(TimezoneStrategy::UseLocal)
+                .max_file_size(2_000_000)
+                .rotation_strategy(RotationStrategy::KeepOne)
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(shortcuts::plugin())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -35,6 +64,9 @@ pub fn run() {
             commands::surface_info,
             commands::surface_show,
             commands::surface_hide,
+            commands::record_shortcut,
+            commands::check_for_updates,
+            commands::install_update,
         ])
         .setup(|app| {
             // A menu bar app: no Dock icon.
@@ -42,14 +74,40 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let handle = app.handle().clone();
+            log::info!(
+                "Blink {} starting on {}",
+                app.package_info().version,
+                std::env::consts::OS
+            );
             let (settings, first_run) = persist::load_settings(&handle);
             let stats = persist::load_stats(&handle);
+            // Continue the timers and a pause from the last run; time switched off is time away.
+            let scheduler = match persist::load_state(&handle) {
+                Some(state) => {
+                    let now = engine::now_ms();
+                    log::info!(
+                        "restored timers saved {} s ago",
+                        now.saturating_sub(state.saved_at) / 1000
+                    );
+                    Scheduler::restore(settings, state, now)
+                }
+                None => Scheduler::new(settings),
+            };
+            let shortcuts = scheduler.settings().shortcuts.clone();
             app.manage(surfaces::Surfaces::default());
-            app.manage(engine::Shared::new(Scheduler::new(settings), stats));
+            app.manage(shortcuts::Registered::default());
+            engine::start(&handle, scheduler, stats);
+            updater::start(&handle);
+            // Registering waits for the event loop, which starts after setup.
+            std::thread::spawn({
+                let handle = handle.clone();
+                move || {
+                    shortcuts::apply(&handle, &shortcuts);
+                }
+            });
 
             tray::create(&handle)?;
             surfaces::ensure_nudges(&handle);
-            engine::start(handle.clone());
             if first_run {
                 surfaces::open_settings(&handle);
             }
@@ -62,7 +120,7 @@ pub fn run() {
             RunEvent::ExitRequested {
                 api, code: None, ..
             } => api.prevent_exit(),
-            RunEvent::Exit => engine::save_stats(app),
+            RunEvent::Exit => engine::save(app),
             _ => {}
         });
 }

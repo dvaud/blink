@@ -1,6 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 const ui = fileURLToPath(new URL("./ui", import.meta.url));
 const page = (name: string) => `${ui}/${name}.html`;
@@ -9,6 +9,8 @@ const page = (name: string) => `${ui}/${name}.html`;
 // (nudge, break, toast) are framework-free TypeScript; only the settings window uses React.
 export default defineConfig({
   root: ui,
+  // Keep Vite's and Vitest's caches with the other dependencies, not inside ui/.
+  cacheDir: fileURLToPath(new URL("./node_modules/.vite", import.meta.url)),
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
@@ -23,5 +25,10 @@ export default defineConfig({
         toast: page("toast"),
       },
     },
+  },
+  // Unit tests for the framework-free modules (effects, helpers). Run with `npm test`.
+  test: {
+    include: ["src/**/*.test.ts"],
+    environment: "node",
   },
 });

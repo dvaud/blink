@@ -2,7 +2,7 @@
 
 use blink_core::{
     BreakKind, CommandError, Event, Millis, Outcome, PhaseKind, ReminderSettings, Scheduler,
-    Settings, Signals, State,
+    Settings, Signals, Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -509,4 +509,380 @@ fn events_serialize_for_the_frontend() {
         json,
         serde_json::json!({"type": "breakStarted", "kind": "short", "startedAt": 1, "endsAt": 2, "strict": false})
     );
+}
+
+#[test]
+fn a_call_without_input_is_not_time_away() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(5 * MIN);
+    // A 10-minute call without touching the keyboard: well past the 60 s idle threshold.
+    let call = Signals {
+        in_call: true,
+        ..Signals::default()
+    };
+    sim.run(15 * MIN, call, true);
+    assert_eq!(sim.s.status().state, State::Busy);
+    assert!(sim.take().is_empty(), "reminders are held during the call");
+    // The call counted as screen time, so the overdue break comes as soon as it ends.
+    sim.work(15 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn a_warning_is_withdrawn_when_a_call_starts_and_comes_back_after() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 3 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    let call = Signals {
+        in_call: true,
+        ..Signals::default()
+    };
+    sim.run(12 * MIN, call, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Cancelled
+        }
+    ));
+    assert_eq!(sim.s.status().state, State::Busy);
+    sim.work(12 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn strict_mode_is_fixed_when_a_break_starts() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    ok(sim.s.take_break(BreakKind::Short, 0));
+    // Turning strict mode on mid-break doesn't lock the break the screen already shows.
+    let mut strict = s.clone();
+    strict.strict_mode = true;
+    sim.s.set_settings(strict.clone());
+    assert!(!sim.s.current().unwrap().strict);
+    assert!(sim.s.skip(0).is_ok());
+    // And turning it off mid-break doesn't unlock a strict one.
+    ok(sim.s.take_break(BreakKind::Short, 0));
+    assert!(sim.s.current().unwrap().strict);
+    sim.s.set_settings(s);
+    assert_eq!(sim.s.skip(0), Err(CommandError::Strict));
+    assert_eq!(sim.s.snooze(0), Err(CommandError::Strict));
+    assert_eq!(sim.s.pause(0, None), Err(CommandError::Strict));
+}
+
+#[test]
+fn switching_a_reminder_on_starts_a_fresh_interval() {
+    let mut s = blinks_only();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    sim.work(5 * MIN);
+    s.blink.enabled = true;
+    sim.s.set_settings(s);
+    assert_eq!(sim.s.status().next_blink_in_ms, Some(MIN));
+    sim.work(5 * MIN + MIN - SEC);
+    assert!(sim.take().is_empty());
+    sim.work(6 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["blink"]);
+}
+
+#[test]
+fn changing_an_interval_keeps_the_time_already_counted() {
+    let mut s = blinks_only();
+    let mut sim = Sim::new(s.clone());
+    sim.work(40 * SEC);
+    s.blink.interval_secs = 50;
+    sim.s.set_settings(s);
+    assert_eq!(sim.s.status().next_blink_in_ms, Some(10 * SEC));
+}
+
+/// Works until a warning for `kind` is showing and returns the time it started.
+fn work_until_warning(sim: &mut Sim, kind: BreakKind, limit: Millis) -> Millis {
+    while sim.now < limit {
+        sim.work(sim.now + TICK);
+        let current = sim.s.current();
+        if current.is_some_and(|c| c.phase == PhaseKind::Warning && c.kind == kind) {
+            sim.take();
+            return sim.now;
+        }
+    }
+    panic!("no {kind:?} warning before {limit}");
+}
+
+#[test]
+fn snoozing_a_long_break_also_holds_the_eye_break_that_is_due() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 15 * 60;
+    let mut sim = Sim::new(s);
+    // After the eye break at 15 min, both breaks come due together and the long one is warned.
+    let now = work_until_warning(&mut sim, BreakKind::Long, 40 * MIN);
+    ok(sim.s.snooze(now));
+    sim.work(now + 2 * MIN - SEC);
+    assert!(
+        sim.take().is_empty(),
+        "nothing may fire during the snooze, not even the eye break"
+    );
+    sim.work(now + 2 * MIN + SEC);
+    let log = sim.take();
+    assert!(matches!(
+        log[0].1,
+        Event::WarningStarted {
+            kind: BreakKind::Long,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn snoozing_an_upgraded_break_postpones_it() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 25 * 60; // the eye break at 25 min is upgraded to the long one
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Long, 26 * MIN);
+    ok(sim.s.snooze(now));
+    sim.work(now + 2 * MIN - SEC);
+    assert!(sim.take().is_empty());
+    sim.work(now + 2 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn snoozing_an_eye_break_leaves_the_long_break_alone() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 2 * 60; // merge window: 1 min
+    s.long_break.interval_secs = 3 * 60 + 30;
+    s.long_break.duration_secs = 60;
+    s.snooze_secs = 5 * 60;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 3 * MIN);
+    ok(sim.s.snooze(now));
+    // The long break was 90 s away and still is.
+    assert_eq!(sim.s.status().next_break.unwrap().kind, BreakKind::Long);
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, 90 * SEC);
+}
+
+#[test]
+fn time_away_during_a_pause_counts_as_a_break() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN);
+    ok(sim.s.pause(sim.now, Some(10 * MIN)));
+    // Away for 5 of the paused minutes: longer than an eye break.
+    sim.run(14 * MIN, Signals::default(), true);
+    assert_eq!(sim.s.status().state, State::Paused);
+    sim.work(19 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["resumed"]);
+    let next = sim.s.status().next_break.unwrap();
+    assert_eq!(next.kind, BreakKind::Short);
+    assert!(
+        next.in_ms > 9 * MIN,
+        "the eye break timer restarted while away"
+    );
+}
+
+#[test]
+fn working_through_a_pause_keeps_the_timers() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN);
+    ok(sim.s.pause(sim.now, Some(5 * MIN)));
+    sim.work(14 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["resumed"]);
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, MIN - SEC);
+}
+
+/// Stops the app at `sim.now` and starts it again `downtime` later.
+fn restart(sim: &mut Sim, downtime: Millis) {
+    let snapshot = sim.s.snapshot(sim.now);
+    // The snapshot goes through a file.
+    let json = serde_json::to_string(&snapshot).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(&json).unwrap();
+    sim.now += downtime;
+    sim.s = Scheduler::restore(sim.s.settings().clone(), snapshot, sim.now);
+    sim.s.tick(sim.now, Signals::default());
+}
+
+#[test]
+fn a_quick_restart_keeps_the_timers() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN);
+    restart(&mut sim, 5 * SEC);
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, MIN);
+    sim.work(sim.now + MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn time_switched_off_counts_as_time_away() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(25 * MIN);
+    // Off for 2 minutes: longer than an eye break, shorter than a long one.
+    restart(&mut sim, 2 * MIN);
+    let next = sim.s.status().next_break.unwrap();
+    assert_eq!(
+        (next.kind, next.in_ms),
+        (BreakKind::Long, 6 * MIN),
+        "the long timer kept its 24 min (two eye breaks with their warnings took 30 s each)"
+    );
+    // Off overnight: everything starts fresh.
+    restart(&mut sim, 10 * 60 * MIN);
+    let next = sim.s.status().next_break.unwrap();
+    assert_eq!((next.kind, next.in_ms), (BreakKind::Short, 10 * MIN));
+}
+
+#[test]
+fn a_pause_survives_a_restart() {
+    let mut sim = Sim::new(blinks_only());
+    sim.work(30 * SEC);
+    ok(sim.s.pause(sim.now, Some(10 * MIN)));
+    restart(&mut sim, 5 * SEC);
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Paused);
+    assert_eq!(status.paused_until, Some(10 * MIN + 30 * SEC));
+    sim.work(10 * MIN + 31 * SEC);
+    assert_eq!(kinds(&sim.take()), ["resumed"]);
+
+    // A pause until resumed also survives, however long the app was closed.
+    ok(sim.s.pause(sim.now, None));
+    restart(&mut sim, 3 * 60 * MIN);
+    assert_eq!(sim.s.status().state, State::Paused);
+    assert_eq!(sim.s.status().paused_until, None);
+}
+
+#[test]
+fn a_pause_that_ran_out_while_closed_ends_on_the_first_tick() {
+    let mut sim = Sim::new(blinks_only());
+    ok(sim.s.pause(0, Some(10 * MIN)));
+    let snapshot = sim.s.snapshot(0);
+    let mut s = Scheduler::restore(blinks_only(), snapshot, 20 * MIN);
+    assert_eq!(
+        s.tick(20 * MIN, Signals::default()).events,
+        vec![Event::Resumed]
+    );
+    assert_eq!(s.status().state, State::Working);
+}
+
+#[test]
+fn a_snapshot_from_another_version_still_loads() {
+    let snapshot: Snapshot =
+        serde_json::from_str(r#"{"savedAt": 5, "shortMs": 7, "future": true}"#).unwrap();
+    assert_eq!(
+        snapshot,
+        Snapshot {
+            saved_at: 5,
+            short_ms: 7,
+            ..Snapshot::default()
+        }
+    );
+    // A clock set back between runs is not time away.
+    let s = Scheduler::restore(settings(), snapshot, 0);
+    assert_eq!(s.snapshot(0).short_ms, 7);
+}
+
+/// Ticks from `sim.now` to `until` with no input since `last_input` (the OS idle time keeps
+/// growing across calls, unlike `Sim::run`).
+fn no_input_since(sim: &mut Sim, last_input: Millis, until: Millis, base: Signals) {
+    while sim.now < until {
+        sim.now += TICK;
+        let signals = Signals {
+            idle_ms: sim.now - last_input,
+            ..base
+        };
+        for e in sim.s.tick(sim.now, signals).events {
+            sim.log.push((sim.now, e));
+        }
+    }
+}
+
+#[test]
+fn a_call_that_ends_without_input_is_not_time_away() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(5 * MIN);
+    // A 10-minute webinar without touching the keyboard, which the host then ends: the idle
+    // time the OS reports covers the whole call, but the user was watching the screen.
+    let call = Signals {
+        in_call: true,
+        ..Signals::default()
+    };
+    no_input_since(&mut sim, 5 * MIN, 15 * MIN, call);
+    assert!(sim.take().is_empty());
+    no_input_since(&mut sim, 5 * MIN, 15 * MIN + SEC, Signals::default());
+    assert_eq!(
+        kinds(&sim.take()),
+        ["warning"],
+        "the break that came due during the call follows it"
+    );
+}
+
+#[test]
+fn time_away_after_a_call_counts_from_its_end() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.pre_break_warning_secs = 0;
+    let mut sim = Sim::new(s);
+    let call = Signals {
+        in_call: true,
+        ..Signals::default()
+    };
+    no_input_since(&mut sim, 0, 9 * MIN, call);
+    // The call ends and the user leaves: away only once the idle threshold has passed since then.
+    no_input_since(&mut sim, 0, 9 * MIN + 50 * SEC, Signals::default());
+    assert_eq!(sim.s.status().state, State::Working);
+    no_input_since(&mut sim, 0, 10 * MIN, Signals::default());
+    assert_eq!(sim.s.status().state, State::Idle);
+}
+
+#[test]
+fn the_wait_before_counting_as_away_is_not_screen_time() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let mut screen = 0;
+    // Ticks once; the last input was at `last_input`.
+    let mut tick = |sim: &mut Sim, last_input: Millis| {
+        sim.now += TICK;
+        let out = sim.s.tick(
+            sim.now,
+            Signals {
+                idle_ms: sim.now - last_input,
+                ..Signals::default()
+            },
+        );
+        screen += out.active_ms;
+        screen -= out.retracted_ms;
+    };
+    while sim.now < 5 * MIN {
+        let now = sim.now + TICK;
+        tick(&mut sim, now);
+    }
+    // Gone for 3 min: the first minute (the idle threshold) looked like screen time until then.
+    while sim.now < 8 * MIN {
+        tick(&mut sim, 5 * MIN);
+    }
+    assert_eq!(sim.s.status().state, State::Idle);
+    assert_eq!(screen, 5 * MIN);
+    // The long timer only counted the 5 minutes of use: 25 of 30 min left.
+    sim.s.set_settings({
+        let mut s = sim.s.settings().clone();
+        s.short_break.enabled = false;
+        s
+    });
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, 25 * MIN);
 }

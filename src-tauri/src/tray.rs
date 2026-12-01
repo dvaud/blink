@@ -1,8 +1,8 @@
 //! The tray (Windows) / menu bar (macOS) icon and menu. On macOS the time to the next break is
 //! also shown as text next to the icon.
 
-use crate::{engine, surfaces};
-use blink_core::{BreakKind, Millis, State, Status};
+use crate::{engine, surfaces, updater};
+use blink_core::{BreakKind, Millis, State, Status, UpdateStatus};
 use std::sync::Mutex;
 use tauri::{
     AppHandle, Manager, Wry,
@@ -17,7 +17,17 @@ pub struct Tray {
     status: MenuItem<Wry>,
     pause: Vec<MenuItem<Wry>>,
     resume: MenuItem<Wry>,
-    last: Mutex<(String, bool)>,
+    /// "Check for updates" / "Restart to update"; only in builds that update themselves.
+    update: Option<MenuItem<Wry>>,
+    last: Mutex<Option<Shown>>,
+}
+
+/// What the menu shows, to skip redundant updates.
+#[derive(PartialEq)]
+struct Shown {
+    text: String,
+    paused: bool,
+    update: Option<(String, bool)>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -33,6 +43,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         item("pause-tomorrow", "Pause until tomorrow", true)?,
     ];
     let resume = item("resume", "Resume", false)?;
+    let update = if updater::supported() {
+        Some(item("update", "Check for updates", true)?)
+    } else {
+        None
+    };
     let menu = Menu::with_items(
         app,
         &[
@@ -48,9 +63,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &resume,
             &separator()?,
             &item("settings", "Settings…", true)?,
-            &item("quit", "Quit Blink", true)?,
         ],
     )?;
+    if let Some(update) = &update {
+        menu.append(update)?;
+    }
+    menu.append(&item("quit", "Quit Blink", true)?)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Blink")
@@ -74,7 +92,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         status,
         pause,
         resume,
-        last: Mutex::new((String::new(), false)),
+        update,
+        last: Mutex::new(None),
     });
     refresh(app);
     Ok(())
@@ -97,15 +116,22 @@ fn on_menu(app: &AppHandle, id: &str) {
                 surfaces::open_settings(&app);
                 Ok(())
             }
+            "update" => {
+                if matches!(updater::status(&app), UpdateStatus::Ready { .. }) {
+                    updater::install_and_restart(&app)
+                } else {
+                    tauri::async_runtime::block_on(updater::check(&app)).map(|_| ())
+                }
+            }
             "quit" => {
-                engine::save_stats(&app);
+                engine::save(&app);
                 app.exit(0);
                 Ok(())
             }
             _ => Ok(()),
         };
         if let Err(err) = result {
-            eprintln!("blink: {id}: {err}");
+            log::warn!("tray {id}: {err}");
         }
     });
 }
@@ -171,6 +197,20 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
     }
 }
 
+/// The update menu item's text, and whether it can be clicked.
+fn describe_update(status: &UpdateStatus) -> (String, bool) {
+    match status {
+        UpdateStatus::Unavailable | UpdateStatus::Idle => ("Check for updates".into(), true),
+        UpdateStatus::Checking => ("Checking for updates…".into(), false),
+        UpdateStatus::UpToDate { .. } => ("Blink is up to date".into(), true),
+        UpdateStatus::Downloading { version, .. } => {
+            (format!("Downloading Blink {version}…"), false)
+        }
+        UpdateStatus::Ready { version, .. } => (format!("Restart to update to {version}"), true),
+        UpdateStatus::Failed { .. } => ("Update check failed; try again".into(), true),
+    }
+}
+
 /// Updates the menu and icon text. Cheap when nothing changed, so it runs on every tick.
 pub fn refresh(app: &AppHandle) {
     let Some(tray) = app.try_state::<Tray>() else {
@@ -179,12 +219,21 @@ pub fn refresh(app: &AppHandle) {
     let status = engine::lock(app).scheduler.status();
     let (text, title) = describe(&status, engine::now_ms());
     let paused = status.state == State::Paused;
+    let update = tray
+        .update
+        .as_ref()
+        .map(|_| describe_update(&updater::status(app)));
+    let shown = Shown {
+        text: text.clone(),
+        paused,
+        update: update.clone(),
+    };
 
     let mut last = tray.last.lock().unwrap_or_else(|e| e.into_inner());
-    if last.0 == text && last.1 == paused {
+    if last.as_ref() == Some(&shown) {
         return;
     }
-    *last = (text.clone(), paused);
+    *last = Some(shown);
     drop(last);
 
     let _ = tray.status.set_text(&text);
@@ -192,6 +241,10 @@ pub fn refresh(app: &AppHandle) {
         let _ = item.set_enabled(!paused);
     }
     let _ = tray.resume.set_enabled(paused);
+    if let (Some(item), Some((label, enabled))) = (&tray.update, update) {
+        let _ = item.set_text(label);
+        let _ = item.set_enabled(enabled);
+    }
     if let Some(icon) = app.tray_by_id(TRAY_ID) {
         let _ = icon.set_tooltip(Some(format!("Blink: {text}")));
         #[cfg(target_os = "macos")]

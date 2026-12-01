@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Blink",
-  "version": "0.1.0",
   "identifier": "com.blinkreminder.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,6 +29,17 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY4QkI4RENCNzE2OEUyMUYKUldRZjRtaHh5NDI3K0hLUlI4VXVsVlF3QU5pc01PY3FaQjRaTEhuNFdvUzVRS3V6VWIvL210WU0K",
+      "endpoints": [
+        "https://github.com/dvaud/blink/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

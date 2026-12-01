@@ -1,0 +1,9 @@
+# Ubuntu with the WebKitGTK stack Tauri needs on Linux, a virtual display and screenshot tools.
+# Used by scripts/linux-smoke.sh; the Rust toolchain is mounted from the host.
+FROM docker.io/library/ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential pkg-config ca-certificates file \
+      libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+      xvfb xauth x11-utils xdotool imagemagick dbus-x11 at-spi2-core \
+    && rm -rf /var/lib/apt/lists/*

@@ -7,75 +7,56 @@
 //! - Toast: the pre-break warning card on the primary monitor.
 //!
 //! Every overlay learns its place on the desktop through `surface_info`, so the shader draws one
-//! continuous shape across monitors.
+//! continuous shape across monitors. The geometry itself is computed in `blink_core::layout`.
 
-use crate::platform;
-use serde::Serialize;
+use crate::{engine, platform, shortcuts};
+use blink_core::PhaseKind;
+use blink_core::layout::{self, Display, Rect, SurfaceInfo};
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-
-/// A rectangle in desktop coordinates: physical pixels on Windows (consistent across mixed-DPI
-/// monitors there), points on macOS (consistent there).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Point {
-    pub x: f64,
-    pub y: f64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SurfaceInfo {
-    pub rect: Rect,
-    /// Where the glow grows from: the top centre of the primary monitor, near the camera.
-    pub origin: Point,
-    /// Distance from the origin to the farthest desktop corner.
-    pub reach: f64,
-    pub primary: bool,
-}
 
 #[derive(Default)]
 pub struct Surfaces {
     info: Mutex<HashMap<String, SurfaceInfo>>,
-    nudge_layout: Mutex<Vec<Rect>>,
+    /// The displays the nudge overlays were built for.
+    nudge_layout: Mutex<Vec<Display>>,
     generation: AtomicU32,
+}
+
+impl Surfaces {
+    fn info(&self) -> MutexGuard<'_, HashMap<String, SurfaceInfo>> {
+        self.info.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 const NUDGE: &str = "nudge-";
 const BREAK: &str = "break-";
 pub const TOAST: &str = "toast";
 pub const SETTINGS: &str = "settings";
+/// The warning card's size and distance from the top of the screen, in points.
 const TOAST_SIZE: (f64, f64) = (400.0, 104.0);
+#[cfg(target_os = "macos")]
+const TOAST_TOP: f64 = 36.0; // below the menu bar
+#[cfg(not(target_os = "macos"))]
+const TOAST_TOP: f64 = 16.0;
 
-struct Display {
-    rect: Rect,
-    primary: bool,
-    /// Physical pixels per point; only Windows needs it (macOS positions in points).
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    scale: f64,
-}
-
-fn desktop_rect(m: &Monitor) -> Rect {
-    let (p, s) = (m.position(), m.size());
-    #[cfg(target_os = "macos")]
-    let f = m.scale_factor();
-    #[cfg(not(target_os = "macos"))]
-    let f = 1.0;
-    Rect {
-        x: f64::from(p.x) / f,
-        y: f64::from(p.y) / f,
-        width: f64::from(s.width) / f,
-        height: f64::from(s.height) / f,
+/// A monitor in desktop units: points on macOS, physical pixels elsewhere.
+fn display(m: &Monitor, primary: bool) -> Display {
+    let (p, s, f) = (m.position(), m.size(), m.scale_factor());
+    // macOS reports physical sizes but positions windows in points.
+    let points = if cfg!(target_os = "macos") { f } else { 1.0 };
+    Display {
+        rect: Rect {
+            x: f64::from(p.x) / points,
+            y: f64::from(p.y) / points,
+            width: f64::from(s.width) / points,
+            height: f64::from(s.height) / points,
+        },
+        primary,
+        scale: f / points,
     }
 }
 
@@ -85,60 +66,24 @@ fn displays(app: &AppHandle) -> Vec<Display> {
     if monitors.is_empty() {
         monitors.extend(primary.clone());
     }
-    let mut displays: Vec<Display> = monitors
-        .into_iter()
+    monitors
+        .iter()
         .map(|m| {
-            let primary = primary
+            let is_primary = primary
                 .as_ref()
                 .is_some_and(|p| p.position() == m.position() && p.size() == m.size());
-            Display {
-                rect: desktop_rect(&m),
-                primary,
-                scale: m.scale_factor(),
-            }
+            display(m, is_primary)
         })
-        .collect();
-    if !displays.iter().any(|d| d.primary)
-        && let Some(first) = displays.first_mut()
-    {
-        first.primary = true;
-    }
-    displays
+        .collect()
 }
 
-fn origin_and_reach(displays: &[Display]) -> (Point, f64) {
-    let Some(primary) = displays.iter().find(|d| d.primary) else {
-        return (Point { x: 0.0, y: 0.0 }, 1.0);
-    };
-    let origin = Point {
-        x: primary.rect.x + primary.rect.width / 2.0,
-        y: primary.rect.y,
-    };
-    let reach = displays
-        .iter()
-        .flat_map(|d| {
-            let r = d.rect;
-            [
-                (r.x, r.y),
-                (r.x + r.width, r.y),
-                (r.x, r.y + r.height),
-                (r.x + r.width, r.y + r.height),
-            ]
-        })
-        .map(|(x, y)| (x - origin.x).hypot(y - origin.y))
-        .fold(1.0, f64::max);
-    (origin, reach)
-}
-
-/// Moves a window onto its display. macOS positions in points, Windows in physical pixels.
+/// Moves a window onto its rectangle, in desktop units.
 fn place(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
+    if cfg!(target_os = "macos") {
         window.set_position(tauri::LogicalPosition::new(rect.x, rect.y))?;
         window.set_size(tauri::LogicalSize::new(rect.width, rect.height))?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
+    } else {
+        // Position first: moving onto a monitor with another scale may resize the window.
         window.set_position(tauri::PhysicalPosition::new(rect.x as i32, rect.y as i32))?;
         window.set_size(tauri::PhysicalSize::new(
             rect.width as u32,
@@ -148,12 +93,18 @@ fn place(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A hidden, frameless, always-on-top window for an overlay page, sized for `rect` on `display`.
+/// The size is set at creation as well as by [`place`]: GTK ignores later resizes of a
+/// non-resizable window.
 fn overlay_builder<'a>(
     app: &'a AppHandle,
     label: &str,
     page: &str,
+    display: &Display,
+    rect: Rect,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .inner_size(rect.width / display.scale, rect.height / display.scale)
         .title("Blink")
         .transparent(true)
         .decorations(false)
@@ -164,9 +115,12 @@ fn overlay_builder<'a>(
         .visible(false)
         .focused(false)
         .visible_on_all_workspaces(true)
+        // macOS: the first click on a window of an inactive app reaches the page (the toast's
+        // buttons would otherwise need two clicks, and it can never become active).
+        .accept_first_mouse(true)
 }
 
-fn labels_with(app: &AppHandle, prefix: &str) -> Vec<WebviewWindow> {
+fn windows_with(app: &AppHandle, prefix: &str) -> Vec<WebviewWindow> {
     app.webview_windows()
         .into_iter()
         .filter(|(label, _)| label.starts_with(prefix))
@@ -176,77 +130,91 @@ fn labels_with(app: &AppHandle, prefix: &str) -> Vec<WebviewWindow> {
 
 fn close_all(app: &AppHandle, prefix: &str) {
     let surfaces = app.state::<Surfaces>();
-    for window in labels_with(app, prefix) {
-        surfaces
-            .info
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(window.label());
-        let _ = window.close();
+    for window in windows_with(app, prefix) {
+        surfaces.info().remove(window.label());
+        if let Err(err) = window.close() {
+            log::warn!("could not close {}: {err}", window.label());
+        }
     }
 }
 
 /// Creates one overlay per display. Labels carry a generation number because a closed window's
 /// label can stay taken for a moment.
-fn create_overlays(app: &AppHandle, prefix: &str, page: &str, click_through: bool) -> Vec<Rect> {
+fn create_overlays(
+    app: &AppHandle,
+    prefix: &str,
+    page: &str,
+    click_through: bool,
+    displays: &[Display],
+) {
     let surfaces = app.state::<Surfaces>();
-    let displays = displays(app);
-    let (origin, reach) = origin_and_reach(&displays);
     let generation = surfaces.generation.fetch_add(1, Ordering::Relaxed);
-    for (i, display) in displays.iter().enumerate() {
+    for (i, (display, info)) in displays.iter().zip(layout::surfaces(displays)).enumerate() {
         let label = format!("{prefix}{generation}-{i}");
-        let built = overlay_builder(app, &label, page)
+        // Registered before the window exists: its page may ask as soon as it loads.
+        surfaces.info().insert(label.clone(), info);
+        let built = overlay_builder(app, &label, page, display, info.rect)
             .focusable(!click_through)
             .build()
             .and_then(|window| {
-                place(&window, display.rect)?;
-                if click_through {
+                place(&window, info.rect)?;
+                if click_through && !CLICK_THROUGH_ON_SHOW {
                     window.set_ignore_cursor_events(true)?;
                 }
                 platform::prepare_overlay(&window);
                 Ok(window)
             });
-        match built {
-            Ok(_) => {
-                let info = SurfaceInfo {
-                    rect: display.rect,
-                    origin,
-                    reach,
-                    primary: display.primary,
-                };
-                surfaces
-                    .info
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(label, info);
-            }
-            Err(err) => eprintln!("blink: could not create {label}: {err}"),
+        if let Err(err) = built {
+            log::error!("could not create {label}: {err}");
+            surfaces.info().remove(&label);
         }
     }
-    displays.iter().map(|d| d.rect).collect()
+}
+
+/// GTK can't change the input shape of a window that was never shown (tao panics and the event
+/// loop dies), so on Linux the nudge overlays become click-through when they are shown.
+const CLICK_THROUGH_ON_SHOW: bool = cfg!(target_os = "linux");
+
+/// Shows an overlay once its page has drawn its first frame. Breaks take the keyboard focus;
+/// nudges and the toast appear without stealing it from the app in front.
+pub fn show(window: &WebviewWindow, focus: bool) {
+    if focus {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        platform::show_without_focus(window);
+    }
+    if CLICK_THROUGH_ON_SHOW
+        && window.label().starts_with(NUDGE)
+        && let Err(err) = window.set_ignore_cursor_events(true)
+    {
+        log::warn!("could not make {} click-through: {err}", window.label());
+    }
 }
 
 /// Makes sure there is a hidden nudge overlay on every display. Returns true when the overlays
 /// had to be (re)created, i.e. their pages are still loading.
 pub fn ensure_nudges(app: &AppHandle) -> bool {
-    let rects: Vec<Rect> = displays(app).iter().map(|d| d.rect).collect();
+    let displays = displays(app);
     let surfaces = app.state::<Surfaces>();
     let mut layout = surfaces
         .nudge_layout
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if *layout == rects && labels_with(app, NUDGE).len() == rects.len() {
+    if *layout == displays && windows_with(app, NUDGE).len() == displays.len() {
         return false;
     }
+    log::info!("building nudge overlays for {} display(s)", displays.len());
     close_all(app, NUDGE);
-    *layout = create_overlays(app, NUDGE, "nudge.html", true);
+    create_overlays(app, NUDGE, "nudge.html", true, &displays);
+    *layout = displays;
     true
 }
 
 /// Creates the break screens (hidden) unless they already exist.
 pub fn ensure_breaks(app: &AppHandle) {
-    if labels_with(app, BREAK).is_empty() {
-        create_overlays(app, BREAK, "break.html", false);
+    if windows_with(app, BREAK).is_empty() {
+        create_overlays(app, BREAK, "break.html", false, &displays(app));
     }
 }
 
@@ -255,7 +223,7 @@ pub fn close_breaks_later(app: &AppHandle, delay: Duration) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(delay);
-        if crate::engine::lock(&app).scheduler.current().is_none() {
+        if engine::lock(&app).scheduler.current().is_none() {
             close_all(&app, BREAK);
         }
     });
@@ -266,41 +234,22 @@ pub fn open_toast(app: &AppHandle) {
         return;
     }
     let displays = displays(app);
-    let Some(primary) = displays.iter().find(|d| d.primary) else {
+    let Some(primary) = layout::primary(&displays) else {
+        log::warn!("no display for the warning toast");
         return;
     };
-    let (w, h) = TOAST_SIZE;
-    let built = overlay_builder(app, TOAST, "toast.html")
+    let (width, height) = TOAST_SIZE;
+    let rect = layout::top_centre(primary, width, height, TOAST_TOP);
+    let built = overlay_builder(app, TOAST, "toast.html", primary, rect)
         .focusable(false)
         .build()
         .and_then(|window| {
-            #[cfg(target_os = "macos")]
-            {
-                let r = primary.rect;
-                window.set_position(tauri::LogicalPosition::new(
-                    r.x + (r.width - w) / 2.0,
-                    r.y + 36.0,
-                ))?;
-                window.set_size(tauri::LogicalSize::new(w, h))?;
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let (r, scale) = (primary.rect, primary.scale);
-                let x = r.x + (r.width - w * scale) / 2.0;
-                window.set_position(tauri::PhysicalPosition::new(
-                    x as i32,
-                    (r.y + 16.0 * scale) as i32,
-                ))?;
-                window.set_size(tauri::PhysicalSize::new(
-                    (w * scale) as u32,
-                    (h * scale) as u32,
-                ))?;
-            }
+            place(&window, rect)?;
             platform::prepare_overlay(&window);
             Ok(window)
         });
     if let Err(err) = built {
-        eprintln!("blink: could not create the warning toast: {err}");
+        log::error!("could not create the warning toast: {err}");
     }
 }
 
@@ -309,16 +258,18 @@ pub fn close_toast_later(app: &AppHandle, delay: Duration) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(delay);
-        let warning = crate::engine::lock(&app)
+        let warning = engine::lock(&app)
             .scheduler
             .current()
-            .is_some_and(|c| c.phase == blink_core::PhaseKind::Warning);
+            .is_some_and(|c| c.phase == PhaseKind::Warning);
         if !warning && let Some(window) = app.get_webview_window(TOAST) {
             let _ = window.close();
         }
     });
 }
 
+/// Shows the settings window, creating it if needed. Call it off the main thread: creating a
+/// window from a synchronous handler on the main thread can deadlock on Windows.
 pub fn open_settings(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(SETTINGS) {
         let _ = window.unminimize();
@@ -334,17 +285,20 @@ pub fn open_settings(app: &AppHandle) {
         .build();
     match built {
         Ok(window) => {
+            // A shortcut being recorded when the window closes must not leave shortcuts off.
+            let handle = app.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let handle = handle.clone();
+                    std::thread::spawn(move || shortcuts::set_recording(&handle, false));
+                }
+            });
             let _ = window.set_focus();
         }
-        Err(err) => eprintln!("blink: could not open settings: {err}"),
+        Err(err) => log::error!("could not open settings: {err}"),
     }
 }
 
 pub fn info(app: &AppHandle, label: &str) -> Option<SurfaceInfo> {
-    app.state::<Surfaces>()
-        .info
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(label)
-        .cloned()
+    app.state::<Surfaces>().info().get(label).copied()
 }

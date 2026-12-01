@@ -3,6 +3,11 @@
   "title": "Settings",
   "type": "object",
   "properties": {
+    "autoUpdate": {
+      "description": "Check for updates in the background and download them, ready to install on a restart.",
+      "type": "boolean",
+      "default": true
+    },
     "blink": {
       "description": "Short, click-through nudges to blink.",
       "$ref": "#/$defs/ReminderSettings",
@@ -11,6 +16,11 @@
         "enabled": true,
         "intervalSecs": 300
       }
+    },
+    "breakEndSound": {
+      "description": "Play a soft chime when a break has run its full length: eyes are off the screen then.",
+      "type": "boolean",
+      "default": true
     },
     "launchAtLogin": {
       "type": "boolean",
@@ -39,6 +49,16 @@
         "durationSecs": 20,
         "enabled": true,
         "intervalSecs": 1200
+      }
+    },
+    "shortcuts": {
+      "description": "Global keyboard shortcuts; each works in any app.",
+      "$ref": "#/$defs/Shortcuts",
+      "default": {
+        "skipBreak": "CmdOrCtrl+Alt+Shift+S",
+        "snoozeBreak": "CmdOrCtrl+Alt+Shift+N",
+        "takeBreak": "CmdOrCtrl+Alt+Shift+B",
+        "togglePause": "CmdOrCtrl+Alt+Shift+P"
       }
     },
     "smartPause": {
@@ -94,6 +114,44 @@
         "intervalSecs",
         "durationSecs"
       ]
+    },
+    "Shortcuts": {
+      "description": "The shortcut for each action, or `None` for no shortcut.",
+      "type": "object",
+      "properties": {
+        "skipBreak": {
+          "description": "Skip the warning or break that is showing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "CmdOrCtrl+Alt+Shift+S"
+        },
+        "snoozeBreak": {
+          "description": "Snooze the warning or break that is showing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "CmdOrCtrl+Alt+Shift+N"
+        },
+        "takeBreak": {
+          "description": "Start an eye break now, or the break a warning announces.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "CmdOrCtrl+Alt+Shift+B"
+        },
+        "togglePause": {
+          "description": "Pause until resumed; resume when paused.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "CmdOrCtrl+Alt+Shift+P"
+        }
+      }
     },
     "SmartPause": {
       "type": "object",

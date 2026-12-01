@@ -38,6 +38,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm test
 
   app:
     name: App (${{ matrix.name }})
@@ -73,8 +74,29 @@ jobs:
       - run: npm ci
       - name: Lint the app
         run: npm run build && cargo clippy -p blink-app -- -D warnings
+      # Signed when the signing secrets are set (not for pull requests from forks); see
+      # README, "Releases". Update packages are built by the release workflow only.
+      - name: Set up code signing
+        shell: bash
+        run: scripts/ci-signing.sh
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
       - name: Build installers
-        run: npm run tauri build -- ${{ matrix.args }}
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086 # TAURI_BUILD_ARGS is a list of words
+          npm run tauri build -- ${{ matrix.args }} $TAURI_BUILD_ARGS
       - uses: actions/upload-artifact@v4
         with:
           name: Blink-${{ matrix.name }}

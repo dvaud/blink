@@ -1,114 +1,90 @@
-// Typed wrappers for the Rust commands and events. The shapes mirror the Rust types; their JSON
-// Schemas are in /schema (generated from crates/core).
+// Typed wrappers for the Rust commands and events. The types come from ./bindings.ts, which is
+// generated from crates/core: change the Rust types, then run
+// `cargo run -p blink-core --example codegen`.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppError,
+  BlinkEvent,
+  BreakKind,
+  CurrentPhase,
+  ErrorCode,
+  Overview,
+  Settings,
+  SurfaceInfo,
+  UpdateStatus,
+} from "./bindings";
 
-export type BreakKind = "short" | "long";
-export type Outcome = "completed" | "started" | "skipped" | "snoozed" | "cancelled";
+export type * from "./bindings";
 
-export interface ReminderSettings {
-  enabled: boolean;
-  intervalSecs: number;
-  durationSecs: number;
-}
-
-export interface SmartPause {
-  idleEnabled: boolean;
-  idleThresholdSecs: number;
-  fullscreenEnabled: boolean;
-  callsEnabled: boolean;
-}
-
-export interface Settings {
-  version: number;
-  blink: ReminderSettings;
-  shortBreak: ReminderSettings;
-  longBreak: ReminderSettings;
-  preBreakWarningSecs: number;
-  snoozeSecs: number;
-  strictMode: boolean;
-  smartPause: SmartPause;
-  launchAtLogin: boolean;
-}
-
-export type State = "working" | "idle" | "busy" | "paused" | "warning" | "onBreak";
-
-export interface CurrentPhase {
-  phase: "warning" | "break";
-  kind: BreakKind;
-  startedAt: number;
-  endsAt: number;
-  strict: boolean;
-}
-
-export interface Status {
-  state: State;
-  pausedUntil: number | null;
-  current: CurrentPhase | null;
-  nextBreak: { kind: BreakKind; inMs: number } | null;
-  nextBlinkInMs: number | null;
-}
-
-export interface DayStats {
-  blinkNudges: number;
-  breaksCompleted: number;
-  breaksSkipped: number;
-  breaksSnoozed: number;
-  activeMs: number;
-}
-
-export interface Overview {
-  status: Status;
-  signals: { idleMs: number; fullscreen: boolean; inCall: boolean };
-  today: DayStats;
-  platform: string;
-}
-
-export type BlinkEvent =
-  | { type: "blinkNudge"; startedAt: number; durationMs: number }
-  | { type: "warningStarted"; kind: BreakKind; startedAt: number; endsAt: number }
-  | { type: "warningEnded"; kind: BreakKind; outcome: Outcome }
-  | { type: "breakStarted"; kind: BreakKind; startedAt: number; endsAt: number; strict: boolean }
-  | { type: "breakEnded"; kind: BreakKind; outcome: Outcome }
-  | { type: "paused"; until: number | null }
-  | { type: "resumed" };
-
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** Where this overlay window sits on the desktop, so effects can line up across monitors. */
-export interface SurfaceInfo {
-  rect: Rect;
-  origin: { x: number; y: number };
-  reach: number;
-  primary: boolean;
-}
+/** The Tauri event every Blink window listens on (`engine::EVENT` in Rust). */
+const EVENT = "blink://event";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
+  /** Resolves with the settings as saved; rejects with an {@link AppError}. */
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   getOverview: () => invoke<Overview>("get_overview"),
   currentPhase: () => invoke<CurrentPhase | null>("current_phase"),
   takeBreak: (kind: BreakKind) => invoke<void>("take_break", { kind }),
   skipBreak: () => invoke<void>("skip_break"),
   snoozeBreak: () => invoke<void>("snooze_break"),
+  /** Pauses for `minutes`, or until resumed when `null`. */
   pause: (minutes: number | null) => invoke<void>("pause", { minutes }),
   resume: () => invoke<void>("resume"),
   testBlink: () => invoke<void>("test_blink"),
+  /** Overlay windows only: where this window sits on the desktop. */
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
+  /** Overlay windows only: show once the first frame is drawn. */
   showSurface: (focus: boolean) => invoke<void>("surface_show", { focus }),
   hideSurface: () => invoke<void>("surface_hide"),
+  /** Settings window: turns global shortcuts off while one is being recorded, and back on. */
+  recordShortcut: (active: boolean) => invoke<void>("record_shortcut", { active }),
+  /** Checks for an update now and downloads it; resolves with the new state. */
+  checkForUpdates: () => invoke<UpdateStatus>("check_for_updates"),
+  /** Installs the downloaded update and restarts Blink. */
+  installUpdate: () => invoke<void>("install_update"),
 };
 
+/**
+ * Subscribes to scheduler events. Await it before asking for the current state, so that nothing
+ * that happens in between is missed.
+ */
 export function onBlinkEvent(handler: (event: BlinkEvent) => void): Promise<UnlistenFn> {
-  return listen<BlinkEvent>("blink://event", (e) => handler(e.payload));
+  return listen<BlinkEvent>(EVENT, (e) => handler(e.payload));
 }
 
+export function isAppError(err: unknown): err is AppError {
+  return typeof err === "object" && err !== null && "code" in err && "message" in err;
+}
+
+/** The error code of a failed command, or `null` for anything else. */
+export function errorCode(err: unknown): ErrorCode | null {
+  return isAppError(err) ? err.code : null;
+}
+
+/** A message fit to show the user, whatever was thrown. */
+export function errorMessage(err: unknown): string {
+  if (isAppError(err)) {
+    const fields = err.fields.map((f) => `${f.field}: ${f.message}`);
+    return [err.message, ...fields].join(" ");
+  }
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return JSON.stringify(err);
+}
+
+/** A length of time in words, to the minute: `45 min`, `2 h`, `3 h 12 min`. */
+export function formatSpan(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 60_000));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+/** `m:ss`, or `h:mm:ss` from an hour up. Rounds up, so a countdown shows 0:00 only at the end. */
 export function formatDuration(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(total / 3600);
@@ -116,8 +92,4 @@ export function formatDuration(ms: number): string {
   const s = total % 60;
   const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
   return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
-
-export function errorMessage(err: unknown): string {
-  return typeof err === "string" ? err : err instanceof Error ? err.message : JSON.stringify(err);
 }

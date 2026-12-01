@@ -131,16 +131,126 @@ h2 {
 
 .signal.on b { color: #fde047; }
 
-.today {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin-top: 12px;
-  color: var(--ink-soft);
-  font-size: 12.5px;
+/* ── last 7 days ───────────────────────────────────────── */
+
+.week {
+  /* Chart inks, checked against this surface for contrast and colour-blind separation. */
+  --bar: #6a5cb6;
+  --bar-today: #9d82f4;
+  --grid: rgb(255 255 255 / 0.08);
 }
 
-.today b { color: var(--ink); font-weight: 600; }
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.tile {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.04);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.tile b {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.tile small { font-size: 11.5px; }
+
+.chart {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Tick labels sit on their gridlines: top, middle and the baseline. */
+.scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 96px;
+  margin: -7px 0;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: right;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.plot {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  /* Hairlines at the top and the middle, and the baseline the bars stand on. */
+  background:
+    linear-gradient(var(--grid), var(--grid)) 0 0 / 100% 1px no-repeat,
+    linear-gradient(var(--grid), var(--grid)) 0 41px / 100% 1px no-repeat,
+    linear-gradient(var(--edge), var(--edge)) 0 82px / 100% 1px no-repeat;
+}
+
+.week button.day {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-weight: 400;
+  cursor: default;
+  transition: none;
+}
+
+.week button.day:active { transform: none; }
+.week button.day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.day .track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 82px;
+  justify-content: center;
+}
+
+.day .bar {
+  width: min(24px, 60%);
+  border-radius: 4px 4px 0 0;
+  background: var(--bar);
+}
+
+.day.today .bar { background: var(--bar-today); }
+.day.shown .bar { filter: brightness(1.2); }
+
+.day .name {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.day.today .name,
+.day.shown .name { color: var(--ink); }
+.day.today .name { font-weight: 600; }
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout b { color: var(--ink); font-weight: 600; }
+.readout .when { flex-basis: 100%; }
 
 .buttons {
   display: flex;
@@ -205,6 +315,8 @@ button.primary {
   background: rgb(0 0 0 / 0.25);
   border: 1px solid var(--edge);
 }
+
+.number.invalid { border-color: var(--danger); }
 
 .number input {
   width: 56px;
@@ -287,7 +399,7 @@ footer {
 }
 
 footer.show { transform: none; }
-footer .buttons { margin-left: auto; }
+footer .buttons { margin-left: auto; flex-wrap: nowrap; flex-shrink: 0; }
 
 .notice.ok { color: var(--ok); }
 .notice.error { color: var(--danger); }
@@ -295,4 +407,89 @@ footer .buttons { margin-left: auto; }
 @media (max-width: 520px) {
   .reminder { flex-direction: column; align-items: flex-start; }
   .signals { grid-template-columns: 1fr; }
+  .tiles { grid-template-columns: 1fr; }
+}
+
+/* ── field hints, shortcuts, updates ───────────────────── */
+
+.field .text,
+.update .text {
+  display: grid;
+  gap: 1px;
+}
+
+.field small,
+.update small {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+p.hint {
+  margin: -4px 0 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+p.hint.warn { color: var(--danger); margin-top: 8px; }
+
+.shortcut-wrap {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.shortcut {
+  min-width: 132px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: rgb(0 0 0 / 0.25);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.shortcut:hover { border-color: rgb(255 255 255 / 0.2); }
+.shortcut:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shortcut.empty { color: var(--ink-soft); }
+.shortcut.recording {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(167 139 250 / 0.2);
+  color: var(--accent);
+}
+.shortcut.invalid { border-color: var(--danger); }
+
+.shortcut-problem {
+  max-width: 220px;
+  color: var(--danger);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--edge);
+  margin-top: 4px;
+}
+
+.update button { flex-shrink: 0; }
+
+/* With the OS "reduce motion" setting on, switches and the save bar change without sliding. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  button:active { transform: none; }
 }

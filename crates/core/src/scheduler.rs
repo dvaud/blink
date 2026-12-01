@@ -12,12 +12,17 @@
 //! Timers count *active* time only: they stop while the user is paused or idle, and a long enough
 //! idle period (or a sleeping computer) counts as a natural break and resets them. While a
 //! fullscreen app or a call keeps the user busy, timers keep counting but reminders are held back
-//! and fire once the user is free again.
+//! (a warning already showing is withdrawn) and fire once the user is free again. A busy user is
+//! never counted as away: watching a video or listening in a call without touching the keyboard is
+//! still screen time, and time away counts from the last input or the end of the call, whichever
+//! is later. The wait before the user counts as away (the idle threshold) is screen time only
+//! until then: once the user turns out to be away, it is taken back from the timers and the stats.
 
 use crate::settings::{ReminderSettings, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use ts_rs::TS;
 
 /// Milliseconds on the caller's clock. The app uses wall-clock Unix time so that pages in
 /// different windows can animate from the same start time; tests use small numbers.
@@ -34,7 +39,7 @@ fn secs(s: u32) -> Millis {
     Millis::from(s) * 1000
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum BreakKind {
     Short,
@@ -42,7 +47,8 @@ pub enum BreakKind {
 }
 
 /// What the OS adapters report about the user on each tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct Signals {
     /// Time since the last keyboard or mouse input.
     pub idle_ms: Millis,
@@ -53,7 +59,7 @@ pub struct Signals {
 }
 
 /// How a warning or break ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     /// The break ran its full length (or the user was away for it).
@@ -67,7 +73,8 @@ pub enum Outcome {
 }
 
 /// Everything the UI needs to react to. Times are on the caller's clock.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[ts(rename = "BlinkEvent")] // `Event` would shadow the DOM type in the pages
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -104,7 +111,7 @@ pub enum Event {
     Resumed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Activity {
     Active,
@@ -113,7 +120,7 @@ pub enum Activity {
 }
 
 /// The overall state, as shown in the tray.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
     Working,
@@ -124,7 +131,7 @@ pub enum State {
     OnBreak,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PhaseKind {
     Warning,
@@ -132,7 +139,7 @@ pub enum PhaseKind {
 }
 
 /// The warning or break in progress, if any.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentPhase {
     pub phase: PhaseKind,
@@ -142,7 +149,7 @@ pub struct CurrentPhase {
     pub strict: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Upcoming {
     pub kind: BreakKind,
@@ -150,7 +157,7 @@ pub struct Upcoming {
     pub in_ms: Millis,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: State,
@@ -166,6 +173,25 @@ pub struct TickOutput {
     pub events: Vec<Event>,
     /// Active time counted on this tick, for screen-time stats.
     pub active_ms: Millis,
+    /// Active time counted on earlier ticks that turned out to be time away (the wait before the
+    /// user counted as away). Subtract it from the screen-time stats.
+    pub retracted_ms: Millis,
+}
+
+/// What survives a restart of the app: the active time each timer has counted, and a pause.
+/// A warning or break in progress is not kept; its timer is still due, so it is warned about
+/// again after a quick restart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Snapshot {
+    /// When the snapshot was taken, on the caller's clock.
+    pub saved_at: Millis,
+    pub blink_ms: Millis,
+    pub short_ms: Millis,
+    pub long_ms: Millis,
+    pub paused: bool,
+    /// When a timed pause ends. `None` with `paused` set means paused until resumed.
+    pub paused_until: Option<Millis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +226,9 @@ enum Phase {
         kind: BreakKind,
         started_at: Millis,
         ends_at: Millis,
+        /// Strict mode as it was when the break started, so toggling the setting mid-break never
+        /// disagrees with the buttons the break screen shows.
+        strict: bool,
     },
 }
 
@@ -220,6 +249,12 @@ pub struct Scheduler {
     paused: Option<Option<Millis>>,
     activity: Activity,
     last_tick: Option<Millis>,
+    /// The last tick on which a call or fullscreen app kept the user busy: they were at the
+    /// screen then, whatever the idle time says.
+    busy_at: Option<Millis>,
+    /// Active time counted since the user last showed up (input, or being busy). It is taken
+    /// back if they turn out to be away.
+    unconfirmed: Millis,
 }
 
 impl Scheduler {
@@ -231,6 +266,36 @@ impl Scheduler {
             paused: None,
             activity: Activity::Active,
             last_tick: None,
+            busy_at: None,
+            unconfirmed: 0,
+        }
+    }
+
+    /// Continues from a [`Snapshot`] taken before the app was closed. The time it wasn't running
+    /// counts as time away, like a sleeping computer: a quick restart keeps the timers, a night
+    /// off restarts them. A timed pause that ran out in between ends on the first tick.
+    pub fn restore(settings: Settings, snapshot: Snapshot, now: Millis) -> Self {
+        let mut scheduler = Self::new(settings);
+        scheduler.elapsed = Elapsed {
+            blink: snapshot.blink_ms,
+            short: snapshot.short_ms,
+            long: snapshot.long_ms,
+        };
+        if snapshot.paused {
+            scheduler.paused = Some(snapshot.paused_until);
+        }
+        scheduler.natural_break(now.saturating_sub(snapshot.saved_at));
+        scheduler
+    }
+
+    pub fn snapshot(&self, now: Millis) -> Snapshot {
+        Snapshot {
+            saved_at: now,
+            blink_ms: self.elapsed.blink,
+            short_ms: self.elapsed.short,
+            long_ms: self.elapsed.long,
+            paused: self.paused.is_some(),
+            paused_until: self.paused.flatten(),
         }
     }
 
@@ -238,8 +303,19 @@ impl Scheduler {
         &self.settings
     }
 
-    /// Applies new settings. A running warning or break keeps going; timers are kept.
+    /// Applies new settings. A running warning or break keeps going and timers are kept, except
+    /// that a reminder being switched on starts a fresh interval instead of firing at once.
     pub fn set_settings(&mut self, settings: Settings) {
+        let old = &self.settings;
+        if settings.blink.enabled && !old.blink.enabled {
+            self.elapsed.blink = 0;
+        }
+        if settings.short_break.enabled && !old.short_break.enabled {
+            self.elapsed.short = 0;
+        }
+        if settings.long_break.enabled && !old.long_break.enabled {
+            self.elapsed.long = 0;
+        }
         self.settings = settings;
     }
 
@@ -262,6 +338,15 @@ impl Scheduler {
             dt = 0; // the time since the last tick was paused time
         }
 
+        let busy = self.is_busy(signals);
+        if busy {
+            self.busy_at = Some(now);
+        }
+        // Time away counts from the last input or the end of a call, whichever is later.
+        let away_for = self.busy_at.map_or(signals.idle_ms, |at| {
+            signals.idle_ms.min(now.saturating_sub(at))
+        });
+
         match self.phase {
             Phase::Break { kind, ends_at, .. } => {
                 // Being away during a break (laptop closed) still counts as resting.
@@ -278,6 +363,15 @@ impl Scheduler {
                         outcome: Outcome::Cancelled,
                     });
                     self.natural_break(away);
+                } else if busy {
+                    // A call or fullscreen app started during the warning: withdraw it. The timers
+                    // stay due, so the break is held and warned about again once the user is free.
+                    self.phase = Phase::Working;
+                    self.activity = Activity::Busy;
+                    out.events.push(Event::WarningEnded {
+                        kind,
+                        outcome: Outcome::Cancelled,
+                    });
                 } else if now >= ends_at {
                     out.events.push(Event::WarningEnded {
                         kind,
@@ -293,28 +387,39 @@ impl Scheduler {
         if away > 0 {
             self.natural_break(away);
         }
-        if self.paused.is_some() {
-            return out;
-        }
 
         let smart = self.settings.smart_pause;
-        if smart.idle_enabled && signals.idle_ms >= secs(smart.idle_threshold_secs) {
-            self.activity = Activity::Idle;
-            self.natural_break(signals.idle_ms);
-            return out;
-        }
-        let busy = (smart.fullscreen_enabled && signals.fullscreen)
-            || (smart.calls_enabled && signals.in_call);
-        self.activity = if busy {
+        // No input during a call or a fullscreen video doesn't mean the user is away.
+        let idle = !busy && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
+        self.unconfirmed = self.unconfirmed.min(away_for);
+        self.activity = if idle {
+            Activity::Idle
+        } else if busy {
             Activity::Busy
         } else {
             Activity::Active
         };
+        if idle {
+            // The time since the user was last seen was counted while it looked like reading;
+            // it was time away.
+            let lead = std::mem::take(&mut self.unconfirmed);
+            self.elapsed.blink = self.elapsed.blink.saturating_sub(lead);
+            self.elapsed.short = self.elapsed.short.saturating_sub(lead);
+            self.elapsed.long = self.elapsed.long.saturating_sub(lead);
+            out.retracted_ms = lead;
+            // Also while paused: coming back from lunch after a pause shouldn't meet a break.
+            self.natural_break(away_for);
+        }
+        if idle || self.paused.is_some() {
+            return out;
+        }
 
         self.elapsed.blink += dt;
         self.elapsed.short += dt;
         self.elapsed.long += dt;
         out.active_ms = dt;
+        // Busy time is confirmed screen time (`away_for` is 0 then).
+        self.unconfirmed = (self.unconfirmed + dt).min(away_for);
 
         if busy {
             // Keep counting, but hold every reminder until the user is free; then each fires once.
@@ -372,8 +477,8 @@ impl Scheduler {
                     outcome: Outcome::Skipped,
                 });
             }
-            Phase::Break { kind, .. } => {
-                if self.settings.strict_mode {
+            Phase::Break { kind, strict, .. } => {
+                if strict {
                     return Err(CommandError::Strict);
                 }
                 self.finish_break(kind, Outcome::Skipped, &mut events);
@@ -387,15 +492,19 @@ impl Scheduler {
         let (kind, in_break) = match self.phase {
             Phase::Working => return Err(CommandError::NothingToEnd),
             Phase::Warning { kind, .. } => (kind, false),
+            Phase::Break { strict: true, .. } => return Err(CommandError::Strict),
             Phase::Break { kind, .. } => (kind, true),
         };
-        if in_break && self.settings.strict_mode {
-            return Err(CommandError::Strict);
-        }
         self.phase = Phase::Working;
         let due_in = secs(self.settings.snooze_secs);
         let interval = secs(self.reminder(kind).interval_secs);
         *self.elapsed_mut(kind) = interval.saturating_sub(due_in);
+        if kind == BreakKind::Long {
+            // The long break covers the eye break, so that one waits too. Otherwise an eye break
+            // due at the same time would bring the warning straight back.
+            let latest = secs(self.settings.short_break.interval_secs).saturating_sub(due_in);
+            self.elapsed.short = self.elapsed.short.min(latest);
+        }
         let event = if in_break {
             Event::BreakEnded {
                 kind,
@@ -428,8 +537,8 @@ impl Scheduler {
                     outcome: Outcome::Cancelled,
                 });
             }
-            Phase::Break { kind, .. } => {
-                if self.settings.strict_mode {
+            Phase::Break { kind, strict, .. } => {
+                if strict {
                     return Err(CommandError::Strict);
                 }
                 self.finish_break(kind, Outcome::Cancelled, &mut events);
@@ -456,9 +565,9 @@ impl Scheduler {
     }
 
     pub fn current(&self) -> Option<CurrentPhase> {
-        let strict = self.settings.strict_mode;
         match self.phase {
             Phase::Working => None,
+            // A warning reports whether the break it leads to will be strict.
             Phase::Warning {
                 kind,
                 started_at,
@@ -468,12 +577,13 @@ impl Scheduler {
                 kind,
                 started_at,
                 ends_at,
-                strict,
+                strict: self.settings.strict_mode,
             }),
             Phase::Break {
                 kind,
                 started_at,
                 ends_at,
+                strict,
             } => Some(CurrentPhase {
                 phase: PhaseKind::Break,
                 kind,
@@ -509,6 +619,12 @@ impl Scheduler {
     }
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
+
+    /// Busy means reminders are held: a fullscreen app or a call, for the checks that are on.
+    fn is_busy(&self, signals: Signals) -> bool {
+        let smart = self.settings.smart_pause;
+        (smart.fullscreen_enabled && signals.fullscreen) || (smart.calls_enabled && signals.in_call)
+    }
 
     fn reminder(&self, kind: BreakKind) -> ReminderSettings {
         match kind {
@@ -611,16 +727,18 @@ impl Scheduler {
 
     fn start_break(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
         let ends_at = now + secs(self.reminder(kind).duration_secs);
+        let strict = self.settings.strict_mode;
         self.phase = Phase::Break {
             kind,
             started_at: now,
             ends_at,
+            strict,
         };
         events.push(Event::BreakStarted {
             kind,
             started_at: now,
             ends_at,
-            strict: self.settings.strict_mode,
+            strict,
         });
     }
 

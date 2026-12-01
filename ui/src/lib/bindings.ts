@@ -1,0 +1,210 @@
+// Generated from the Rust types in crates/core by `cargo run -p blink-core --example codegen`.
+// Do not edit by hand.
+
+export type Settings = { version: number, 
+/**
+ * Short, click-through nudges to blink.
+ */
+blink: ReminderSettings, 
+/**
+ * Eye breaks (20-20-20 rule by default).
+ */
+shortBreak: ReminderSettings, 
+/**
+ * Longer breaks to get up and move.
+ */
+longBreak: ReminderSettings, 
+/**
+ * Seconds of warning before a break starts (0 starts breaks without warning).
+ */
+preBreakWarningSecs: number, 
+/**
+ * How long "Snooze" postpones a break.
+ */
+snoozeSecs: number, 
+/**
+ * Strict mode removes Skip, Snooze and Pause while a break is running.
+ */
+strictMode: boolean, 
+/**
+ * Play a soft chime when a break has run its full length: eyes are off the screen then.
+ */
+breakEndSound: boolean, smartPause: SmartPause, launchAtLogin: boolean, 
+/**
+ * Global keyboard shortcuts; each works in any app.
+ */
+shortcuts: Shortcuts, 
+/**
+ * Check for updates in the background and download them, ready to install on a restart.
+ */
+autoUpdate: boolean, };
+
+export type ReminderSettings = { enabled: boolean, 
+/**
+ * Seconds of active use between reminders.
+ */
+intervalSecs: number, 
+/**
+ * How long the reminder or break lasts, in seconds.
+ */
+durationSecs: number, };
+
+export type SmartPause = { 
+/**
+ * Stop the timers while the user is away from the keyboard and mouse.
+ */
+idleEnabled: boolean, 
+/**
+ * Seconds without input after which the user counts as away.
+ */
+idleThresholdSecs: number, 
+/**
+ * Hold reminders while a fullscreen app (video, game, presentation) is in front.
+ */
+fullscreenEnabled: boolean, 
+/**
+ * Hold reminders while the microphone is in use (calls, meetings).
+ */
+callsEnabled: boolean, };
+
+export type Shortcuts = { 
+/**
+ * Start an eye break now, or the break a warning announces.
+ */
+takeBreak: string | null, 
+/**
+ * Pause until resumed; resume when paused.
+ */
+togglePause: string | null, 
+/**
+ * Skip the warning or break that is showing.
+ */
+skipBreak: string | null, 
+/**
+ * Snooze the warning or break that is showing.
+ */
+snoozeBreak: string | null, };
+
+export type SettingsError = { 
+/**
+ * The camelCase path of the field, such as `shortBreak.intervalSecs`, or the group
+ * (`shortBreak`) when the problem involves several of its fields.
+ */
+field: string, 
+/**
+ * The rest of a sentence that starts with the field's name: "must be between 30 s and 24 h".
+ */
+message: string, };
+
+export type BlinkEvent = { "type": "blinkNudge", startedAt: number, durationMs: number, } | { "type": "warningStarted", kind: BreakKind, startedAt: number, endsAt: number, } | { "type": "warningEnded", kind: BreakKind, outcome: Outcome, } | { "type": "breakStarted", kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, } | { "type": "breakEnded", kind: BreakKind, outcome: Outcome, } | { "type": "paused", until: number | null, } | { "type": "resumed" };
+
+export type BreakKind = "short" | "long";
+
+export type Outcome = "completed" | "started" | "skipped" | "snoozed" | "cancelled";
+
+export type Status = { state: State, 
+/**
+ * Set while paused; `None` with state `paused` means paused until resumed.
+ */
+pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | null, nextBlinkInMs: number | null, };
+
+export type State = "working" | "idle" | "busy" | "paused" | "warning" | "onBreak";
+
+export type CurrentPhase = { phase: PhaseKind, kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, };
+
+export type PhaseKind = "warning" | "break";
+
+export type Upcoming = { kind: BreakKind, 
+/**
+ * Active time left until the break is due.
+ */
+inMs: number, };
+
+export type Signals = { 
+/**
+ * Time since the last keyboard or mouse input.
+ */
+idleMs: number, 
+/**
+ * A fullscreen app is in front.
+ */
+fullscreen: boolean, 
+/**
+ * The microphone is in use (a call or meeting).
+ */
+inCall: boolean, };
+
+export type DayStats = { blinkNudges: number, breaksCompleted: number, breaksSkipped: number, breaksSnoozed: number, 
+/**
+ * Active screen time counted by the scheduler.
+ */
+activeMs: number, };
+
+export type HistoryDay = { 
+/**
+ * Local date, `YYYY-MM-DD`.
+ */
+date: string, stats: DayStats, };
+
+export type Overview = { status: Status, 
+/**
+ * The latest detection readings, to make smart pause easy to test.
+ */
+signals: Signals, 
+/**
+ * The last seven days, oldest first; the last entry is today.
+ */
+history: Array<HistoryDay>, 
+/**
+ * `windows`, `macos` or `linux`.
+ */
+platform: string, 
+/**
+ * The app's version, such as `0.2.0`.
+ */
+version: string, 
+/**
+ * Shortcuts that are set but couldn't be registered, usually because another app holds
+ * them. Fields are named as in [`SettingsError`] (`shortcuts.takeBreak`).
+ */
+shortcutProblems: Array<SettingsError>, update: UpdateStatus, };
+
+export type UpdateStatus = { "state": "unavailable" } | { "state": "idle" } | { "state": "checking" } | { "state": "upToDate", checkedAt: number, } | { "state": "downloading", version: string, 
+/**
+ * Unknown until the server says how big the download is.
+ */
+percent: number | null, } | { "state": "ready", version: string, 
+/**
+ * The release notes, if the release has any.
+ */
+notes: string | null, } | { "state": "failed", message: string, checkedAt: number, };
+
+export type AppError = { code: ErrorCode, 
+/**
+ * A sentence fit to show the user.
+ */
+message: string, 
+/**
+ * Per-field problems, for `invalidSettings`; empty otherwise.
+ */
+fields: Array<SettingsError>, };
+
+export type ErrorCode = "strict" | "nothingToEnd" | "alreadyOnBreak" | "invalidSettings" | "storage" | "system" | "update";
+
+export type SurfaceInfo = { 
+/**
+ * This window's monitor, in desktop units.
+ */
+rect: Rect, 
+/**
+ * Where the glow grows from: the top centre of the primary monitor, near the camera.
+ */
+origin: Point, 
+/**
+ * Distance from the origin to the farthest desktop corner: progress 1 covers everything.
+ */
+reach: number, primary: boolean, };
+
+export type Rect = { x: number, y: number, width: number, height: number, };
+
+export type Point = { x: number, y: number, };

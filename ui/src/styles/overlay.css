@@ -220,3 +220,22 @@ button.primary {
   left: 70px;
   font-size: 11px;
 }
+
+/* ── reduced motion ────────────────────────────────────── */
+/* With the OS "reduce motion" setting on, things fade instead of moving (the glow itself is
+   handled in effects/glowLayer.ts). */
+
+@media (prefers-reduced-motion: reduce) {
+  .break .content { transform: none; }
+  .toast .card,
+  .toast.visible .card {
+    transform: none;
+    transition: opacity 260ms ease;
+  }
+  .toast .orb { animation: none; }
+  button,
+  button:active {
+    transform: none;
+    transition: background 160ms ease;
+  }
+}

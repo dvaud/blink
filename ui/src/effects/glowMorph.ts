@@ -27,6 +27,8 @@ export interface GlowMorph {
   render(progress: number, timeSec: number): void;
   update(options: Partial<GlowMorphOptions>): void;
   resize(): void;
+  /** True once the GPU context is gone (sleep, driver reset): create a new one on a new canvas. */
+  isLost(): boolean;
   destroy(): void;
 }
 
@@ -112,24 +114,21 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
   return shader;
 }
 
-/** Returns `null` when WebGL2 is unavailable; callers fall back to a CSS effect. */
+/**
+ * Returns `null` when WebGL2 is unavailable; callers fall back to a CSS effect. Throws when the
+ * shader doesn't compile or link, which is a bug or a broken driver and worth logging.
+ */
 export function createGlowMorph(canvas: HTMLCanvasElement, initial: GlowMorphOptions): GlowMorph | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!gl) return null;
 
   let options = { resolutionScale: 0.6, ...initial };
-  let program: WebGLProgram;
-  try {
-    program = gl.createProgram()!;
-    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(`program link failed: ${gl.getProgramInfoLog(program)}`);
-    }
-  } catch (err) {
-    console.error(err);
-    return null;
+  const program = gl.createProgram()!;
+  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`program link failed: ${gl.getProgramInfoLog(program)}`);
   }
 
   const vao = gl.createVertexArray();
@@ -175,6 +174,7 @@ export function createGlowMorph(canvas: HTMLCanvasElement, initial: GlowMorphOpt
       options = { ...options, ...next };
     },
     resize,
+    isLost: () => gl.isContextLost(),
     destroy() {
       gl.deleteProgram(program);
       gl.deleteVertexArray(vao);

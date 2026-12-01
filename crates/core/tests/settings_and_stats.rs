@@ -16,6 +16,13 @@ fn validate_reports_every_problem() {
     assert!(fields.contains(&"blink.intervalSecs"));
     assert!(fields.contains(&"shortBreak"));
     assert!(fields.contains(&"snoozeSecs"));
+    // Limits read in the units the settings window shows.
+    let message = |field: &str| &errors.iter().find(|e| e.field == field).unwrap().message;
+    assert_eq!(
+        message("blink.intervalSecs"),
+        "must be between 30 s and 24 h"
+    );
+    assert_eq!(message("snoozeSecs"), "must be between 30 s and 2 h");
 }
 
 #[test]
@@ -44,6 +51,38 @@ fn loading_fills_missing_fields_and_clamps_bad_values() {
 #[test]
 fn loading_rejects_garbage() {
     assert!(Settings::from_json("not json").is_err());
+}
+
+#[test]
+fn loading_keeps_good_values_next_to_missing_or_bad_ones() {
+    // A file from another version: a reminder missing a field, a value of the wrong type, a
+    // negative number and a key this version doesn't know.
+    let s = Settings::from_json(
+        r#"{
+            "blink": {"enabled": false, "intervalSecs": 120},
+            "shortBreak": {"enabled": "yes", "intervalSecs": 900, "durationSecs": -5},
+            "smartPause": {"idleThresholdSecs": 300, "someFutureOption": true},
+            "launchAtLogin": true,
+            "theme": "dark"
+        }"#,
+    )
+    .unwrap();
+    let d = Settings::default();
+    assert!(!s.blink.enabled);
+    assert_eq!(s.blink.interval_secs, 120);
+    assert_eq!(s.blink.duration_secs, d.blink.duration_secs);
+    assert_eq!(s.short_break.enabled, d.short_break.enabled);
+    assert_eq!(s.short_break.interval_secs, 900);
+    assert_eq!(s.short_break.duration_secs, d.short_break.duration_secs);
+    assert_eq!(s.smart_pause.idle_threshold_secs, 300);
+    assert!(s.launch_at_login);
+    assert_eq!(s.long_break, d.long_break);
+}
+
+#[test]
+fn loading_something_other_than_an_object_gives_defaults() {
+    assert_eq!(Settings::from_json("[1, 2]").unwrap(), Settings::default());
+    assert_eq!(Settings::from_json("null").unwrap(), Settings::default());
 }
 
 #[test]
@@ -97,6 +136,26 @@ fn stats_count_outcomes_per_day() {
         }
     );
     assert_eq!(stats.day("2026-12-01"), DayStats::default());
+
+    // The history lists the days asked for, in order, with zeros where nothing was recorded.
+    let history = stats.history(["2026-11-29", "2026-11-30"].map(String::from));
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].date, "2026-11-29");
+    assert_eq!(history[0].stats, DayStats::default());
+    assert_eq!(history[1].stats.breaks_completed, 1);
+}
+
+#[test]
+fn stats_take_back_time_that_turned_out_to_be_away() {
+    let mut stats = Stats::default();
+    stats.add_active("2026-11-30", 5 * 60_000);
+    stats.retract_active("2026-11-30", 2 * 60_000);
+    assert_eq!(stats.day("2026-11-30").active_ms, 3 * 60_000);
+    // Never below zero (the time may have been counted the day before), and no empty days.
+    stats.retract_active("2026-11-30", 10 * 60_000);
+    assert_eq!(stats.day("2026-11-30").active_ms, 0);
+    stats.retract_active("2026-12-01", 1000);
+    assert!(!stats.days.contains_key("2026-12-01"));
 }
 
 #[test]
@@ -113,13 +172,13 @@ fn stats_prune_keeps_recent_days() {
 }
 
 #[test]
-fn schema_files_are_up_to_date() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema");
-    for (name, expected) in blink_core::schemas() {
-        let actual = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+fn generated_files_are_up_to_date() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (path, expected) in blink_core::generated_files() {
+        let actual = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
         assert!(
             actual == expected,
-            "schema/{name} is stale: run `cargo run -p blink-core --example gen_schema`"
+            "{path} is stale: run `cargo run -p blink-core --example codegen`"
         );
     }
 }

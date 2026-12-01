@@ -1,50 +1,66 @@
-//! Commands the pages call with `invoke`. Commands that can open windows are `async` so they run
-//! off the main thread (creating a window from a synchronous command can deadlock on Windows).
+//! Commands the pages call with `invoke`. Failures reject with a [`blink_core::AppError`], so
+//! pages can tell errors apart by `code`.
+//!
+//! Commands that touch files or the OS are `async`, which runs them off the main thread.
 
-use crate::{engine, persist, platform, surfaces, tray};
-use blink_core::{BreakKind, CurrentPhase, DayStats, Settings, Status};
-use serde::Serialize;
+use crate::{engine, persist, shortcuts, surfaces, tray, updater};
+use blink_core::{
+    AppError, BreakKind, CurrentPhase, Overview, Settings, SurfaceInfo, UpdateStatus,
+};
 use tauri::{AppHandle, WebviewWindow};
 
-type CmdResult<T = ()> = Result<T, String>;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SignalsView {
-    idle_ms: u64,
-    fullscreen: bool,
-    in_call: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Overview {
-    status: Status,
-    signals: SignalsView,
-    today: DayStats,
-    platform: &'static str,
-}
+type CmdResult<T = ()> = Result<T, AppError>;
 
 #[tauri::command]
 pub fn get_settings(app: AppHandle) -> Settings {
     engine::lock(&app).scheduler.settings().clone()
 }
 
+/// Validates, applies and saves the settings, and returns them as saved. The OS-level changes
+/// come first: if a shortcut can't be registered or launch at login can't be changed, nothing
+/// is saved and the previous shortcuts stay.
 #[tauri::command]
 pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Settings> {
-    settings.validate().map_err(|errors| {
-        errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ")
-    })?;
+    settings.validate().map_err(AppError::invalid_settings)?;
     let settings = settings.sanitized();
-    persist::save_settings(&app, &settings)?;
+    let previous = engine::lock(&app).scheduler.settings().clone();
+
+    let shortcuts_changed = settings.shortcuts != previous.shortcuts;
+    if shortcuts_changed {
+        let problems = shortcuts::apply(&app, &settings.shortcuts);
+        if !problems.is_empty() {
+            shortcuts::apply(&app, &previous.shortcuts);
+            return Err(AppError::invalid_settings(problems));
+        }
+    } else if !shortcuts::problems(&app).is_empty() {
+        // Try again the ones another app held earlier; they stay listed if it still does.
+        shortcuts::apply(&app, &settings.shortcuts);
+    }
+    let undo_shortcuts = || {
+        if shortcuts_changed {
+            shortcuts::apply(&app, &previous.shortcuts);
+        }
+    };
+    if let Err(err) = apply_launch_at_login(&app, settings.launch_at_login) {
+        log::error!("launch at login: {err}");
+        undo_shortcuts();
+        return Err(AppError::system(format!(
+            "Launch at login could not be changed ({err}), so nothing was saved."
+        )));
+    }
+    if let Err(err) = persist::save_settings(&app, &settings) {
+        log::error!("could not save settings: {err}");
+        undo_shortcuts();
+        return Err(AppError::storage(format!(
+            "Settings could not be saved: {err}"
+        )));
+    }
     engine::lock(&app).scheduler.set_settings(settings.clone());
     tray::refresh(&app);
-    apply_launch_at_login(&app, settings.launch_at_login)
-        .map_err(|err| format!("Saved, but launch at login could not be changed: {err}"))?;
+    if settings.auto_update && !previous.auto_update {
+        updater::wake(&app);
+    }
+    log::info!("settings saved");
     Ok(settings)
 }
 
@@ -62,19 +78,20 @@ fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 
+/// Days in the settings window's history chart.
+const HISTORY_DAYS: u64 = 7;
+
 #[tauri::command]
 pub fn get_overview(app: AppHandle) -> Overview {
     let engine = engine::lock(&app);
-    let signals = engine.signals;
     Overview {
         status: engine.scheduler.status(),
-        signals: SignalsView {
-            idle_ms: signals.idle_ms,
-            fullscreen: signals.fullscreen,
-            in_call: signals.in_call,
-        },
-        today: engine.stats.day(&engine::today()),
+        signals: engine.signals,
+        history: engine.stats.history(engine::recent_days(HISTORY_DAYS)),
         platform: std::env::consts::OS,
+        version: app.package_info().version.to_string(),
+        shortcut_problems: shortcuts::problems(&app),
+        update: updater::status(&app),
     }
 }
 
@@ -118,22 +135,36 @@ pub async fn test_blink(app: AppHandle) -> CmdResult {
 
 /// Where the calling overlay window sits on the desktop.
 #[tauri::command]
-pub fn surface_info(app: AppHandle, window: WebviewWindow) -> Option<surfaces::SurfaceInfo> {
+pub fn surface_info(app: AppHandle, window: WebviewWindow) -> Option<SurfaceInfo> {
     surfaces::info(&app, window.label())
 }
 
 /// Called by an overlay page once its first frame is drawn, so it never appears blank.
 #[tauri::command]
 pub fn surface_show(window: WebviewWindow, focus: bool) {
-    if focus {
-        let _ = window.show();
-        let _ = window.set_focus();
-    } else {
-        platform::show_without_focus(&window);
-    }
+    surfaces::show(&window, focus);
 }
 
 #[tauri::command]
 pub fn surface_hide(window: WebviewWindow) {
     let _ = window.hide();
+}
+
+/// The settings window is recording a shortcut (`true`) or done (`false`). Shortcuts are off in
+/// between, so the keys reach the window.
+#[tauri::command]
+pub async fn record_shortcut(app: AppHandle, active: bool) {
+    shortcuts::set_recording(&app, active);
+}
+
+/// Checks for an update now and downloads it if there is one.
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> CmdResult<UpdateStatus> {
+    updater::check(&app).await
+}
+
+/// Installs the downloaded update and restarts Blink.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> CmdResult {
+    updater::install_and_restart(&app)
 }

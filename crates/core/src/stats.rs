@@ -5,8 +5,9 @@ use crate::scheduler::{Event, Millis, Outcome};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DayStats {
     pub blink_nudges: u32,
@@ -15,6 +16,14 @@ pub struct DayStats {
     pub breaks_snoozed: u32,
     /// Active screen time counted by the scheduler.
     pub active_ms: Millis,
+}
+
+/// One day of the history the settings window charts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct HistoryDay {
+    /// Local date, `YYYY-MM-DD`.
+    pub date: String,
+    pub stats: DayStats,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,8 +68,26 @@ impl Stats {
         }
     }
 
+    /// Takes back active time counted earlier that turned out to be time away.
+    pub fn retract_active(&mut self, day: &str, ms: Millis) {
+        if let Some(entry) = self.days.get_mut(day) {
+            entry.active_ms = entry.active_ms.saturating_sub(ms);
+        }
+    }
+
     pub fn day(&self, day: &str) -> DayStats {
         self.days.get(day).copied().unwrap_or_default()
+    }
+
+    /// The stats for each of `dates`, in that order; days without a record count as zero.
+    pub fn history(&self, dates: impl IntoIterator<Item = String>) -> Vec<HistoryDay> {
+        dates
+            .into_iter()
+            .map(|date| HistoryDay {
+                stats: self.day(&date),
+                date,
+            })
+            .collect()
     }
 
     /// Keeps only the most recent `keep` days.

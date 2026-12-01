@@ -1,13 +1,16 @@
 //! User settings: defaults, validation for user input, and lenient loading from disk.
 
+use crate::shortcuts::Shortcuts;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
+use ts_rs::TS;
 
 /// Bumped when the settings format changes incompatibly; older files are migrated on load.
 pub const SETTINGS_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub version: u32,
@@ -23,11 +26,17 @@ pub struct Settings {
     pub snooze_secs: u32,
     /// Strict mode removes Skip, Snooze and Pause while a break is running.
     pub strict_mode: bool,
+    /// Play a soft chime when a break has run its full length: eyes are off the screen then.
+    pub break_end_sound: bool,
     pub smart_pause: SmartPause,
     pub launch_at_login: bool,
+    /// Global keyboard shortcuts; each works in any app.
+    pub shortcuts: Shortcuts,
+    /// Check for updates in the background and download them, ready to install on a restart.
+    pub auto_update: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReminderSettings {
     pub enabled: bool,
@@ -37,7 +46,7 @@ pub struct ReminderSettings {
     pub duration_secs: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SmartPause {
     /// Stop the timers while the user is away from the keyboard and mouse.
@@ -72,8 +81,11 @@ impl Default for Settings {
             pre_break_warning_secs: 10,
             snooze_secs: 5 * 60,
             strict_mode: false,
+            break_end_sound: true,
             smart_pause: SmartPause::default(),
             launch_at_login: false,
+            shortcuts: Shortcuts::default(),
+            auto_update: true,
         }
     }
 }
@@ -101,10 +113,24 @@ mod limits {
 }
 
 /// One invalid field, with a message fit to show in the settings window.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct SettingsError {
+    /// The camelCase path of the field, such as `shortBreak.intervalSecs`, or the group
+    /// (`shortBreak`) when the problem involves several of its fields.
     pub field: &'static str,
+    /// The rest of a sentence that starts with the field's name: "must be between 30 s and 24 h".
     pub message: String,
+}
+
+/// A whole number of hours, minutes or seconds, whichever reads best: `24 h`, `2 min`, `30 s`.
+fn human(secs: u32) -> String {
+    if secs >= 2 * 3600 && secs.is_multiple_of(3600) {
+        format!("{} h", secs / 3600)
+    } else if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
 }
 
 impl fmt::Display for SettingsError {
@@ -121,7 +147,11 @@ impl Settings {
             if !range.contains(&value) {
                 errors.push(SettingsError {
                     field,
-                    message: format!("must be between {} and {}", range.start(), range.end()),
+                    message: format!(
+                        "must be between {} and {}",
+                        human(*range.start()),
+                        human(*range.end())
+                    ),
                 });
             }
         };
@@ -179,6 +209,9 @@ impl Settings {
                 });
             }
         }
+        for (field, message) in self.shortcuts.problems() {
+            errors.push(SettingsError { field, message });
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -209,15 +242,52 @@ impl Settings {
             &mut self.smart_pause.idle_threshold_secs,
             limits::IDLE_THRESHOLD,
         );
+        self.shortcuts = self.shortcuts.sanitized();
         self
     }
 
-    /// Parses a settings file. Missing fields take their defaults; out-of-range values are clamped.
+    /// Parses a settings file, keeping every value it can: missing or unknown fields and values
+    /// of the wrong type fall back to their defaults one by one, out-of-range values are clamped
+    /// and unusable shortcuts are dropped. So files written by older or newer versions of the app
+    /// load without losing the rest of the user's choices. Fails only when the file isn't JSON at
+    /// all.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str::<Settings>(json).map(Settings::sanitized)
+        let saved: Value = serde_json::from_str(json)?;
+        let mut merged = serde_json::to_value(Settings::default()).expect("settings serialize");
+        let mut leaves = Vec::new();
+        leaf_pointers(&merged, String::new(), &mut leaves);
+        for pointer in leaves {
+            let (Some(value), Some(slot)) = (saved.pointer(&pointer), merged.pointer_mut(&pointer))
+            else {
+                continue;
+            };
+            let default = std::mem::replace(slot, value.clone());
+            // Keep the saved value only if the settings still parse with it.
+            if serde_json::from_value::<Settings>(merged.clone()).is_err()
+                && let Some(slot) = merged.pointer_mut(&pointer)
+            {
+                *slot = default;
+            }
+        }
+        Ok(serde_json::from_value::<Settings>(merged)
+            .unwrap_or_default()
+            .sanitized())
     }
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("settings serialize")
+    }
+}
+
+/// JSON pointers (`/blink/enabled`) to every non-object value in `value`.
+fn leaf_pointers(value: &Value, prefix: String, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let key = key.replace('~', "~0").replace('/', "~1");
+                leaf_pointers(child, format!("{prefix}/{key}"), out);
+            }
+        }
+        _ => out.push(prefix),
     }
 }

@@ -5,10 +5,13 @@ Rust core, TypeScript frontend. Read `README.md` for the architecture.
 
 ## Layout
 
-- `crates/core`: `blink-core`, the scheduler state machine, settings and stats. No UI or OS code; time is passed in.
-- `src-tauri`: the app shell. Tray, windows (`surfaces.rs`), tick loop (`engine.rs`), OS adapters (`platform/`).
+- `crates/core`: `blink-core`, the scheduler state machine, settings, stats, and the data types the pages
+  receive (`ipc`, `layout`). No UI or OS code; time is passed in.
+- `src-tauri`: the app shell. Tray, windows (`surfaces.rs`), ticker and event dispatcher (`engine.rs`), global
+  shortcuts (`shortcuts.rs`), self-update (`updater.rs`), OS adapters (`platform/`).
 - `ui`: Vite multi-page frontend. `settings` is React; `nudge`, `break` and `toast` are framework-free TypeScript.
-  Visual effects live in `ui/src/effects` as framework-agnostic WebGL2 modules.
+  Visual effects live in `ui/src/effects` as framework-agnostic WebGL2 modules. `ui/src/lib/bindings.ts` is
+  generated; `api.ts` wraps commands and events.
 - `schema`: JSON Schemas generated from the core types.
 
 ## Commands
@@ -16,19 +19,41 @@ Rust core, TypeScript frontend. Read `README.md` for the architecture.
 ```bash
 cargo test -p blink-core                                  # core tests (fast, run these for core changes)
 cargo run -p blink-core --example simulate                # print a simulated work session
-cargo run -p blink-core --example gen_schema              # regenerate schema/ after changing core types
+cargo run -p blink-core --example codegen                 # regenerate bindings.ts and schema/ after changing core types
 npm ci && npm run build                                   # type-check and build the frontend
+npm test                                                  # frontend unit tests (vitest)
 npm run tauri dev                                         # run the app (needs Windows/macOS, or WebKitGTK dev libs on Linux)
 cargo fmt --all && cargo clippy -p blink-core --all-targets
+CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
+scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks
+uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
+scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
 ```
 
 ## Rules
 
 - Keep `blink-core` free of Tauri and OS code. Every behaviour change there gets a test in `crates/core/tests`.
-- The frontend types in `ui/src/lib/api.ts` mirror the Rust types by hand. Change both, then regenerate `schema/`.
+- Types the pages see are defined in `blink-core` (derive `TS` and list them in `typescript()` in `lib.rs`), never
+  written by hand in TypeScript. Regenerate with the `codegen` example; a test fails while the output is stale.
+- Commands return `Result<_, AppError>`; give new failure kinds their own `ErrorCode`.
+- Scheduler state that must survive a restart goes in `Snapshot` (`Scheduler::snapshot` / `restore`); the shell
+  writes it to `state.json` every minute and on pause, resume and exit.
+- Events reach the pages only through the engine's queue (`Engine::absorb`), which keeps them in order. Don't
+  `emit` scheduler events from elsewhere.
+- Pages: `await onBlinkEvent(...)` before asking for the current state. Import `lib/log` first in every entry.
+- Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
+  console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different
-  monitors stay in sync. Stop every animation loop when a window is hidden.
-- This Linux machine has no WebKitGTK headers, so the app itself can't be built here. Windows and macOS builds run
-  in CI (`.github/workflows/ci.yml`). Use `cargo check --target x86_64-pc-windows-msvc` or
-  `--target aarch64-apple-darwin` to type-check the shell locally; those builds need stub `llvm-rc`/`cc`/`ar`
-  tools on `PATH` (they never link), see README "Type-checking on Linux".
+  monitors stay in sync. Stop every animation loop when a window is hidden. Honour `prefers-reduced-motion`:
+  draw glows through `GlowLayer` (it fades a still frame then) and give new CSS motion a reduced-motion rule.
+- This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run
+  in CI (`.github/workflows/ci.yml`). `scripts/check-targets.sh` lints the shell for both targets locally with
+  stand-in `llvm-rc`/`cc`/`ar` tools (clippy never links). `scripts/linux-smoke.sh` builds and runs the app in a
+  podman container (about 2 GB of RAM while compiling; run it alone) and leaves screenshots of each step in
+  `target/linux-smoke/`: use it to check shell or page changes end to end, and look at the screenshots.
+- What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
+  only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
+  stay in the canonical form `Accelerator` prints.
+- Signing and updates: the updater's public key is in `tauri.conf.json`; the private key never goes in the repo
+  (it is a repository secret). Signing secrets are optional in `scripts/ci-signing.sh`, so unsigned builds keep
+  working. Update packages are built only by the release workflow (`tauri.release.conf.json`).

@@ -3,6 +3,7 @@ name = "blink-app"
 description = "Blink: a desktop app that reminds you to blink and rest your eyes"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [lib]
@@ -19,7 +20,11 @@ tauri-build = { version = "2", features = [] }
 blink-core = { path = "../crates/core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-log = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+log = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

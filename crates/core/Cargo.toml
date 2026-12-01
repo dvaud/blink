@@ -3,9 +3,11 @@ name = "blink-core"
 description = "Platform-independent scheduling, settings and stats for Blink"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
+ts-rs.workspace = true
