@@ -91,4 +91,5 @@ elif [ "${UPDATER:-}" = required ]; then
   exit 1
 fi
 
-echo "TAURI_BUILD_ARGS=${args[*]}" >> "$GITHUB_ENV"
+# `:-`: bash 3.2 (macOS runners) calls an empty array unbound under `set -u`.
+echo "TAURI_BUILD_ARGS=${args[*]:-}" >> "$GITHUB_ENV"
