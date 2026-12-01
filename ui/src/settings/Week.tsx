@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatSpan, type HistoryDay } from "../lib/api";
-import { axisMax, count, fullDay, weekday, weekTotals } from "./week";
+import { axisMax, count, fullDay, weekday, weekTotals } from "./weekStats";
 
 /**
  * Screen time per day for the last seven days, with the week's totals. Pointing at (or tabbing
