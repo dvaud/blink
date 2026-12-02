@@ -68,6 +68,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Only released builds update themselves (see src-tauri/src/updater.rs).
+          BLINK_SELF_UPDATE: "1"
           # A feed elsewhere (for example a public repo while this one is private).
           BLINK_UPDATE_URL: ${{ vars.BLINK_UPDATE_URL }}
         with:

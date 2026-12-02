@@ -64,4 +64,5 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   stay in the canonical form `Accelerator` prints.
 - Signing and updates: the updater's public key is in `tauri.conf.json`; the private key never goes in the repo
   (it is a repository secret). Signing secrets are optional in `scripts/ci-signing.sh`, so unsigned builds keep
-  working. Update packages are built only by the release workflow (`tauri.release.conf.json`).
+  working. Update packages are built only by the release workflow (`tauri.release.conf.json`), and only its builds
+  update themselves (`BLINK_SELF_UPDATE`); CI test builds don't look for updates.

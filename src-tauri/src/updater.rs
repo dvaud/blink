@@ -4,7 +4,9 @@
 //!
 //! The feed URL and the public key that release packages are checked against are in
 //! `tauri.conf.json` (`plugins.updater`); `BLINK_UPDATE_URL` at build time points a build at
-//! another feed. Only release builds for Windows and macOS update themselves.
+//! another feed. Only builds made by the release workflow update themselves (it sets
+//! `BLINK_SELF_UPDATE` at build time): a test build from CI or a local build is not a published
+//! version, and must neither look for updates nor be replaced by one.
 
 use crate::{engine, tray};
 use blink_core::{AppError, UpdateStatus};
@@ -38,9 +40,11 @@ fn updates(app: &AppHandle) -> &Updates {
     app.state::<Updates>().inner()
 }
 
-/// Whether this build can update itself.
+/// Whether this build updates itself: a released build for Windows or macOS.
 pub fn supported() -> bool {
-    cfg!(any(windows, target_os = "macos")) && !cfg!(debug_assertions)
+    cfg!(any(windows, target_os = "macos"))
+        && !cfg!(debug_assertions)
+        && option_env!("BLINK_SELF_UPDATE").is_some_and(|v| !v.trim().is_empty())
 }
 
 pub fn status(app: &AppHandle) -> UpdateStatus {

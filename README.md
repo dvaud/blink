@@ -248,8 +248,8 @@ The feed must be reachable without signing in. While this repository is private,
 not; either make it public, or publish releases from a public repository and set the repository variable
 `BLINK_UPDATE_URL` to that repository's `latest.json` URL (the release workflow builds it into the app).
 
-Only release builds for Windows and macOS update themselves; development builds show "This build doesn't update
-itself". On Windows the update runs the installer in passive mode (a progress bar, no questions) and starts Blink
+Only builds made by the release workflow update themselves (it sets `BLINK_SELF_UPDATE` when building). Test
+builds from CI and local builds show "This build doesn't update itself" and never contact the feed. On Windows the update runs the installer in passive mode (a progress bar, no questions) and starts Blink
 again; on macOS the app bundle is replaced and Blink restarts.
 
 ### Code signing
