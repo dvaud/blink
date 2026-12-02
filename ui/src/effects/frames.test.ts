@@ -19,6 +19,21 @@ describe("nudgeFrame", () => {
     expect(nudgeFrame(N.edgeIn, N.total, false).u.edge).toBe(1);
   });
 
+  it("nothing is sudden: the lid and the word take most of a second to arrive, at an even pace", () => {
+    const at = (ms: number) => nudgeFrame(ms, N.total, false);
+    const closing = [0.25, 0.5, 0.75].map((share) => at(N.lidStart + N.lidClose * share).u.lid / LID.blink);
+    expect(closing[0]).toBeCloseTo(0.146);
+    expect(closing[1]).toBeCloseTo(0.5);
+    expect(closing[2]).toBeCloseTo(0.854);
+    // The word is half there when the lid is most of the way down, and never jumps.
+    const closed = N.lidStart + N.lidClose;
+    expect(at(closed - N.wordIn).label).toBe(0);
+    expect(at(closed - N.wordIn / 2).label).toBeCloseTo(0.5);
+    for (let ms = 0; ms < N.total; ms += 16) {
+      expect(Math.abs(at(ms + 16).label - at(ms).label)).toBeLessThan(0.05);
+    }
+  });
+
   it("at the designed length: the edges light up, the lid dips once and the word shows while it is down", () => {
     const closed = N.lidStart + N.lidClose;
     const down = nudgeFrame(closed + N.lidDwell / 2, N.total, false);
@@ -26,11 +41,11 @@ describe("nudgeFrame", () => {
     expect(down.u.lid).toBeCloseTo(LID.blink);
     expect(down.label).toBe(1);
     expect(down).toMatchObject({ fade: NUDGE_STRENGTH, still: false });
-    // Open again while the edge light has only begun to leave.
+    // Open again before the edge light has gone: they leave together.
     const open = nudgeFrame(closed + N.lidDwell + N.lidOpen, N.total, false);
-    expect(open.u.lid).toBe(0);
-    expect(open.u.edge).toBeGreaterThan(0.9);
-    expect(open.label).toBe(0);
+    expect(open.u.lid).toBeCloseTo(0);
+    expect(open.u.edge).toBeGreaterThan(0.4);
+    expect(open.label).toBeCloseTo(0);
   });
 
   it("a longer nudge holds the edge light and blinks again", () => {
@@ -45,8 +60,8 @@ describe("nudgeFrame", () => {
       return count;
     };
     expect(dips(N.total)).toBe(1);
-    expect(dips(4000)).toBe(1);
-    expect(dips(5000)).toBe(2);
+    expect(dips(5000)).toBe(1);
+    expect(dips(6000)).toBe(2);
     expect(dips(10_000)).toBe(4);
     // The edge light stays on between the blinks.
     expect(nudgeFrame(2500, 5000, false).u.edge).toBe(1);

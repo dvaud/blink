@@ -163,8 +163,8 @@ const ROLES = {
 };
 // Motion timings in milliseconds; a pair is [from, to]. These are the design's own and carry over to the build.
 const TIME = {
-  // the nudge comes up slowly: the light is well on its way before the lid moves
-  nudge: { edgeIn: 900, lidStart: 600, lidClose: 600, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000, wordIn: 250, wordOut: 450 },
+  // the nudge comes up slowly, and nothing in it is sudden: the lid takes about a second to come down, and the word fades in with it
+  nudge: { edgeIn: 900, lidStart: 450, lidClose: 950, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000, wordIn: 750, wordOut: 600 },
   warning: { total: 10000, edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
   // the lid closing into a break, counted from the break's start
   breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, bloom: 1700 },
@@ -286,6 +286,7 @@ void main(){
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const seg = (t, a, b) => clamp((t - a) / (b - a));
 const eo = (t) => 1 - (1 - clamp(t)) ** 3;
+const eios = (t) => .5 - .5 * Math.cos(Math.PI * clamp(t));    // the gentlest: never much faster than a steady pace
 const eio = (t) => { const x = clamp(t); return x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2; };
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
@@ -303,9 +304,9 @@ function nudgeFrame(ms, reduced) {
     return { u: { ...OFF, edge: 1, lid: LID.blink }, fade: fade * NUDGE_STRENGTH, label: fade, still: true };
   }
   const closed = N.lidStart + N.lidClose, open = closed + N.lidDwell;
-  const lid = eio(seg(ms, N.lidStart, closed)) * (1 - eio(seg(ms, open, open + N.lidOpen)));
+  const lid = eios(seg(ms, N.lidStart, closed)) * (1 - eios(seg(ms, open, open + N.lidOpen)));
   const edge = eio(seg(ms, 0, N.edgeIn)) * (1 - eio(seg(ms, N.total - N.edgeOut, N.total)));
-  return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: NUDGE_STRENGTH, label: seg(ms, closed - N.wordIn, closed) * (1 - seg(ms, open, open + N.wordOut)) };
+  return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: NUDGE_STRENGTH, label: eios(seg(ms, closed - N.wordIn, closed)) * (1 - eios(seg(ms, open, open + N.wordOut))) };
 }
 
 /** A break (warning, break, end) at `t` seconds into the demo loop. */

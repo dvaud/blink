@@ -6,7 +6,7 @@
 import type { BreakKind } from "../lib/api";
 import { LID, NUDGE_STRENGTH, TIME } from "./design";
 import { OFF, type MaterialInputs } from "./material";
-import { clamp01, easeInOutCubic, easeOutCubic, segment } from "./timeline";
+import { clamp01, easeInOutCubic, easeInOutSine, easeOutCubic, segment } from "./timeline";
 
 /** One frame of the material. */
 export interface Frame {
@@ -47,15 +47,17 @@ export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): Nu
   const index = Math.min(count - 1, Math.max(0, Math.floor((ms - first) / every)));
   const start = first + index * every;
   const lid =
-    easeInOutCubic(segment(ms, start, start + close)) *
-    (1 - easeInOutCubic(segment(ms, start + close + dwell, start + blink)));
+    easeInOutSine(segment(ms, start, start + close)) *
+    (1 - easeInOutSine(segment(ms, start + close + dwell, start + blink)));
   const edge =
     easeInOutCubic(segment(ms, 0, N.edgeIn * speed)) *
     (1 - easeInOutCubic(segment(ms, durationMs - N.edgeOut * speed, durationMs)));
-  // The word shows from the first time the lid is down until it opens for the last time.
+  // The word fades in as the lid first comes down, and out as it opens for the last time.
   const closed = first + close;
   const lastOpens = first + (count - 1) * every + close + dwell;
-  const label = segment(ms, closed - N.wordIn * speed, closed) * (1 - segment(ms, lastOpens, lastOpens + N.wordOut * speed));
+  const label =
+    easeInOutSine(segment(ms, closed - N.wordIn * speed, closed)) *
+    (1 - easeInOutSine(segment(ms, lastOpens, lastOpens + N.wordOut * speed)));
   return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: NUDGE_STRENGTH, still: false, label };
 }
 
