@@ -4,16 +4,26 @@
 # virtual display, and checks the log for the expected events and for errors.
 #
 #   scripts/linux-smoke.sh              # CARGO_JOBS=2 by default; set CARGO_JOBS= for no limit
+#   scripts/linux-smoke.sh minimal      # the same session with the minimal reminder style
 #
-# Results go to target/linux-smoke/: a screenshot and window list per step, Blink.log, stdout.
+# Results go to target/linux-smoke/ (target/linux-smoke-minimal/ for the minimal style): a
+# screenshot and window list per step, Blink.log, stdout.
 # Linux has no idle/fullscreen/call detection, but windows, pages, commands and events are the
 # same code as on Windows and macOS. Transparent windows show black (Xvfb has no compositor).
 # Needs podman and Node; uses the host's Rust toolchain (mounted), so the host must be Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+style="${1:-full}"
+case "$style" in
+  full) out="$PWD/target/linux-smoke" ;;
+  minimal) out="$PWD/target/linux-smoke-minimal" ;;
+  *)
+    echo "usage: scripts/linux-smoke.sh [minimal]" >&2
+    exit 2
+    ;;
+esac
 image=localhost/blink-linux-smoke
-out="$PWD/target/linux-smoke"
 mkdir -p "$out"
 
 if ! podman image exists "$image"; then
@@ -30,7 +40,7 @@ podman run --rm --userns=keep-id \
   -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
   -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup:ro" \
   -v "$out:/out" \
-  -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_JOBS="${CARGO_JOBS-2}" \
+  -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_JOBS="${CARGO_JOBS-2}" -e SMOKE_STYLE="$style" \
   -e PATH=/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   "$image" bash /work/scripts/linux-smoke/session.sh || status=$?
 echo "Results in $out"

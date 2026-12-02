@@ -1,4 +1,4 @@
-use blink_core::{BreakKind, DayStats, Event, Outcome, Settings, Stats};
+use blink_core::{BreakKind, DayStats, Event, Outcome, ReminderStyle, Settings, Stats};
 
 #[test]
 fn defaults_are_valid() {
@@ -49,6 +49,27 @@ fn loading_fills_missing_fields_and_clamps_bad_values() {
 }
 
 #[test]
+fn the_minimal_style_and_the_fullscreen_choice_load_and_default_to_off() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.style, ReminderStyle::Full);
+    assert!(!defaults.smart_pause.fullscreen_minimal);
+    // A file from before these settings existed keeps what it had.
+    let old = Settings::from_json(r#"{"smartPause": {"fullscreenEnabled": false}}"#).unwrap();
+    assert_eq!(old.style, ReminderStyle::Full);
+    assert!(!old.smart_pause.fullscreen_enabled);
+    assert!(!old.smart_pause.fullscreen_minimal);
+    let new =
+        Settings::from_json(r#"{"style": "minimal", "smartPause": {"fullscreenMinimal": true}}"#)
+            .unwrap();
+    assert_eq!(new.style, ReminderStyle::Minimal);
+    assert!(new.smart_pause.fullscreen_minimal);
+    // A style this version doesn't know falls back without losing the rest.
+    let odd = Settings::from_json(r#"{"style": "tiny", "strictMode": true}"#).unwrap();
+    assert_eq!(odd.style, ReminderStyle::Full);
+    assert!(odd.strict_mode);
+}
+
+#[test]
 fn loading_rejects_garbage() {
     assert!(Settings::from_json("not json").is_err());
 }
@@ -94,6 +115,7 @@ fn stats_count_outcomes_per_day() {
         &Event::BlinkNudge {
             started_at: 0,
             duration_ms: 3000,
+            minimal: false,
         },
     );
     stats.record(

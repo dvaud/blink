@@ -148,11 +148,12 @@ async function init() {
   // Listen first, then ask: this window may load after the break started (it is created on
   // demand), and an event sent in between must not be missed.
   await onBlinkEvent((event) => {
-    if (event.type === "breakStarted") void start(event);
+    // A minimal break is drawn by the light overlays (nudge.ts): this screen stays away.
+    if (event.type === "breakStarted" && !event.minimal) void start(event);
     if (event.type === "breakEnded") leave(event.outcome === "completed");
   });
   const phase = await api.currentPhase();
-  if (phase?.phase === "break") void start(phase);
+  if (phase?.phase === "break" && !phase.minimal) void start(phase);
 }
 
 void init();

@@ -1,8 +1,8 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    BreakKind, CommandError, Event, Millis, Outcome, PhaseKind, ReminderSettings, Scheduler,
-    Settings, Signals, Snapshot, State,
+    BreakKind, CommandError, Event, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle,
+    Scheduler, Settings, Signals, Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -108,7 +108,7 @@ fn blink_nudges_fire_every_interval() {
     let times: Vec<Millis> = log.iter().map(|(t, _)| *t).collect();
     assert_eq!(times, vec![MIN, 2 * MIN, 3 * MIN]);
     assert!(
-        matches!(log[0].1, Event::BlinkNudge { started_at, duration_ms: 3000 } if started_at == MIN)
+        matches!(log[0].1, Event::BlinkNudge { started_at, duration_ms: 3000, minimal: false } if started_at == MIN)
     );
 }
 
@@ -503,11 +503,12 @@ fn events_serialize_for_the_frontend() {
         started_at: 1,
         ends_at: 2,
         strict: false,
+        minimal: false,
     })
     .unwrap();
     assert_eq!(
         json,
-        serde_json::json!({"type": "breakStarted", "kind": "short", "startedAt": 1, "endsAt": 2, "strict": false})
+        serde_json::json!({"type": "breakStarted", "kind": "short", "startedAt": 1, "endsAt": 2, "strict": false, "minimal": false})
     );
 }
 
@@ -885,4 +886,206 @@ fn the_wait_before_counting_as_away_is_not_screen_time() {
         s
     });
     assert_eq!(sim.s.status().next_break.unwrap().in_ms, 25 * MIN);
+}
+
+const FULLSCREEN: Signals = Signals {
+    idle_ms: 0,
+    fullscreen: true,
+    in_call: false,
+};
+
+/// Fullscreen apps get minimal reminders instead of none.
+fn minimal_in_fullscreen() -> Settings {
+    let mut s = settings();
+    s.smart_pause.fullscreen_minimal = true;
+    s
+}
+
+#[test]
+fn the_minimal_style_marks_every_reminder_and_drops_the_warning() {
+    let mut s = settings();
+    s.style = ReminderStyle::Minimal;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 21 * SEC);
+    let log = sim.take();
+    // Nine nudges, then the eye break straight away (no warning), then its end.
+    assert_eq!(kinds(&log[..9]), ["blink"; 9]);
+    assert!(
+        log[..9]
+            .iter()
+            .all(|(_, e)| matches!(e, Event::BlinkNudge { minimal: true, .. }))
+    );
+    assert_eq!(kinds(&log[9..]), ["break", "break-end"]);
+    assert_eq!(log[9].0, 10 * MIN);
+    assert!(matches!(
+        log[9].1,
+        Event::BreakStarted {
+            kind: BreakKind::Short,
+            minimal: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        log[10].1,
+        Event::BreakEnded {
+            outcome: Outcome::Completed,
+            ..
+        }
+    ));
+    assert_eq!(log[10].0, 10 * MIN + 20 * SEC);
+}
+
+#[test]
+fn the_full_style_is_not_minimal() {
+    let mut sim = Sim::new(settings());
+    sim.work(10 * MIN + 11 * SEC);
+    let log = sim.take();
+    assert!(log.iter().all(|(_, e)| !matches!(
+        e,
+        Event::BlinkNudge { minimal: true, .. } | Event::BreakStarted { minimal: true, .. }
+    )));
+    assert_eq!(sim.s.current().map(|c| c.minimal), Some(false));
+}
+
+#[test]
+fn a_fullscreen_app_gets_minimal_reminders_when_asked() {
+    let mut sim = Sim::new(minimal_in_fullscreen());
+    sim.run(10 * MIN + SEC, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log[..9]), ["blink"; 9]);
+    assert!(matches!(log[0].1, Event::BlinkNudge { minimal: true, .. }));
+    assert_eq!(kinds(&log[9..]), ["break"]);
+    assert!(matches!(
+        log[9].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+    let current = sim.s.current().expect("a break is running");
+    assert_eq!(current.phase, PhaseKind::Break);
+    assert!(current.minimal);
+    // Reminders are not held, so the state isn't "holding reminders".
+    assert_eq!(sim.s.status().state, State::OnBreak);
+}
+
+#[test]
+fn without_a_fullscreen_app_the_same_settings_give_full_reminders() {
+    let mut sim = Sim::new(minimal_in_fullscreen());
+    sim.work(10 * MIN + SEC);
+    let log = sim.take();
+    assert!(matches!(log[0].1, Event::BlinkNudge { minimal: false, .. }));
+    assert_eq!(kinds(&log[9..]), ["warning"]);
+}
+
+#[test]
+fn a_fullscreen_app_still_holds_reminders_by_default() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(12 * MIN, FULLSCREEN, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().state, State::Busy);
+}
+
+#[test]
+fn a_call_holds_reminders_even_in_a_fullscreen_app_with_minimal_reminders() {
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let call = Signals {
+        in_call: true,
+        ..FULLSCREEN
+    };
+    sim.run(12 * MIN, call, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().state, State::Busy);
+    // The call ends, the fullscreen app stays: the overdue break comes in its minimal form.
+    sim.run(12 * MIN + SEC, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["break"]);
+    assert!(matches!(
+        log[0].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+}
+
+#[test]
+fn watching_fullscreen_without_input_is_not_time_away_with_minimal_reminders() {
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    // Ten minutes of a film without touching anything: far past the 60 s idle threshold.
+    sim.run(10 * MIN + SEC, FULLSCREEN, true);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+}
+
+#[test]
+fn a_warning_becomes_a_minimal_break_when_a_fullscreen_app_comes_to_the_front() {
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 3 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    sim.run(10 * MIN + 4 * SEC, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end", "break"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }
+    ));
+    assert!(matches!(
+        log[1].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+}
+
+#[test]
+fn a_break_keeps_its_form_when_the_fullscreen_app_leaves() {
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(10 * MIN + SEC, FULLSCREEN, false);
+    sim.take();
+    sim.work(10 * MIN + 5 * SEC);
+    assert!(sim.s.current().is_some_and(|c| c.minimal));
+    // And one taken by hand while the fullscreen app is in front is minimal too.
+    let mut sim = Sim::new(minimal_in_fullscreen());
+    sim.run(MIN / 2, FULLSCREEN, false);
+    let events = ok(sim.s.take_break(BreakKind::Long, sim.now));
+    assert!(matches!(
+        events[0],
+        Event::BreakStarted {
+            kind: BreakKind::Long,
+            minimal: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_minimal_break_can_be_skipped_and_snoozed_unless_strict() {
+    let mut s = settings();
+    s.style = ReminderStyle::Minimal;
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    sim.work(10 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    let events = ok(sim.s.snooze(sim.now));
+    assert!(matches!(
+        events[0],
+        Event::BreakEnded {
+            outcome: Outcome::Snoozed,
+            ..
+        }
+    ));
+    // It comes back after the snooze time, again without a warning.
+    sim.work(12 * MIN + 2 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    ok(sim.s.skip(sim.now));
+
+    s.strict_mode = true;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + SEC);
+    assert_eq!(sim.s.skip(sim.now), Err(CommandError::Strict));
 }

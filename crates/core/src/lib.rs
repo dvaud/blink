@@ -21,7 +21,7 @@ pub use scheduler::{
     Activity, BreakKind, CommandError, CurrentPhase, Event, Millis, Outcome, PhaseKind, Scheduler,
     Signals, Snapshot, State, Status, TickOutput, Upcoming,
 };
-pub use settings::{ReminderSettings, Settings, SettingsError, SmartPause};
+pub use settings::{ReminderSettings, ReminderStyle, Settings, SettingsError, SmartPause};
 pub use shortcuts::{Accelerator, AcceleratorError, ShortcutAction, Shortcuts};
 pub use stats::{DayStats, HistoryDay, Stats};
 
@@ -49,6 +49,7 @@ pub fn typescript() -> String {
     let decls = [
         // Settings
         Settings::decl(&cfg),
+        ReminderStyle::decl(&cfg),
         ReminderSettings::decl(&cfg),
         SmartPause::decl(&cfg),
         Shortcuts::decl(&cfg),

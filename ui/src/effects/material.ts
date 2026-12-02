@@ -26,9 +26,11 @@ export interface MaterialInputs {
   breath: number;
   /** The brightening beat before a break lifts. */
   lift: number;
+  /** The edge light reduced to a hairline on all four edges: the minimal reminders. */
+  hair: number;
 }
 
-export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
+export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0 };
 
 export interface Material {
   /** Draws one frame; `timeSec` drives the drift of the light. Clears the canvas when all inputs are 0. */
@@ -51,7 +53,7 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uArch;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uArch;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -87,6 +89,17 @@ void main(){
     ec=mix(ec,vec3(1.),rim*.35);
     float ba=clamp(uEdge*.24*exp(-e/.07),0.,1.); C=night*ba; A=ba;
     float ea=clamp(uEdge*(rim*.9+glow),0.,1.); C=ec*ea+C*(1.-ea); A=ea+A*(1.-ea);
+  }
+
+  // Hairline: the edge light reduced to its rim, a few pixels wide on all four edges, on the same backing.
+  // The minimal reminders are drawn with it.
+  if(uHair>0.){
+    float eH=abs(-.007*log(exp(-dT/.007)+exp(-dS/.007)+exp(-dB/.007)));     // a tighter corner than the rim's
+    float rim=exp(-eH/.0028);
+    float glow=exp(-eH/.008)*.26;
+    vec3 hc=mix(tint,vec3(1.),rim*.30);
+    float ba=clamp(uHair*.28*exp(-eH/.011),0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
+    float ha=clamp(uHair*(rim*.95+glow),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
   }
 
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
@@ -211,6 +224,7 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
       bloom: u("uBloom"),
       breath: u("uBreath"),
       lift: u("uLift"),
+      hair: u("uHair"),
     } satisfies Record<keyof MaterialInputs, WebGLUniformLocation | null>,
   };
   gl.useProgram(program);

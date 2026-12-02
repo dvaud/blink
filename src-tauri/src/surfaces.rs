@@ -2,7 +2,8 @@
 //!
 //! - Blink nudge overlays: one per monitor, created hidden at startup and reused, so a nudge
 //!   starts instantly. Click-through and never focused. They also draw the light of the
-//!   pre-break warning (behind the pill, and on the screen edges before the break).
+//!   pre-break warning (behind the pill, and on the screen edges before the break), and the
+//!   minimal reminders, breaks included: those cover nothing and take no click.
 //! - Break screens: one per monitor, created when the pre-break warning starts (hidden behind
 //!   the warning) and closed after the break, so nothing heavy sits in memory between breaks.
 //! - Toast: the pre-break warning pill on the primary monitor, in a window just big enough for
@@ -229,6 +230,11 @@ pub fn ensure_breaks(app: &AppHandle) {
     if windows_with(app, BREAK).is_empty() {
         create_overlays(app, BREAK, "break.html", false, &displays(app));
     }
+}
+
+/// Closes the break screens now: a minimal break doesn't use them.
+pub fn close_breaks(app: &AppHandle) {
+    close_all(app, BREAK);
 }
 
 /// Closes the break screens after `delay`, unless a new warning or break has started by then.

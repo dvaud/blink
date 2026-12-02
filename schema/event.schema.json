@@ -11,6 +11,10 @@
           "format": "uint64",
           "minimum": 0
         },
+        "minimal": {
+          "description": "Shown in its minimal form.",
+          "type": "boolean"
+        },
         "startedAt": {
           "type": "integer",
           "format": "uint64",
@@ -24,7 +28,8 @@
       "required": [
         "type",
         "startedAt",
-        "durationMs"
+        "durationMs",
+        "minimal"
       ]
     },
     {
@@ -86,6 +91,10 @@
         "kind": {
           "$ref": "#/$defs/BreakKind"
         },
+        "minimal": {
+          "description": "Shown in its minimal form: the screen stays open and usable.",
+          "type": "boolean"
+        },
         "startedAt": {
           "type": "integer",
           "format": "uint64",
@@ -104,7 +113,8 @@
         "kind",
         "startedAt",
         "endsAt",
-        "strict"
+        "strict",
+        "minimal"
       ]
     },
     {

@@ -8,6 +8,34 @@
   <body class="nudge">
     <canvas id="light"></canvas>
     <div class="label" id="label"><span class="cue glass">Blink</span></div>
+    <!-- The minimal reminders: the lid as a small eye, or a figure that stretches with the breath. -->
+    <div class="chip glass" id="chip" data-kind="blink" aria-hidden="true">
+      <svg class="eye" viewBox="0 0 32 18">
+        <defs>
+          <linearGradient id="chip-across" gradientUnits="userSpaceOnUse" x1="2" y1="0" x2="30" y2="0">
+            <stop class="from" offset="0" /><stop class="to" offset="1" />
+          </linearGradient>
+          <clipPath id="chip-opening"><path /></clipPath>
+        </defs>
+        <circle class="iris" cx="16" cy="9.4" r="3.5" fill="url(#chip-across)" clip-path="url(#chip-opening)" />
+        <path class="lashes" d="M9.5 11.8l-1.2 2.7M16 12.6v3M22.5 11.8l1.2 2.7" stroke="url(#chip-across)" stroke-width="1.7" />
+        <path class="lids" stroke="url(#chip-across)" stroke-width="2" />
+      </svg>
+      <svg class="figure" viewBox="0 0 20 18">
+        <defs>
+          <linearGradient id="chip-down" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="17">
+            <stop class="from" offset="0" /><stop class="to" offset="1" />
+          </linearGradient>
+        </defs>
+        <circle cx="10" cy="3" r="2.1" fill="url(#chip-down)" />
+        <g stroke="url(#chip-down)" stroke-width="1.6">
+          <path d="M10 6.9V11.8M6.9 17L10 11.8L13.1 17" />
+          <path class="arms" />
+        </g>
+      </svg>
+      <span class="count"></span>
+      <span class="line"><i></i></span>
+    </div>
     <script type="module" src="/src/nudge.ts"></script>
   </body>
 </html>

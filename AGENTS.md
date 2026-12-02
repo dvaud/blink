@@ -54,11 +54,22 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `--u`) instead of adding styles, and change the mock-up along with the app.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
+- Every reminder has a minimal form (`Settings::style`, or `SmartPause::fullscreen_minimal` while a fullscreen
+  app is in front): the scheduler marks the event `minimal`, and the light overlays draw it, breaks included
+  (no break window, no warning, no focus). It is a hairline on the screen edges (the shader's `hair` input) and
+  a chip at the top (`effects/chip.ts`): an eye that blinks or closes, or a figure that stretches with the
+  breath, with the count over the line of light. Their frames (`miniNudgeFrame`, `miniBreakFrame`) are still
+  images whose strength is the canvas's opacity, so a break that plays for minutes over a film or a game costs
+  next to nothing; keep it that way. These shapes passed a blind recognition test before they were built
+  (people shown only the picture named the reminder), so don't change what they depict without testing again.
+- A still frame is drawn again a few times a second (`MaterialLayer`), never just once: WebKit drops what a
+  page drew while its window was hidden.
 - This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run
   in CI (`.github/workflows/ci.yml`). `scripts/check-targets.sh` lints the shell for both targets locally with
   stand-in `llvm-rc`/`cc`/`ar` tools (clippy never links). `scripts/linux-smoke.sh` builds and runs the app in a
   podman container (about 2 GB of RAM while compiling; run it alone) and leaves screenshots of each step in
   `target/linux-smoke/`: use it to check shell or page changes end to end, and look at the screenshots.
+  `scripts/linux-smoke.sh minimal` does the same with the minimal reminder style.
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

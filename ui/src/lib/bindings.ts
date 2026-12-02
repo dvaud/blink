@@ -3,6 +3,10 @@
 
 export type Settings = { version: number, 
 /**
+ * How the reminders look: in full, or as their minimal forms.
+ */
+style: ReminderStyle, 
+/**
  * Short, click-through nudges to blink.
  */
 blink: ReminderSettings, 
@@ -39,6 +43,8 @@ shortcuts: Shortcuts,
  */
 autoUpdate: boolean, };
 
+export type ReminderStyle = "full" | "minimal";
+
 export type ReminderSettings = { enabled: boolean, 
 /**
  * Seconds of active use between reminders.
@@ -59,9 +65,15 @@ idleEnabled: boolean,
  */
 idleThresholdSecs: number, 
 /**
- * Hold reminders while a fullscreen app (video, game, presentation) is in front.
+ * Treat a fullscreen app (video, game, presentation) in front specially: hold reminders
+ * while it is there, or show them in their minimal form (`fullscreen_minimal`).
  */
 fullscreenEnabled: boolean, 
+/**
+ * While a fullscreen app is in front, show the reminders in their minimal form instead of
+ * holding them. Has no effect unless `fullscreen_enabled` is on.
+ */
+fullscreenMinimal: boolean, 
 /**
  * Hold reminders while the microphone is in use (calls, meetings).
  */
@@ -96,7 +108,15 @@ field: string,
  */
 message: string, };
 
-export type BlinkEvent = { "type": "blinkNudge", startedAt: number, durationMs: number, } | { "type": "warningStarted", kind: BreakKind, startedAt: number, endsAt: number, } | { "type": "warningEnded", kind: BreakKind, outcome: Outcome, } | { "type": "breakStarted", kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, } | { "type": "breakEnded", kind: BreakKind, outcome: Outcome, } | { "type": "paused", until: number | null, } | { "type": "resumed" };
+export type BlinkEvent = { "type": "blinkNudge", startedAt: number, durationMs: number, 
+/**
+ * Shown in its minimal form.
+ */
+minimal: boolean, } | { "type": "warningStarted", kind: BreakKind, startedAt: number, endsAt: number, } | { "type": "warningEnded", kind: BreakKind, outcome: Outcome, } | { "type": "breakStarted", kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, 
+/**
+ * Shown in its minimal form: the screen stays open and usable.
+ */
+minimal: boolean, } | { "type": "breakEnded", kind: BreakKind, outcome: Outcome, } | { "type": "paused", until: number | null, } | { "type": "resumed" };
 
 export type BreakKind = "short" | "long";
 
@@ -110,7 +130,11 @@ pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | 
 
 export type State = "working" | "idle" | "busy" | "paused" | "warning" | "onBreak";
 
-export type CurrentPhase = { phase: PhaseKind, kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, };
+export type CurrentPhase = { phase: PhaseKind, kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, 
+/**
+ * A break shown in its minimal form. Always false for a warning.
+ */
+minimal: boolean, };
 
 export type PhaseKind = "warning" | "break";
 

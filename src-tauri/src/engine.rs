@@ -181,10 +181,14 @@ pub fn command(
 fn dispatch(app: &AppHandle, event: Event) {
     log::debug!("event: {event:?}");
     match &event {
-        Event::BlinkNudge { duration_ms, .. } => {
+        Event::BlinkNudge {
+            duration_ms,
+            minimal,
+            ..
+        } => {
             if surfaces::ensure_nudges(app) {
                 // New overlays are still loading: replay the nudge once they can hear it.
-                let (app, duration_ms) = (app.clone(), *duration_ms);
+                let (app, duration_ms, minimal) = (app.clone(), *duration_ms, *minimal);
                 std::thread::spawn(move || {
                     std::thread::sleep(NUDGE_LOAD_DELAY);
                     emit(
@@ -192,6 +196,7 @@ fn dispatch(app: &AppHandle, event: Event) {
                         &Event::BlinkNudge {
                             started_at: now_ms(),
                             duration_ms,
+                            minimal,
                         },
                     );
                 });
@@ -212,6 +217,13 @@ fn dispatch(app: &AppHandle, event: Event) {
             if *outcome != Outcome::Started {
                 surfaces::close_breaks_later(app, Duration::ZERO);
             }
+        }
+        Event::BreakStarted { minimal: true, .. } => {
+            // A minimal break is drawn by the nudge overlays, which stay click-through: no
+            // break screens. Break screens built for a warning that was withdrawn go now.
+            // Overlays created here ask for the running break as soon as they have loaded.
+            surfaces::close_breaks(app);
+            surfaces::ensure_nudges(app);
         }
         Event::BreakStarted { .. } => surfaces::ensure_breaks(app),
         Event::BreakEnded { .. } => surfaces::close_breaks_later(app, BREAK_OUTRO),

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs inside the container (see scripts/linux-smoke.sh): builds Blink with the frontend embedded,
-# runs one short session under Xvfb, restarts it once, and checks the log.
+# runs one short session under Xvfb, restarts it once, and checks the log. SMOKE_STYLE is the
+# reminder style to run it with: full (the default) or minimal.
 set -uo pipefail
 out=/out
+style="${SMOKE_STYLE:-full}"
 rm -rf "${out:?}"/* && mkdir -p "$out/home"
 
 echo "==> building blink-app (debug, frontend embedded)"
@@ -16,12 +18,14 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 R
 config="$XDG_CONFIG_HOME/com.blinkreminder.desktop"
 data="$XDG_DATA_HOME/com.blinkreminder.desktop"
 mkdir -p "$config" "$data"
-# Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it.
-cat > "$config/settings.json" <<'JSON'
+# Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it. The minimal style
+# has no warning: its break starts at 90 s.
+cat > "$config/settings.json" <<JSON
 { "blink": {"enabled": true, "intervalSecs": 30, "durationSecs": 3},
   "shortBreak": {"enabled": true, "intervalSecs": 90, "durationSecs": 6},
   "longBreak": {"enabled": false, "intervalSecs": 3600, "durationSecs": 300},
-  "preBreakWarningSecs": 5 }
+  "preBreakWarningSecs": 5,
+  "style": "$style" }
 JSON
 
 # Six earlier days of stats, so the settings window's history chart has something to show.
@@ -53,9 +57,14 @@ at 4 && "$app" > "$out/second-launch.log" 2>&1
 second=$?
 at 8 && snap 1-settings
 at 32 && snap 2-nudge
-at 93 && snap 3-warning
-at 99 && snap 4-break
-at 108 && snap 5-after-break
+if [ "$style" = minimal ]; then
+  at 93 && snap 3-break
+  at 99 && snap 4-after-break
+else
+  at 93 && snap 3-warning
+  at 99 && snap 4-break
+  at 108 && snap 5-after-break
+fi
 # The default global shortcut for pause/resume (CmdOrCtrl is Ctrl on Linux), twice.
 at 109 && xdotool key ctrl+alt+shift+p
 at 111 && xdotool key ctrl+alt+shift+p
@@ -88,7 +97,16 @@ expect "second launch exits cleanly" test "$second" -eq 0
 expect "no panic" not grep -q "panicked" "$out/stdout.log" "$out/stdout-restart.log"
 expect "no errors logged (Rust or pages)" not grep -q "\]\[ERROR\]" "$log"
 expect "blink nudge" grep -q "event: BlinkNudge" "$log"
-expect "warning, then break" grep -q "event: WarningEnded { kind: Short, outcome: Started }" "$log"
+if [ "$style" = minimal ]; then
+  expect "the nudge is minimal" grep -q "event: BlinkNudge {.*minimal: true" "$log"
+  expect "the light overlay played it" grep -q "minimal nudge played" "$log"
+  expect "no warning" not grep -q "event: WarningStarted" "$log"
+  expect "the break is minimal" grep -q "event: BreakStarted { kind: Short.*minimal: true" "$log"
+else
+  expect "the nudge is full" grep -q "event: BlinkNudge {.*minimal: false" "$log"
+  expect "warning, then break" grep -q "event: WarningEnded { kind: Short, outcome: Started }" "$log"
+  expect "the break is full" grep -q "event: BreakStarted { kind: Short.*minimal: false" "$log"
+fi
 expect "break completed" grep -q "event: BreakEnded { kind: Short, outcome: Completed }" "$log"
 expect "timers saved" grep -q '"savedAt"' "$out/state.json"
 expect "global shortcuts registered" grep -q "4 global shortcuts registered, 0 unavailable" "$log"

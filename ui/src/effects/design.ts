@@ -45,6 +45,11 @@ export const TIME = {
   breakOut: { brighten: 350, lift: 750, textOut: 330, bloomOut: 330, dimFrom: 660 },
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
+  /**
+   * The minimal nudge: the chip comes, the small eye blinks twice, the chip goes. A longer nudge
+   * waits `pause` and blinks twice again.
+   */
+  mini: { chipIn: 600, blink: { close: 280, dwell: 90, open: 400 }, between: 230, pause: 700, chipOut: 600 },
 } as const;
 
 /**
@@ -52,6 +57,16 @@ export const TIME = {
  * user works, so it is quieter than the rest.
  */
 export const NUDGE_STRENGTH = 0.7;
+
+/**
+ * The minimal reminders: the same parts drawn small. A hairline of the edge light, and a chip
+ * with the lid as a small eye, or a small figure that stretches with the breath.
+ * `strength`: the hairline at rest (it plays over work or a video, like the nudge). `settle`:
+ * how much of it a long break's breath takes away between breaths. `still`: how far the small
+ * eye is closed in the still image of a nudge under reduced motion. `arms`: the angle of the
+ * figure's arms, in degrees above the horizontal, between breaths and at a full breath.
+ */
+export const MINI = { strength: 0.7, settle: 0.35, still: 0.55, arms: { rest: -42, up: 38 } } as const;
 
 /**
  * How far the lid comes down, in screen heights: for a blink, and to close the screen. In a blink

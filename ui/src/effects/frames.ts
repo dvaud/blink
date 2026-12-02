@@ -4,7 +4,7 @@
 // design/reminders.html; the timings are in design.ts.
 
 import type { BreakKind } from "../lib/api";
-import { LID, NUDGE_STRENGTH, TIME } from "./design";
+import { LID, MINI, NUDGE_STRENGTH, TIME } from "./design";
 import { OFF, type MaterialInputs } from "./material";
 import { clamp01, easeInOutCubic, easeInOutSine, easeOutCubic, segment } from "./timeline";
 
@@ -164,6 +164,17 @@ export interface BreakFrame extends Frame {
   done: boolean;
 }
 
+/** The breath `ms` into a break: how full it is (0..1), and whether it is being drawn in. */
+function breathAt(ms: number): { inhale: boolean; breath: number } {
+  const B = TIME.breath;
+  const beat = Math.max(0, ms - TIME.breakIn.ring) % (B.in + B.out);
+  const inhale = beat < B.in;
+  const breath = inhale
+    ? 0.5 - 0.5 * Math.cos((Math.PI * beat) / B.in)
+    : 0.5 + 0.5 * Math.cos((Math.PI * (beat - B.in)) / B.out);
+  return { inhale, breath };
+}
+
 /** How long a break takes to leave the screen: the sky brightens, then the lid lifts. */
 export const BREAK_OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
 
@@ -193,12 +204,7 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
       done: leaving && out >= R.fadeOut,
     };
   }
-  const B = TIME.breath;
-  const beat = Math.max(0, ms - I.ring) % (B.in + B.out);
-  const inhale = beat < B.in;
-  const breath = inhale
-    ? 0.5 - 0.5 * Math.cos((Math.PI * beat) / B.in)
-    : 0.5 + 0.5 * Math.cos((Math.PI * (beat - B.in)) / B.out);
+  const { inhale, breath } = breathAt(ms);
   return {
     u: {
       ...OFF,
@@ -213,6 +219,110 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
     text: segment(ms, I.text[0], I.text[1]) * (1 - segment(out, 0, O.textOut)),
     left,
     inhale,
+    done: leaving && out >= BREAK_OUT_MS,
+  };
+}
+
+// ── the minimal reminders ──────────────────────────────────────────────────────────────────────
+// The same parts drawn small: a hairline of the edge light (`hair`), and a chip where the word
+// and the pill sit, holding the lid as a small eye or a small figure, and for a break the count
+// over the line of light. The hairline is a still image whose strength is the canvas's opacity,
+// so it costs one draw however long the reminder lasts.
+
+/** A frame of a minimal reminder: the hairline, and the state of the chip. */
+export interface MiniFrame extends Frame {
+  /** Opacity of the chip. */
+  chip: number;
+  /**
+   * The small sign in the chip, 0..1: how far the eye is closed (nudge, eye break), or how far
+   * the figure's arms are raised (long break).
+   */
+  glyph: number;
+}
+
+/**
+ * The minimal blink nudge, `ms` after it starts: the hairline comes up on the screen edges, and
+ * in the chip the small eye blinks twice. A shorter nudge plays faster; a longer one blinks
+ * twice again after a pause, as often as fits.
+ */
+export function miniNudgeFrame(ms: number, durationMs: number, reduced: boolean): MiniFrame {
+  const N = TIME.nudge;
+  const M = TIME.mini;
+  const R = TIME.reduced;
+  const speed = Math.min(1, durationMs / N.total);
+  const u = { ...OFF, hair: 1 };
+  if (reduced) {
+    const fade = segment(ms, 0, R.fadeIn * speed) * (1 - segment(ms, durationMs - R.fadeOut * speed, durationMs));
+    return { u, fade: fade * MINI.strength, still: true, chip: fade, glyph: MINI.still };
+  }
+  const close = M.blink.close * speed;
+  const dwell = M.blink.dwell * speed;
+  const one = close + dwell + M.blink.open * speed;
+  const between = M.between * speed;
+  const pair = 2 * one + between;
+  const pause = M.pause * speed;
+  const first = M.chipIn * speed;
+  // The time for blinking: the whole nudge but the chip's arrival and departure.
+  const room = durationMs - (M.chipIn + M.chipOut) * speed;
+  const count = Math.max(1, Math.floor((room + pause) / (pair + pause) + 1e-6));
+  const every = room / count;
+  const index = Math.min(count - 1, Math.max(0, Math.floor((ms - first) / every)));
+  const into = ms - (first + index * every + (every - pair) / 2); // into this pair of blinks
+  const blink = (x: number) => easeInOutSine(segment(x, 0, close)) * (1 - easeInOutSine(segment(x, close + dwell, one)));
+  const rim =
+    easeInOutCubic(segment(ms, 0, N.edgeIn * speed)) *
+    (1 - easeInOutCubic(segment(ms, durationMs - N.edgeOut * speed, durationMs)));
+  const chip =
+    easeInOutSine(segment(ms, 0, M.chipIn * speed)) *
+    (1 - easeInOutSine(segment(ms, durationMs - M.chipOut * speed, durationMs)));
+  return { u, fade: MINI.strength * rim, still: true, chip, glyph: Math.max(blink(into), blink(into - one - between)) };
+}
+
+export interface MiniBreakFrame extends MiniFrame {
+  /** The share of the break that is left: the length of the line of light. */
+  left: number;
+  /** The break has left the screen. */
+  done: boolean;
+}
+
+/**
+ * A minimal break. It is the break's own choreography with the small parts: the eye closes as
+ * the lid would and opens at the end; in a long break the figure stretches and the hairline
+ * swells with the breath; and the hairline brightens for a beat before it goes.
+ */
+export function miniBreakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): MiniBreakFrame {
+  const I = TIME.breakIn;
+  const O = TIME.breakOut;
+  const R = TIME.reduced;
+  const ms = Math.max(0, b.ms);
+  const out = Math.max(0, b.leavingMs ?? 0);
+  const leaving = b.leavingMs !== null;
+  const left = 1 - clamp01(ms / Math.max(1, b.lengthMs));
+  const long = kind === "long";
+  if (reduced) {
+    const fade = segment(ms, 0, R.fadeIn) * (1 - segment(out, 0, R.fadeOut));
+    return {
+      u: { ...OFF, hair: 1 },
+      fade: fade * MINI.strength,
+      still: true,
+      chip: fade,
+      glyph: long ? 0.5 : 1,
+      left,
+      done: leaving && out >= R.fadeOut,
+    };
+  }
+  const { breath } = breathAt(ms);
+  // Here as the lid would be: it comes with the break, and goes after the brightening beat.
+  const here = easeInOutCubic(segment(ms, 0, I.lid)) * (1 - easeInOutCubic(segment(out, O.brighten, BREAK_OUT_MS)));
+  const lift = segment(out, 0, O.brighten) * (1 - segment(out, O.dimFrom, BREAK_OUT_MS));
+  const strength = (MINI.strength + (1 - MINI.strength) * lift) * (long ? 1 - MINI.settle * (1 - breath) : 1);
+  return {
+    u: { ...OFF, hair: 1, lift },
+    fade: strength * here,
+    still: true,
+    chip: easeInOutSine(segment(ms, 0, TIME.mini.chipIn)) * (1 - segment(out, BREAK_OUT_MS - O.textOut, BREAK_OUT_MS)),
+    glyph: long ? breath : here,
+    left,
     done: leaving && out >= BREAK_OUT_MS,
   };
 }

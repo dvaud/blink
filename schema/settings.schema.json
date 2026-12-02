@@ -66,6 +66,7 @@
       "default": {
         "callsEnabled": true,
         "fullscreenEnabled": true,
+        "fullscreenMinimal": false,
         "idleEnabled": true,
         "idleThresholdSecs": 120
       }
@@ -81,6 +82,11 @@
       "description": "Strict mode removes Skip, Snooze and Pause while a break is running.",
       "type": "boolean",
       "default": false
+    },
+    "style": {
+      "description": "How the reminders look: in full, or as their minimal forms.",
+      "$ref": "#/$defs/ReminderStyle",
+      "default": "full"
     },
     "version": {
       "type": "integer",
@@ -113,6 +119,21 @@
         "enabled",
         "intervalSecs",
         "durationSecs"
+      ]
+    },
+    "ReminderStyle": {
+      "description": "How a reminder is shown.",
+      "oneOf": [
+        {
+          "description": "Light over the whole screen; a break closes the screen after a warning.",
+          "type": "string",
+          "const": "full"
+        },
+        {
+          "description": "A hairline of light on the screen edges and a small sign at the top. Nothing is covered\nand nothing takes a click, so a break needs no warning.",
+          "type": "string",
+          "const": "minimal"
+        }
       ]
     },
     "Shortcuts": {
@@ -162,9 +183,14 @@
           "default": true
         },
         "fullscreenEnabled": {
-          "description": "Hold reminders while a fullscreen app (video, game, presentation) is in front.",
+          "description": "Treat a fullscreen app (video, game, presentation) in front specially: hold reminders\nwhile it is there, or show them in their minimal form (`fullscreen_minimal`).",
           "type": "boolean",
           "default": true
+        },
+        "fullscreenMinimal": {
+          "description": "While a fullscreen app is in front, show the reminders in their minimal form instead of\nholding them. Has no effect unless `fullscreen_enabled` is on.",
+          "type": "boolean",
+          "default": false
         },
         "idleEnabled": {
           "description": "Stop the timers while the user is away from the keyboard and mouse.",

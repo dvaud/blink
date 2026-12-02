@@ -17,8 +17,13 @@
 //! still screen time, and time away counts from the last input or the end of the call, whichever
 //! is later. The wait before the user counts as away (the idle threshold) is screen time only
 //! until then: once the user turns out to be away, it is taken back from the timers and the stats.
+//!
+//! Reminders also have a minimal form, which covers nothing and takes no click: a nudge or break
+//! is marked `minimal` when the user chose that style, or when a fullscreen app is in front and
+//! the user chose minimal reminders over holding them there. A minimal break starts without a
+//! warning, because it closes nothing.
 
-use crate::settings::{ReminderSettings, Settings};
+use crate::settings::{ReminderSettings, ReminderStyle, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -84,6 +89,8 @@ pub enum Event {
     BlinkNudge {
         started_at: Millis,
         duration_ms: Millis,
+        /// Shown in its minimal form.
+        minimal: bool,
     },
     WarningStarted {
         kind: BreakKind,
@@ -99,6 +106,8 @@ pub enum Event {
         started_at: Millis,
         ends_at: Millis,
         strict: bool,
+        /// Shown in its minimal form: the screen stays open and usable.
+        minimal: bool,
     },
     BreakEnded {
         kind: BreakKind,
@@ -147,6 +156,8 @@ pub struct CurrentPhase {
     pub started_at: Millis,
     pub ends_at: Millis,
     pub strict: bool,
+    /// A break shown in its minimal form. Always false for a warning.
+    pub minimal: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -229,6 +240,8 @@ enum Phase {
         /// Strict mode as it was when the break started, so toggling the setting mid-break never
         /// disagrees with the buttons the break screen shows.
         strict: bool,
+        /// Its form is fixed at the start too: a break doesn't change shape half-way.
+        minimal: bool,
     },
 }
 
@@ -255,6 +268,8 @@ pub struct Scheduler {
     /// Active time counted since the user last showed up (input, or being busy). It is taken
     /// back if they turn out to be away.
     unconfirmed: Millis,
+    /// A fullscreen app was in front on the last tick.
+    fullscreen: bool,
 }
 
 impl Scheduler {
@@ -268,6 +283,7 @@ impl Scheduler {
             last_tick: None,
             busy_at: None,
             unconfirmed: 0,
+            fullscreen: false,
         }
     }
 
@@ -338,8 +354,12 @@ impl Scheduler {
             dt = 0; // the time since the last tick was paused time
         }
 
-        let busy = self.is_busy(signals);
-        if busy {
+        self.fullscreen = signals.fullscreen;
+        // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is
+        // also so while a fullscreen app gets minimal reminders instead of none.
+        let busy = self.is_held(signals);
+        let engaged = busy || self.is_engaged(signals);
+        if engaged {
             self.busy_at = Some(now);
         }
         // Time away counts from the last input or the end of a call, whichever is later.
@@ -372,6 +392,14 @@ impl Scheduler {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
+                } else if self.minimal_now() {
+                    // A fullscreen app that gets minimal reminders came to the front: the
+                    // warning goes, and the break starts in its minimal form.
+                    out.events.push(Event::WarningEnded {
+                        kind,
+                        outcome: Outcome::Cancelled,
+                    });
+                    self.start_break(kind, now, &mut out.events);
                 } else if now >= ends_at {
                     out.events.push(Event::WarningEnded {
                         kind,
@@ -390,7 +418,7 @@ impl Scheduler {
 
         let smart = self.settings.smart_pause;
         // No input during a call or a fullscreen video doesn't mean the user is away.
-        let idle = !busy && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
+        let idle = !engaged && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
         self.unconfirmed = self.unconfirmed.min(away_for);
         self.activity = if idle {
             Activity::Idle
@@ -578,18 +606,21 @@ impl Scheduler {
                 started_at,
                 ends_at,
                 strict: self.settings.strict_mode,
+                minimal: false,
             }),
             Phase::Break {
                 kind,
                 started_at,
                 ends_at,
                 strict,
+                minimal,
             } => Some(CurrentPhase {
                 phase: PhaseKind::Break,
                 kind,
                 started_at,
                 ends_at,
                 strict,
+                minimal,
             }),
         }
     }
@@ -620,10 +651,26 @@ impl Scheduler {
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
 
-    /// Busy means reminders are held: a fullscreen app or a call, for the checks that are on.
-    fn is_busy(&self, signals: Signals) -> bool {
+    /// Reminders are held: a call, or a fullscreen app that doesn't get minimal reminders, for
+    /// the checks that are on.
+    fn is_held(&self, signals: Signals) -> bool {
+        let smart = self.settings.smart_pause;
+        (smart.fullscreen_enabled && !smart.fullscreen_minimal && signals.fullscreen)
+            || (smart.calls_enabled && signals.in_call)
+    }
+
+    /// A fullscreen app or a call has the user's attention, held or not: they are at the screen.
+    fn is_engaged(&self, signals: Signals) -> bool {
         let smart = self.settings.smart_pause;
         (smart.fullscreen_enabled && signals.fullscreen) || (smart.calls_enabled && signals.in_call)
+    }
+
+    /// Reminders that start now take their minimal form: the user's style, or a fullscreen app
+    /// in front that gets minimal reminders.
+    fn minimal_now(&self) -> bool {
+        let smart = self.settings.smart_pause;
+        self.settings.style == ReminderStyle::Minimal
+            || (smart.fullscreen_enabled && smart.fullscreen_minimal && self.fullscreen)
     }
 
     fn reminder(&self, kind: BreakKind) -> ReminderSettings {
@@ -703,12 +750,14 @@ impl Scheduler {
         Event::BlinkNudge {
             started_at: now,
             duration_ms: secs(self.settings.blink.duration_secs),
+            minimal: self.minimal_now(),
         }
     }
 
     fn start_warning(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
         let warning = secs(self.settings.pre_break_warning_secs);
-        if warning == 0 {
+        // A minimal break closes nothing, so there is nothing to warn about.
+        if warning == 0 || self.minimal_now() {
             self.start_break(kind, now, events);
             return;
         }
@@ -728,17 +777,20 @@ impl Scheduler {
     fn start_break(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
         let ends_at = now + secs(self.reminder(kind).duration_secs);
         let strict = self.settings.strict_mode;
+        let minimal = self.minimal_now();
         self.phase = Phase::Break {
             kind,
             started_at: now,
             ends_at,
             strict,
+            minimal,
         };
         events.push(Event::BreakStarted {
             kind,
             started_at: now,
             ends_at,
             strict,
+            minimal,
         });
     }
 

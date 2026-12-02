@@ -2,7 +2,8 @@
 // (with a fresh canvas) when the GPU context was lost, which happens after sleep or a driver
 // reset; a lost context would otherwise leave the overlay blank until the app restarts.
 //
-// A still frame (reduced motion) is drawn once and then only faded with the canvas's opacity.
+// A still frame (reduced motion, and the hairline of the minimal reminders) is not drawn every
+// frame: it is faded with the canvas's opacity, and drawn again only now and then.
 
 import { log } from "../lib/log";
 import type { Roles } from "./design";
@@ -17,12 +18,20 @@ export const prefersReducedMotion = () => reducedMotion.matches;
 /** The light starts a little way into its drift, where it is already well spread. */
 const TIME_OFFSET_SEC = 20;
 
+/**
+ * A still frame is drawn again this often. A web view may drop what was drawn while its window
+ * was hidden (WebKitGTK does: the first frame is drawn before the window is shown), and a still
+ * frame that is never drawn again would then stay blank for as long as the reminder lasts.
+ */
+const STILL_REDRAW_MS = 250;
+
 export class MaterialLayer {
   private canvas: HTMLCanvasElement;
   private material: Material | null = null;
   private failed = false;
-  /** The still frame that is on the canvas, if any. */
+  /** The still frame that is on the canvas, if any, and when it was drawn. */
   private drawn: string | null = null;
+  private drawnAt = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -70,9 +79,11 @@ export class MaterialLayer {
       return;
     }
     const key = JSON.stringify(frame.u);
-    if (key !== this.drawn) {
+    const now = performance.now();
+    if (key !== this.drawn || now - this.drawnAt >= STILL_REDRAW_MS) {
       this.material?.render(frame.u, TIME_OFFSET_SEC);
       this.drawn = key;
+      this.drawnAt = now;
     }
   }
 }

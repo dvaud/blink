@@ -14,6 +14,8 @@ pub const SETTINGS_VERSION: u32 = 1;
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub version: u32,
+    /// How the reminders look: in full, or as their minimal forms.
+    pub style: ReminderStyle,
     /// Short, click-through nudges to blink.
     pub blink: ReminderSettings,
     /// Eye breaks (20-20-20 rule by default).
@@ -36,6 +38,18 @@ pub struct Settings {
     pub auto_update: bool,
 }
 
+/// How a reminder is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ReminderStyle {
+    /// Light over the whole screen; a break closes the screen after a warning.
+    #[default]
+    Full,
+    /// A hairline of light on the screen edges and a small sign at the top. Nothing is covered
+    /// and nothing takes a click, so a break needs no warning.
+    Minimal,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReminderSettings {
@@ -53,8 +67,12 @@ pub struct SmartPause {
     pub idle_enabled: bool,
     /// Seconds without input after which the user counts as away.
     pub idle_threshold_secs: u32,
-    /// Hold reminders while a fullscreen app (video, game, presentation) is in front.
+    /// Treat a fullscreen app (video, game, presentation) in front specially: hold reminders
+    /// while it is there, or show them in their minimal form (`fullscreen_minimal`).
     pub fullscreen_enabled: bool,
+    /// While a fullscreen app is in front, show the reminders in their minimal form instead of
+    /// holding them. Has no effect unless `fullscreen_enabled` is on.
+    pub fullscreen_minimal: bool,
     /// Hold reminders while the microphone is in use (calls, meetings).
     pub calls_enabled: bool,
 }
@@ -63,6 +81,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
+            style: ReminderStyle::Full,
             blink: ReminderSettings {
                 enabled: true,
                 interval_secs: 5 * 60,
@@ -96,6 +115,7 @@ impl Default for SmartPause {
             idle_enabled: true,
             idle_threshold_secs: 2 * 60,
             fullscreen_enabled: true,
+            fullscreen_minimal: false,
             calls_enabled: true,
         }
     }

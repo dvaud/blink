@@ -6,6 +6,7 @@ import {
   isAppError,
   type Overview,
   type ReminderSettings,
+  type ReminderStyle,
   type Settings,
   type SettingsError,
   type State,
@@ -51,6 +52,36 @@ const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string; hint: string
 ];
 
 /** "Eye break interval must be between 30 s and 24 h." */
+const STYLES: { value: ReminderStyle; label: string }[] = [
+  { value: "full", label: "Full" },
+  { value: "minimal", label: "Minimal" },
+];
+
+const STYLE_HINT: Record<ReminderStyle, string> = {
+  full: "Light on the screen edges; a break covers the screen.",
+  minimal: "A thin line round the screen and a small sign at the top. Nothing is covered or stopped.",
+};
+
+/** What happens to reminders while a fullscreen app (a film, a game, slides) is in front. */
+type DuringFullscreen = "hold" | "minimal" | "usual";
+
+const FULLSCREEN: { value: DuringFullscreen; label: string }[] = [
+  { value: "hold", label: "Hold reminders" },
+  { value: "minimal", label: "Minimal reminders" },
+  { value: "usual", label: "Reminders as usual" },
+];
+
+const FULLSCREEN_HINT: Record<DuringFullscreen, string> = {
+  hold: "Reminders wait until the app is no longer fullscreen.",
+  minimal: "Reminders play over the app in their minimal style and stop nothing.",
+  usual: "Reminders play as they do anywhere else.",
+};
+
+function duringFullscreen({ smartPause }: Settings): DuringFullscreen {
+  if (!smartPause.fullscreenEnabled) return "usual";
+  return smartPause.fullscreenMinimal ? "minimal" : "hold";
+}
+
 function describeProblems(fields: SettingsError[]): string {
   return fields.map((f) => `${FIELD_LABEL[f.field] ?? f.field} ${f.message}.`).join(" ");
 }
@@ -180,10 +211,13 @@ export function App() {
               durationUnit="min"
               onChange={(longBreak) => update((s) => ({ ...s, longBreak }))}
             />
+            <Field label="Style" hint={STYLE_HINT[draft.style]}>
+              <Choice value={draft.style} options={STYLES} onChange={(style) => update((s) => ({ ...s, style }))} />
+            </Field>
           </Section>
 
           <Section title="Breaks">
-            <Field label="Warning before a break">
+            <Field label="Warning before a break" hint={draft.style === "minimal" ? "Minimal breaks start without one." : undefined}>
               <NumberInput value={draft.preBreakWarningSecs} unit="s" invalid={bad("preBreakWarningSecs")} onChange={(v) => update((s) => ({ ...s, preBreakWarningSecs: v }))} />
             </Field>
             <Field label="Snooze for">
@@ -204,7 +238,15 @@ export function App() {
                 onChange={(v) => update((s) => ({ ...s, smartPause: { ...s.smartPause, idleThresholdSecs: Math.round(v * 60) } }))}
               />
             </Field>
-            <Toggle label="Hold reminders during fullscreen apps" checked={draft.smartPause.fullscreenEnabled} onChange={(fullscreenEnabled) => update((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreenEnabled } }))} />
+            <Field label="During fullscreen apps" hint={FULLSCREEN_HINT[duringFullscreen(draft)]}>
+              <Choice
+                value={duringFullscreen(draft)}
+                options={FULLSCREEN}
+                onChange={(choice) =>
+                  update((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreenEnabled: choice !== "usual", fullscreenMinimal: choice === "minimal" } }))
+                }
+              />
+            </Field>
             <Toggle label="Hold reminders during calls (microphone in use)" checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => update((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
           </Section>
 
@@ -454,6 +496,18 @@ function NumberInput({ value, unit, step = 1, invalid = false, onChange }: { val
       />
       <span className="unit">{unit}</span>
     </span>
+  );
+}
+
+function Choice<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <select className="choice" value={value} onChange={(e) => onChange(e.target.value as T)}>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
   );
 }
 

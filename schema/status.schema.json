@@ -67,6 +67,10 @@
         "kind": {
           "$ref": "#/$defs/BreakKind"
         },
+        "minimal": {
+          "description": "A break shown in its minimal form. Always false for a warning.",
+          "type": "boolean"
+        },
         "phase": {
           "$ref": "#/$defs/PhaseKind"
         },
@@ -84,7 +88,8 @@
         "kind",
         "startedAt",
         "endsAt",
-        "strict"
+        "strict",
+        "minimal"
       ]
     },
     "PhaseKind": {
