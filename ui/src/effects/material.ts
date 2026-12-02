@@ -51,7 +51,7 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uArch;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -76,7 +76,7 @@ void main(){
   float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
   float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
   float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
-  float shallow=fall(uBlink*1.2,uBlink*3.5,uLid);                    // 1 while the lid is only a blink, 0 once it is a curtain
+  float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
 
   // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
   // reads over white windows.
@@ -99,8 +99,9 @@ void main(){
     float fr=exp(-pow((uv.y-edge+feather*.55)/(feather*.34),2.));          // the bright fringe along the lid's edge
     vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
     col+=uLead*rays*.16;
-    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
-    float ba=inside*.30;
+    float quiet=1.-.22*shallow;                                       // a blink's lid is fainter than a closing one
+    float a=clamp((inside*.40*(.75+.41*rays+.34*rib)+fr*.28)*quiet,0.,1.);
+    float ba=inside*.30*quiet;
     vec3 Ct=col*a+night*ba*(1.-a); float At=a+ba*(1.-a);                  // translucent: a blink
     float ad=max(inside,fr*.6);                                       // deep: a break
     vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
@@ -118,8 +119,8 @@ void main(){
     float fr=exp(-pow((y-edge+feather*.55)/(feather*.34),2.));
     vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
     col+=uBody*rays*.16;
-    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
-    float ba=inside*.30;
+    float a=clamp((inside*.40*(.75+.41*rays+.34*rib)+fr*.28)*.78,0.,1.);   // as faint as the upper lid in a blink
+    float ba=inside*.30*.78;
     C=col*a+night*ba*(1.-a)+C*(1.-(a+ba*(1.-a))); A=a+ba*(1.-a)+A*(1.-(a+ba*(1.-a)));
   }
 
@@ -215,7 +216,7 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
   gl.useProgram(program);
   gl.uniform3fv(u("uNight"), rgb(TOKENS.night));
   gl.uniform3f(u("uOrb"), ORB.cy, ORB.r, ORB.swell);
-  gl.uniform1f(u("uBlink"), LID.blink);
+  gl.uniform1f(u("uArch"), LID.arch);
 
   const setRoles = (next: Roles) => {
     gl.useProgram(program);

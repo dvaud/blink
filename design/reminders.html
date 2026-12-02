@@ -175,8 +175,9 @@ const TIME = {
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
 };
 // How far the lid comes down, in screen heights: for a blink, and to close the screen for a break. In a blink
-// the lower lid comes up to meet it (`lower`), by less, as in an eye.
-const LID = { blink: 0.17, lower: 0.1, closed: 1.45 };
+// the lower lid comes up to meet it (`lower`), by less, as in an eye; both stay small, so they don't get in the way
+// of work. Down to about `arch` a lid is arched like an eyelid; deeper, it flattens into a curtain.
+const LID = { blink: 0.11, lower: 0.065, arch: 0.17, closed: 1.45 };
 // How strong the nudge's light is at its peak: it appears while the user works, so it is quieter than the rest.
 const NUDGE_STRENGTH = 0.7;
 // The long break's breathing ring, round the whole column: centre, resting radius and how much a full breath
@@ -188,7 +189,7 @@ const DEMO = { loop: 20, nudgeAt: [1.0, 6.3, 11.6, 16.9], warningAt: 0.8, warnin
 const FRAG = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uArch;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -213,7 +214,7 @@ void main(){
   float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
   float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
   float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
-  float shallow=fall(uBlink*1.2,uBlink*3.5,uLid);                    // 1 while the lid is only a blink, 0 once it is a curtain
+  float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
 
   // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
   // reads over white windows.
@@ -236,8 +237,9 @@ void main(){
     float fr=exp(-pow((uv.y-edge+feather*.55)/(feather*.34),2.));          // the bright fringe along the lid's edge
     vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
     col+=uLead*rays*.16;
-    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
-    float ba=inside*.30;
+    float quiet=1.-.22*shallow;                                       // a blink's lid is fainter than a closing one
+    float a=clamp((inside*.40*(.75+.41*rays+.34*rib)+fr*.28)*quiet,0.,1.);
+    float ba=inside*.30*quiet;
     vec3 Ct=col*a+night*ba*(1.-a); float At=a+ba*(1.-a);                  // translucent: a blink
     float ad=max(inside,fr*.6);                                       // deep: a break
     vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
@@ -255,8 +257,8 @@ void main(){
     float fr=exp(-pow((y-edge+feather*.55)/(feather*.34),2.));
     vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
     col+=uBody*rays*.16;
-    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
-    float ba=inside*.30;
+    float a=clamp((inside*.40*(.75+.41*rays+.34*rib)+fr*.28)*.78,0.,1.);   // as faint as the upper lid in a blink
+    float ba=inside*.30*.78;
     C=col*a+night*ba*(1.-a)+C*(1.-(a+ba*(1.-a))); A=a+ba*(1.-a)+A*(1.-(a+ba*(1.-a)));
   }
 
@@ -431,7 +433,7 @@ const stages = SCREENS.map((screen) => {
       const loc = (n) => gl.getUniformLocation(prog, n);
       gl.uniform3fv(loc("uLead"), rgb(TOKENS[roles.lead])); gl.uniform3fv(loc("uBody"), rgb(TOKENS[roles.body]));
       gl.uniform3fv(loc("uFringe"), rgb(TOKENS[roles.fringe])); gl.uniform3fv(loc("uNight"), rgb(TOKENS.night));
-      gl.uniform3f(loc("uOrb"), ORB.cy, ORB.r, ORB.swell); gl.uniform1f(loc("uBlink"), LID.blink);
+      gl.uniform3f(loc("uOrb"), ORB.cy, ORB.r, ORB.swell); gl.uniform1f(loc("uArch"), LID.arch);
       st.gl = gl; st.vao = gl.createVertexArray(); st.uRes = loc("uRes"); st.uT = loc("uT");
       st.loc = Object.fromEntries(Object.keys(OFF).map((n) => [n, loc("u" + n[0].toUpperCase() + n.slice(1))]));
     }

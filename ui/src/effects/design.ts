@@ -55,9 +55,11 @@ export const NUDGE_STRENGTH = 0.7;
 
 /**
  * How far the lid comes down, in screen heights: for a blink, and to close the screen. In a blink
- * the lower lid comes up to meet it (`lower`), by less, as in an eye.
+ * the lower lid comes up to meet it (`lower`), by less, as in an eye; both stay small, so they
+ * don't get in the way of work. Down to about `arch` a lid is arched like an eyelid; deeper, it
+ * flattens into a curtain.
  */
-export const LID = { blink: 0.17, lower: 0.1, closed: 1.45 } as const;
+export const LID = { blink: 0.11, lower: 0.065, arch: 0.17, closed: 1.45 } as const;
 
 /**
  * The long break's breathing ring, round the whole text column: centre, resting radius and how
