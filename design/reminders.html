@@ -12,6 +12,7 @@
   shader and the text layer. The reminders differ only in the inputs they feed the material:
     edge   light on all four screen edges                  nudge, last 3 s of the warning
     lid    how far the light has come down from the top    LID.blink = a blink, LID.closed = a break
+    lower  how far the lower lid has come up to meet it    a blink only
     deep   the lid turns from translucent to night sky     breaks
     leak   light behind the warning pill                   warning
     bloom  drifting blooms and the breathing ring          long break (the ring goes round the whole text column)
@@ -135,7 +136,7 @@
         <h3>One material, four reminders</h3>
         <div class="sw" id="swatches"></div>
         <ul>
-          <li><b>The lid.</b> Light comes down from the top edge like an eyelid: a dip is a blink, fully down is a break.</li>
+          <li><b>The lid.</b> Light comes down from the top edge like an eyelid: a dip is a blink (a lower lid rises to meet it), fully down is a break.</li>
           <li><b>The count.</b> Thin numerals over one thin line of light that runs out with the time; identical in both breaks. The long break only adds a ring to breathe with.</li>
           <li><b>The colours.</b> Three lights on one night sky, the leading one at the top. Teal leads the nudge and the eye break, violet the long break.</li>
           <li><b>The type.</b> One family: thin numerals, semibold titles, spaced capitals for short cues.</li>
@@ -173,8 +174,9 @@ const TIME = {
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
 };
-// How far the lid comes down, in screen heights: for a blink, and to close the screen for a break.
-const LID = { blink: 0.17, closed: 1.45 };
+// How far the lid comes down, in screen heights: for a blink, and to close the screen for a break. In a blink
+// the lower lid comes up to meet it (`lower`), by less, as in an eye.
+const LID = { blink: 0.17, lower: 0.1, closed: 1.45 };
 // How strong the nudge's light is at its peak: it appears while the user works, so it is quieter than the rest.
 const NUDGE_STRENGTH = 0.7;
 // The long break's breathing ring, round the whole column: centre, resting radius and how much a full breath
@@ -186,7 +188,7 @@ const DEMO = { loop: 20, nudgeAt: [1.0, 6.3, 11.6, 16.9], warningAt: 0.8, warnin
 const FRAG = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -214,11 +216,10 @@ void main(){
   float shallow=fall(uBlink*1.2,uBlink*3.5,uLid);                    // 1 while the lid is only a blink, 0 once it is a curtain
 
   // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
-  // reads over white windows. While the lid dips, the bottom edge rises a little to meet it.
+  // reads over white windows.
   if(uEdge>0.){
     float rim=exp(-eRim/.006);
-    float rise=shallow*clamp(uLid/uBlink,0.,1.);
-    float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14+rise*exp(-dB/.055)*.30)*(.72+.45*rays);
+    float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14)*(.72+.45*rays);
     vec3 ec=tint;
     ec=mix(ec,vec3(1.),rim*.35);
     float ba=clamp(uEdge*.24*exp(-e/.07),0.,1.); C=night*ba; A=ba;
@@ -242,6 +243,21 @@ void main(){
     vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
     vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
     C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
+  }
+
+  // The lower lid: in a blink, the same light rises a little from the bottom edge to meet the lid, arched
+  // the other way, so the two leave an eye-shaped opening. Always translucent.
+  if(uLower>0.){
+    vec2 n=abs(uv-.5)*2.; float y=1.-uv.y;
+    float edge=uLower*(1.+.55*(n.x*n.x-.35))+(wave-.5)*min(.34,uLower*.5);
+    float feather=clamp(uLower*.9,.04,.30);
+    float inside=fall(edge-feather,edge,y);
+    float fr=exp(-pow((y-edge+feather*.55)/(feather*.34),2.));
+    vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
+    col+=uBody*rays*.16;
+    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
+    float ba=inside*.30;
+    C=col*a+night*ba*(1.-a)+C*(1.-(a+ba*(1.-a))); A=a+ba*(1.-a)+A*(1.-(a+ba*(1.-a)));
   }
 
   // Warning: light leaking from behind the pill along the top edge, growing as the countdown runs,
@@ -291,7 +307,7 @@ const eio = (t) => { const x = clamp(t); return x < .5 ? 4 * x ** 3 : 1 - (-2 * 
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
-const OFF = { edge: 0, lid: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
+const OFF = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
 const span = (ms, [from, to]) => seg(ms, from, to);
 const BREAK_AT = DEMO.warningAt + DEMO.warning, BREAK_END = BREAK_AT + DEMO.break;
 const OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
@@ -301,12 +317,12 @@ function nudgeFrame(ms, reduced) {
   const N = TIME.nudge, R = TIME.reduced;
   if (reduced) {
     const fade = seg(ms, 0, R.fadeIn) * (1 - seg(ms, N.total - R.fadeOut, N.total));
-    return { u: { ...OFF, edge: 1, lid: LID.blink }, fade: fade * NUDGE_STRENGTH, label: fade, still: true };
+    return { u: { ...OFF, edge: 1, lid: LID.blink, lower: LID.lower }, fade: fade * NUDGE_STRENGTH, label: fade, still: true };
   }
   const closed = N.lidStart + N.lidClose, open = closed + N.lidDwell;
   const lid = eios(seg(ms, N.lidStart, closed)) * (1 - eios(seg(ms, open, open + N.lidOpen)));
   const edge = eio(seg(ms, 0, N.edgeIn)) * (1 - eio(seg(ms, N.total - N.edgeOut, N.total)));
-  return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: NUDGE_STRENGTH, label: eios(seg(ms, closed - N.wordIn, closed)) * (1 - eios(seg(ms, open, open + N.wordOut))) };
+  return { u: { ...OFF, edge, lid: LID.blink * lid, lower: LID.lower * lid }, fade: NUDGE_STRENGTH, label: eios(seg(ms, closed - N.wordIn, closed)) * (1 - eios(seg(ms, open, open + N.wordOut))) };
 }
 
 /** A break (warning, break, end) at `t` seconds into the demo loop. */
@@ -331,7 +347,7 @@ function breakFrame(t, kind, reduced) {
       brk: span(ms, I.text) * (1 - seg(out, 0, O.textOut)), left: 1 - clamp(ms / (DEMO.break * 1000)), count: Math.max(0, Math.ceil(BREAK_END - t)), inhale };
     if (reduced) return { ...text, pill: 0, brk: span(ms, R.textIn) * (1 - seg(out, 0, R.fadeOut)), breath: .5, still: true,
       u: { ...OFF, lid: LID.closed, deep: 1, bloom: kind === "long" ? 1 : 0, breath: .5 }, fade: seg(ms, 0, R.fadeIn) * (1 - seg(out, 0, R.fadeOut)) };
-    return { ...text, breath, u: {
+    return { ...text, breath, u: { ...OFF,
       edge: .9 * (1 - span(ms, I.edgeOut)), lid: LID.closed * eio(seg(ms, 0, I.lid)) * (1 - eio(seg(out, O.brighten, OUT_MS))), deep: span(ms, I.sky),
       leak: 1 - seg(ms, 0, I.leakOut), bloom: kind === "long" ? eio(seg(ms, I.ring, I.ring + I.bloom)) * (1 - seg(out, 0, O.bloomOut)) : 0,
       breath, lift: seg(out, 0, O.brighten) * (1 - seg(out, O.dimFrom, OUT_MS)) } };

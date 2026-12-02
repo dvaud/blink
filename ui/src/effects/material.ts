@@ -1,5 +1,5 @@
 // The one material every reminder is drawn with: light that comes down from the top edge like an
-// eyelid. The reminders differ only in the inputs they feed it (MaterialInputs). The shader is
+// eyelid (and, in a blink, up from the bottom edge like the lower one). The reminders differ only in the inputs they feed it (MaterialInputs). The shader is
 // the one in design/reminders.html, where the look was agreed on.
 //
 // Framework-free on purpose: pages only create it, feed it inputs and a time, and destroy it.
@@ -8,12 +8,14 @@
 
 import { LID, ORB, ROLES, TOKENS, rgb, type Roles } from "./design";
 
-/** What the material draws. Every input is 0 when off; all but `lid` run from 0 to 1. */
+/** What the material draws. Every input is 0 when off; all but the two lids run from 0 to 1. */
 export interface MaterialInputs {
   /** Light on all four screen edges: the nudge, and the last seconds of the warning. */
   edge: number;
   /** How far the light has come down from the top, in screen heights (see `LID`). */
   lid: number;
+  /** How far the lower lid has come up from the bottom, in screen heights: only in a blink. */
+  lower: number;
   /** Turns the lid from translucent light into the night sky of a break. */
   deep: number;
   /** Light at the top edge, behind the warning pill. */
@@ -26,7 +28,7 @@ export interface MaterialInputs {
   lift: number;
 }
 
-export const OFF: MaterialInputs = { edge: 0, lid: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
+export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
 
 export interface Material {
   /** Draws one frame; `timeSec` drives the drift of the light. Clears the canvas when all inputs are 0. */
@@ -49,7 +51,7 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -77,11 +79,10 @@ void main(){
   float shallow=fall(uBlink*1.2,uBlink*3.5,uLid);                    // 1 while the lid is only a blink, 0 once it is a curtain
 
   // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
-  // reads over white windows. While the lid dips, the bottom edge rises a little to meet it.
+  // reads over white windows.
   if(uEdge>0.){
     float rim=exp(-eRim/.006);
-    float rise=shallow*clamp(uLid/uBlink,0.,1.);
-    float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14+rise*exp(-dB/.055)*.30)*(.72+.45*rays);
+    float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14)*(.72+.45*rays);
     vec3 ec=tint;
     ec=mix(ec,vec3(1.),rim*.35);
     float ba=clamp(uEdge*.24*exp(-e/.07),0.,1.); C=night*ba; A=ba;
@@ -105,6 +106,21 @@ void main(){
     vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
     vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
     C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
+  }
+
+  // The lower lid: in a blink, the same light rises a little from the bottom edge to meet the lid, arched
+  // the other way, so the two leave an eye-shaped opening. Always translucent.
+  if(uLower>0.){
+    vec2 n=abs(uv-.5)*2.; float y=1.-uv.y;
+    float edge=uLower*(1.+.55*(n.x*n.x-.35))+(wave-.5)*min(.34,uLower*.5);
+    float feather=clamp(uLower*.9,.04,.30);
+    float inside=fall(edge-feather,edge,y);
+    float fr=exp(-pow((y-edge+feather*.55)/(feather*.34),2.));
+    vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
+    col+=uBody*rays*.16;
+    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
+    float ba=inside*.30;
+    C=col*a+night*ba*(1.-a)+C*(1.-(a+ba*(1.-a))); A=a+ba*(1.-a)+A*(1.-(a+ba*(1.-a)));
   }
 
   // Warning: light leaking from behind the pill along the top edge, growing as the countdown runs,
@@ -188,6 +204,7 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
     inputs: {
       edge: u("uEdge"),
       lid: u("uLid"),
+      lower: u("uLower"),
       deep: u("uDeep"),
       leak: u("uLeak"),
       bloom: u("uBloom"),

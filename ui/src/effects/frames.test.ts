@@ -39,6 +39,9 @@ describe("nudgeFrame", () => {
     const down = nudgeFrame(closed + N.lidDwell / 2, N.total, false);
     expect(down.u.edge).toBe(1);
     expect(down.u.lid).toBeCloseTo(LID.blink);
+    // The lower lid has come up to meet it, by less.
+    expect(down.u.lower).toBeCloseTo(LID.lower);
+    expect(LID.lower).toBeLessThan(LID.blink);
     expect(down.label).toBe(1);
     expect(down).toMatchObject({ fade: NUDGE_STRENGTH, still: false });
     // Open again before the edge light has gone: they leave together.
@@ -78,7 +81,7 @@ describe("nudgeFrame", () => {
     const frames = [100, 1200, N.total - 100].map((ms) => nudgeFrame(ms, N.total, true));
     for (const frame of frames) {
       expect(frame.still).toBe(true);
-      expect(frame.u).toEqual({ ...OFF, edge: 1, lid: LID.blink });
+      expect(frame.u).toEqual({ ...OFF, edge: 1, lid: LID.blink, lower: LID.lower });
     }
     expect(frames.map((frame) => frame.label)).toEqual([0.2, 1, expect.closeTo(1 / 6)]);
     // The image is as quiet as the moving nudge; the word is not dimmed with it.

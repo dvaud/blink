@@ -8,7 +8,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
 ## What it does
 
 - **Blink nudges** (default every 5 min, 3 s): the edges of every monitor light up and light dips down from the
-  top edge like an eyelid, with the word "Blink"; a longer nudge blinks more than once. Translucent and
+  top edge like an eyelid while a lower lid rises to meet it, with the word "Blink"; a longer nudge blinks more than once. Translucent and
   click-through: you can keep working.
 - **Eye breaks** (every 20 min, 20 s) and **long breaks** (every 60 min, 5 min): a 10-second warning pill at the
   top of the screen (Start now / Snooze / Skip) with light growing behind it; in its last 3 s the screen edges
