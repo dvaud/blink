@@ -2,8 +2,8 @@
 
 A desktop app for Windows and macOS that reminds you to blink and rest your eyes: soft blink nudges, 20-20-20 eye
 breaks and longer breaks, which pause by themselves while you're away, in a call or watching something fullscreen.
-For those who want less, every reminder has a minimal form: a thin line round the screen and a small sign at the
-top, which cover and stop nothing and can also play over fullscreen apps.
+For those who want less, every reminder has a minimal form: only a thin line of light on the screen edges, which
+covers and stops nothing and can also play over fullscreen apps.
 
 This is the MVP: every core function works, with a basic but animated UI to test it.
 
@@ -20,20 +20,24 @@ This is the MVP: every core function works, with a basic but animated UI to test
   The break screen suggests something to do, a different tip from break to break. A break that ran its full
   length ends with a soft chime, so you can keep your eyes off the screen.
 - **Minimal reminders** (Settings → Reminders → Style, or only during fullscreen apps: see Smart pause): the
-  same reminders drawn small. A hairline of the edge light runs round every monitor, and a small chip appears at
-  the top centre, where the word and the pill sit. Nothing is covered, nothing takes a click or the keyboard
-  focus, and whatever is playing goes on.
-  - Blink nudge: a small eye in the chip blinks twice.
-  - Eye break: the eye closes and stays closed next to the countdown, over the line of light; it opens when
-    the break is over.
-  - Long break: a small figure raises its arms as the breath comes in (4 s in, 6 s out) next to the countdown,
-    and the hairline swells and settles with it.
+  same reminders as nothing but a hairline of the edge light round every monitor. There is no box, word, count
+  or sound: the light arrives and leaves slowly, so you can notice it and can just as well ignore it. Nothing
+  is covered, nothing takes a click or the keyboard focus, and whatever is playing goes on. Each reminder
+  moves in its own way:
+  - Blink nudge: the top line bows down and the bottom line rises a little, once, like lids, and the light
+    fades.
+  - Eye break: the hairline is the line of light. It runs out with the 20 seconds, from the bottom centre up
+    both sides to the top centre; when it is gone, the break is over.
+  - Long break: the hairline, in the long break's colours, swells and settles at breathing pace (4 s in, 6 s
+    out) for the whole break, and brightens for a moment before it leaves.
   A minimal break starts without a warning (it interrupts nothing) and has no buttons: skip or snooze it from
-  the tray or with the shortcuts. It ends with the chime like any break, and counts in the stats the same way.
+  the tray or with the shortcuts. It ends without the chime (it may be playing over a film) and counts in the
+  stats like any break.
 - **Reduce motion**: with the system's reduce-motion setting on (Windows: Accessibility → Visual effects →
   Animation effects off; macOS: Accessibility → Display → Reduce motion), every reminder fades in and out as a
   still image, nothing slides, and the long break says "Breathe slowly" instead of pacing the breath. The
-  minimal forms fade in and out too: the small eye doesn't blink and the figure doesn't move.
+  minimal forms fade in and out too: the nudge shows its lids already lowered, the eye break's line stays
+  whole and the long break's line doesn't swell.
 - **Smart pause**:
   - Timers stop while you're away (no input for 2 min). Being away longer than a break counts as that break.
     The 2 minutes of waiting don't count as screen time once you turn out to be away, so the stats and
@@ -171,11 +175,12 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 16. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor as a still
     image; the warning pill appears without sliding; the break screen fades in with a still sky. Switched off
     again, the light moves as before.
-17. **Minimal style** (Settings → Reminders → Style: Minimal, save). Blink nudge: a thin line of light round
-    every monitor and a small chip at the top centre with an eye that blinks twice. Eye break now: no warning;
-    the eye closes next to a countdown over a line of light, and you can keep working, clicking and typing
-    (also where the chip is). It ends by itself with the chime; …+S skips it. Long break now: a small figure
-    raises and lowers its arms slowly next to the countdown.
+17. **Minimal style** (Settings → Reminders → Style: Minimal, save). Blink nudge: a thin line of light fades
+    in round every monitor, its top line bows down and its bottom line rises once, and it fades; no word, no
+    box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
+    the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
+    sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
+    break. Each should be easy to notice and easy to ignore.
 18. **Minimal reminders over fullscreen** (Style back on Full; Settings → Smart pause → During fullscreen
     apps: Minimal reminders; eye breaks every 0.5 min). Play a video fullscreen: the breaks and nudges appear
     over it in their minimal form, the video keeps playing and keeps the keyboard focus (space still pauses

@@ -59,7 +59,7 @@ const STYLES: { value: ReminderStyle; label: string }[] = [
 
 const STYLE_HINT: Record<ReminderStyle, string> = {
   full: "Light on the screen edges; a break covers the screen.",
-  minimal: "A thin line round the screen and a small sign at the top. Nothing is covered or stopped.",
+  minimal: "Only a thin line of light on the screen edges. Nothing is covered, stopped or sounded.",
 };
 
 /** What happens to reminders while a fullscreen app (a film, a game, slides) is in front. */

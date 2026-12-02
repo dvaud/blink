@@ -46,10 +46,10 @@ export const TIME = {
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
   /**
-   * The minimal nudge: the chip comes, the small eye blinks twice, the chip goes. A longer nudge
-   * waits `pause` and blinks twice again.
+   * The minimal reminders arrive and leave more slowly than the full ones: they must never catch
+   * the eye. `lidClose`, `lidDwell`, `lidOpen`: the one dip of the minimal nudge's lids.
    */
-  mini: { chipIn: 600, blink: { close: 280, dwell: 90, open: 400 }, between: 230, pause: 700, chipOut: 600 },
+  mini: { in: 1400, out: 1200, lidClose: 1100, lidDwell: 250, lidOpen: 1200 },
 } as const;
 
 /**
@@ -59,14 +59,15 @@ export const TIME = {
 export const NUDGE_STRENGTH = 0.7;
 
 /**
- * The minimal reminders: the same parts drawn small. A hairline of the edge light, and a chip
- * with the lid as a small eye, or a small figure that stretches with the breath.
- * `strength`: the hairline at rest (it plays over work or a video, like the nudge). `settle`:
- * how much of it a long break's breath takes away between breaths. `still`: how far the small
- * eye is closed in the still image of a nudge under reduced motion. `arms`: the angle of the
- * figure's arms, in degrees above the horizontal, between breaths and at a full breath.
+ * The minimal reminders: a hairline of the edge light on the screen edges and nothing else, for
+ * people who want only a thought put in their mind while they work or watch a film. Each reminder
+ * does one thing with the hairline: its lids dip (nudge), it runs out with the time (eye break),
+ * it swells and settles with the breath (long break).
+ * `strength`: the hairline at rest. `lid`, `lower`: how far its top line bows down and its bottom
+ * line rises when the lids are closed, in screen heights: a few pixels. `settle`: how much of the
+ * light a long break's breath takes away between breaths.
  */
-export const MINI = { strength: 0.7, settle: 0.35, still: 0.55, arms: { rest: -42, up: 38 } } as const;
+export const MINI = { strength: 0.7, lid: 0.034, lower: 0.02, settle: 0.45 } as const;
 
 /**
  * How far the lid comes down, in screen heights: for a blink, and to close the screen. In a blink

@@ -56,12 +56,16 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - Every reminder has a minimal form (`Settings::style`, or `SmartPause::fullscreen_minimal` while a fullscreen
   app is in front): the scheduler marks the event `minimal`, and the light overlays draw it, breaks included
-  (no break window, no warning, no focus). It is a hairline on the screen edges (the shader's `hair` input) and
-  a chip at the top (`effects/chip.ts`): an eye that blinks or closes, or a figure that stretches with the
-  breath, with the count over the line of light. Their frames (`miniNudgeFrame`, `miniBreakFrame`) are still
-  images whose strength is the canvas's opacity, so a break that plays for minutes over a film or a game costs
-  next to nothing; keep it that way. These shapes passed a blind recognition test before they were built
-  (people shown only the picture named the reminder), so don't change what they depict without testing again.
+  (no break window, no warning, no focus, no chime). It is only a hairline on the screen edges (the shader's
+  `hair` input), with one behaviour per reminder: the nudge's top and bottom lines dip once like lids
+  (`squint`), the eye break's line runs out with the time from the bottom centre to the top centre (`spent`),
+  and the long break's line swells and settles with the breath (`breath`). No box, word, count or sound: the
+  user rejected a version with a chip at the top as far too distracting; a minimal reminder must be easy to
+  notice and easy to ignore, and must ask nothing of the user. Their frames (`miniNudgeFrame`,
+  `miniBreakFrame`) are still images whose strength is the canvas's opacity, and the shader skips every pixel
+  away from the edges, so a break that plays for minutes over a film or a game costs next to nothing; keep it
+  that way. The user chose this look knowing that strangers shown only the picture don't name the reminder
+  from it (the chip version did pass that test).
 - A still frame is drawn again a few times a second (`MaterialLayer`), never just once: WebKit drops what a
   page drew while its window was hidden.
 - This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run

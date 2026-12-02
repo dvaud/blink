@@ -6,7 +6,7 @@
 // Each window draws its own monitor; windows stay in step because their inputs and time come
 // from shared timestamps.
 
-import { LID, ORB, ROLES, TOKENS, rgb, type Roles } from "./design";
+import { LID, MINI, ORB, ROLES, TOKENS, rgb, type Roles } from "./design";
 
 /** What the material draws. Every input is 0 when off; all but the two lids run from 0 to 1. */
 export interface MaterialInputs {
@@ -22,15 +22,19 @@ export interface MaterialInputs {
   leak: number;
   /** The long break's drifting blooms and breathing ring. */
   bloom: number;
-  /** How full the breath is: the ring swells with it. */
+  /** How full the breath is: the ring swells with it, and so does the hairline. */
   breath: number;
   /** The brightening beat before a break lifts. */
   lift: number;
   /** The edge light reduced to a hairline on all four edges: the minimal reminders. */
   hair: number;
+  /** How far the hairline's lids are closed (see `MINI`): the minimal nudge. */
+  squint: number;
+  /** How much of the hairline has run out, from the bottom centre round to the top centre: the minimal eye break. */
+  spent: number;
 }
 
-export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0 };
+export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
 
 export interface Material {
   /** Draws one frame; `timeSec` drives the drift of the light. Clears the canvas when all inputs are 0. */
@@ -53,7 +57,8 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uArch;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uSquint, uSpent, uArch;
+uniform vec2 uMini;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -66,6 +71,12 @@ void main(){
   vec2 uv=gl_FragCoord.xy/uRes; uv.y=1.-uv.y; float asp=uRes.x/uRes.y; vec2 p=vec2(uv.x*asp,uv.y); float t=uT;
   vec3 C=vec3(0.); float A=0.;                       // premultiplied colour and alpha, built back to front
 
+  // Distance to the top, the nearer side and the bottom edge. A frame that is only the hairline draws nothing
+  // away from them, and may play for minutes over a film or a game: it ends here for the rest of the screen.
+  vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
+  float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
+  if(uEdge<=0.&&uLid<=0.&&uLower<=0.&&uLeak<=0.&&uBloom<=0.&&min(dT,min(dS,dB))>.11){ o=vec4(0.); return; }
+
   // The light itself: vertical rays and slow ribbons. Every layer below is lit by this one field.
   float wave=fbm(vec2(p.x*1.4+t*.10,t*.13));
   float rays=smoothstep(.22,.82,fbm(vec2(p.x*8.+fbm(vec2(p.x*1.2,t*.06))*3.,uv.y*.7-t*.10)));
@@ -74,8 +85,6 @@ void main(){
   vec3 tint=mix(uLead,uBody,smoothstep(0.,1.,uv.y*.9+(wave-.5)*.5));   // one colour rule: the leading light at the top
 
   // Distance to the nearest screen edge. The rim follows a tightly rounded corner; the glow a softer one.
-  vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
-  float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
   float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
   float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
   float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
@@ -92,14 +101,24 @@ void main(){
   }
 
   // Hairline: the edge light reduced to its rim, a few pixels wide on all four edges, on the same backing.
-  // The minimal reminders are drawn with it.
+  // The minimal reminders are drawn with it, and each does one thing to it. uSquint: its top and bottom lines
+  // are the lids, bowing towards each other (uMini: how far), with a faint light between line and screen edge.
+  // uSpent: it is the line of light, running out from the bottom centre round both sides to the top centre.
+  // uBreath: it is the ring, a little wider and softer at a full breath.
   if(uHair>0.){
-    float eH=abs(-.007*log(exp(-dT/.007)+exp(-dS/.007)+exp(-dB/.007)));     // a tighter corner than the rim's
-    float rim=exp(-eH/.0028);
-    float glow=exp(-eH/.008)*.26;
+    vec2 n=abs(uv-.5)*2.; float bow=1.-n.x*n.x;                          // most in the middle, nothing at the corners
+    float hT=dT-uSquint*uMini.x*bow, hB=dB-uSquint*uMini.y*bow;
+    float eH=abs(-.007*log(exp(-hT/.007)+exp(-dS/.007)+exp(-hB/.007)));     // a tighter corner than the rim's
+    float lids=max(fall(-.005,0.,hT),fall(-.005,0.,hB));                // 1 between a lid's line and the screen edge
+    // how far round the frame this point is, from the top centre to the bottom centre (asp+1 in all)
+    float along=dT<=min(dS,dB) ? abs(q.x) : (dS<=dB ? hs.x+dT : hs.x+1.+dS);
+    float end=(1.-uSpent)*(asp+1.06);
+    float left=fall(end-.06,end,along);                                // what has not run out yet, with a soft end
+    float rim=exp(-eH/(.0028+.0012*uBreath));
+    float glow=exp(-eH/(.008+.009*uBreath))*(.26+.12*uBreath);
     vec3 hc=mix(tint,vec3(1.),rim*.30);
-    float ba=clamp(uHair*.28*exp(-eH/.011),0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
-    float ha=clamp(uHair*(rim*.95+glow),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
+    float ba=clamp(uHair*left*(.28*exp(-eH/.011)+.20*lids),0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
+    float ha=clamp(uHair*left*(rim*.95+glow+.26*lids),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
   }
 
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
@@ -225,12 +244,15 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
       breath: u("uBreath"),
       lift: u("uLift"),
       hair: u("uHair"),
+      squint: u("uSquint"),
+      spent: u("uSpent"),
     } satisfies Record<keyof MaterialInputs, WebGLUniformLocation | null>,
   };
   gl.useProgram(program);
   gl.uniform3fv(u("uNight"), rgb(TOKENS.night));
   gl.uniform3f(u("uOrb"), ORB.cy, ORB.r, ORB.swell);
   gl.uniform1f(u("uArch"), LID.arch);
+  gl.uniform2f(u("uMini"), MINI.lid, MINI.lower);
 
   const setRoles = (next: Roles) => {
     gl.useProgram(program);

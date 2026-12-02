@@ -131,63 +131,7 @@ body.nudge.no-webgl::before {
   opacity: var(--light, 0);
 }
 
-/* ── the minimal reminders ─────────────────────────────── */
-
-/* A chip of the same glass, where the word and the pill sit. In it, the lid drawn small as an
-   eye, or a figure that stretches with the breath, and for a break the count over the line of
-   light. The hairline round the screen is drawn by the shader. */
-.nudge .chip {
-  position: fixed;
-  top: calc(var(--u) * 2.6);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 0.8);
-  padding: calc(var(--u) * 0.55) calc(var(--u) * 1.1);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  box-shadow: 0 0 calc(var(--u) * 1.8) var(--lead-glow);
-}
-
-.chip svg {
-  display: block;
-  height: calc(var(--u) * 1.9);
-  overflow: visible;
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.chip .eye { width: calc(var(--u) * 3.38); }
-
-.chip .figure {
-  width: calc(var(--u) * 2.44);
-  height: calc(var(--u) * 2.2);
-  margin: calc(var(--u) * -0.15) 0;
-}
-
-/* The glyphs are drawn with the line of light's own gradient. */
-.chip .from { stop-color: var(--lead-hi); }
-.chip .to { stop-color: var(--body-hi); }
-
-.chip .count { font-size: calc(var(--u) * 1.9); }
-
-.chip .line {
-  position: absolute;
-  left: calc(var(--u) * 1.3);
-  right: calc(var(--u) * 1.3);
-  bottom: calc(var(--u) * 0.42);
-}
-
-/* A nudge is the eye alone; a break has the count and the line, and the long break the figure. */
-.chip[data-kind="blink"] .count,
-.chip[data-kind="blink"] .line,
-.chip:not([data-kind="long"]) .figure,
-.chip[data-kind="long"] .eye { display: none; }
-
-.chip:not([data-kind="blink"]) { padding-bottom: calc(var(--u) * 1.05); }
+/* The minimal reminders are the hairline alone, drawn by the shader. */
 
 /* Without WebGL2: a plain thin glow on the screen edges in place of the hairline. */
 body.nudge.no-webgl::after {
@@ -285,15 +229,13 @@ body.nudge.no-webgl::after {
   opacity: 0.72;
 }
 
-/* Thin numerals: the count, large in a break and small in the chip of a minimal one. */
-.count {
+.break .count {
+  font-size: calc(var(--u) * 11);
   font-weight: 200;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
   line-height: 1;
 }
-
-.break .count { font-size: calc(var(--u) * 11); }
 
 .break .line { width: calc(var(--u) * 30); }
 

@@ -225,125 +225,147 @@ describe("breakFrame", () => {
 
 describe("miniNudgeFrame", () => {
   const M = TIME.mini;
-  const one = M.blink.close + M.blink.dwell + M.blink.open;
-  const pair = 2 * one + M.between;
-  /** When the first blink of a nudge of the designed length starts. */
-  const first = M.chipIn + (N.total - M.chipIn - M.chipOut - pair) / 2;
+  const dip = M.lidClose + M.lidDwell + M.lidOpen;
+  /** When the lids of a nudge of the designed length start to dip. */
+  const start = (N.total - dip) / 2;
   const at = (ms: number, duration: number = N.total) => miniNudgeFrame(ms, duration, false);
+  /** How often the lids close in a nudge of `duration`. */
+  const dips = (duration: number) => {
+    let count = 0;
+    for (let ms = 0, wasShut = false; ms <= duration; ms += 5) {
+      const isShut = at(ms, duration).u.squint > 0.9;
+      if (isShut && !wasShut) count += 1;
+      wasShut = isShut;
+    }
+    return count;
+  };
 
-  it("is a hairline and a chip: no edge light, no lid, nothing that covers the screen", () => {
+  it("is the hairline and its lids: no edge light, no lid over the screen, no word", () => {
     for (let ms = 0; ms <= N.total; ms += 50) {
-      expect(at(ms)).toMatchObject({ u: { ...OFF, hair: 1 }, still: true });
+      const frame = at(ms);
+      expect(frame.u).toEqual({ ...OFF, hair: 1, squint: frame.u.squint });
+      expect(frame.still).toBe(true);
+      expect(frame).not.toHaveProperty("label");
     }
   });
 
   it("starts and ends with nothing on screen, and is never stronger than the nudge", () => {
     for (const duration of [1000, N.total, 12_000]) {
-      expect(at(0, duration)).toMatchObject({ fade: 0, chip: 0 });
-      expect(at(duration, duration)).toMatchObject({ fade: 0, chip: 0 });
-      for (let ms = 0; ms <= duration; ms += 25) expect(at(ms, duration).fade).toBeLessThanOrEqual(MINI.strength);
+      expect(at(0, duration).fade).toBe(0);
+      expect(at(duration, duration).fade).toBeCloseTo(0);
+      for (let ms = 0; ms <= duration; ms += 25) expect(at(ms, duration).fade).toBeLessThanOrEqual(MINI.strength + 1e-9);
     }
     expect(at(N.total / 2).fade).toBeCloseTo(MINI.strength);
   });
 
-  it("the small eye blinks twice while the chip is fully there", () => {
-    expect(at(first).glyph).toBe(0);
-    const shut = at(first + M.blink.close + M.blink.dwell / 2);
-    expect(shut).toMatchObject({ glyph: 1, chip: 1 });
-    expect(at(first + one + M.between / 2).glyph).toBe(0);
-    expect(at(first + one + M.between + M.blink.close + M.blink.dwell / 2).glyph).toBe(1);
-    expect(at(first + pair).glyph).toBe(0);
-    // Twice, and no more.
-    let blinks = 0;
-    for (let ms = 0, wasShut = false; ms <= N.total; ms += 10) {
-      const isShut = at(ms).glyph > 0.9;
-      if (isShut && !wasShut) blinks += 1;
-      wasShut = isShut;
+  it("arrives and leaves slowly: more slowly than the full nudge, and never with a jump", () => {
+    expect(M.in).toBeGreaterThan(N.edgeIn);
+    expect(M.out).toBeGreaterThan(N.edgeOut);
+    expect(at(M.in / 3).fade).toBeLessThan(0.3 * MINI.strength);
+    for (let ms = 0; ms < N.total; ms += 16) {
+      expect(Math.abs(at(ms + 16).fade - at(ms).fade)).toBeLessThan(0.02);
+      expect(Math.abs(at(ms + 16).u.squint - at(ms).u.squint)).toBeLessThan(0.03);
     }
-    expect(blinks).toBe(2);
   });
 
-  it("a shorter nudge plays faster and still blinks twice; a longer one blinks twice again", () => {
-    const count = (duration: number) => {
-      let blinks = 0;
-      for (let ms = 0, wasShut = false; ms <= duration; ms += 5) {
-        const isShut = at(ms, duration).glyph > 0.9;
-        if (isShut && !wasShut) blinks += 1;
-        wasShut = isShut;
-      }
-      return blinks;
-    };
-    expect(count(1000)).toBe(2);
-    expect(count(6000)).toBe(4);
-    expect(count(12_000)).toBeGreaterThanOrEqual(6);
+  it("the lids dip once, in the middle of the nudge", () => {
+    expect(at(start).u.squint).toBe(0);
+    expect(at(start + M.lidClose / 2).u.squint).toBeCloseTo(0.5);
+    expect(at(start + M.lidClose + M.lidDwell / 2).u.squint).toBe(1);
+    expect(at(start + dip).u.squint).toBeCloseTo(0);
+    expect(dips(N.total)).toBe(1);
   });
 
-  it("with reduced motion it is a still chip that fades: the eye half closed, never blinking", () => {
+  it("a shorter nudge plays faster and still dips once; a longer one dips again", () => {
+    expect(dips(1000)).toBe(1);
+    expect(dips(6000)).toBe(2);
+    expect(dips(12_000)).toBe(4);
+    // As in the designed nudge, the last dip opens while the hairline leaves, and is open at the end.
+    expect(at(12_000, 12_000).u.squint).toBeCloseTo(0, 1);
+  });
+
+  it("with reduced motion it is a still image that fades: the lids closed, never moving", () => {
     const mid = miniNudgeFrame(N.total / 2, N.total, true);
-    expect(mid).toMatchObject({ u: { ...OFF, hair: 1 }, still: true, chip: 1, glyph: MINI.still });
+    expect(mid).toMatchObject({ u: { ...OFF, hair: 1, squint: 1 }, still: true });
     expect(mid.fade).toBeCloseTo(MINI.strength);
-    for (let ms = 0; ms <= N.total; ms += 100) expect(miniNudgeFrame(ms, N.total, true).glyph).toBe(MINI.still);
-    expect(miniNudgeFrame(0, N.total, true)).toMatchObject({ fade: 0, chip: 0 });
-    expect(miniNudgeFrame(N.total, N.total, true)).toMatchObject({ fade: 0, chip: 0 });
+    for (let ms = 0; ms <= N.total; ms += 100) expect(miniNudgeFrame(ms, N.total, true).u.squint).toBe(1);
+    expect(miniNudgeFrame(0, N.total, true).fade).toBe(0);
+    expect(miniNudgeFrame(N.total, N.total, true).fade).toBe(0);
   });
 });
 
 describe("miniBreakFrame", () => {
+  const M = TIME.mini;
   const I = TIME.breakIn;
+  const O = TIME.breakOut;
   const running = (ms: number, lengthMs = 20_000) => ({ ms, lengthMs, leavingMs: null });
   const leaving = (out: number, lengthMs = 20_000) => ({ ms: lengthMs + out, lengthMs, leavingMs: out });
 
-  it("never closes the screen: only the hairline is drawn, as a still image", () => {
+  it("never closes the screen, and each break does one thing: no lids in either", () => {
     for (const kind of ["short", "long"] as const) {
       for (let ms = 0; ms <= 20_000; ms += 250) {
-        const { u, still } = miniBreakFrame(running(ms), kind, false);
-        expect(u).toEqual({ ...OFF, hair: 1 });
+        const { u, still } = miniBreakFrame(running(ms, kind === "long" ? 300_000 : 20_000), kind, false);
+        expect(u).toMatchObject({ edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, hair: 1, squint: 0 });
         expect(still).toBe(true);
+        if (kind === "short") expect(u.breath).toBe(0);
+        else expect(u.spent).toBe(0);
       }
     }
   });
 
-  it("the eye closes as the lid would, and the line of light runs out with the time", () => {
-    expect(miniBreakFrame(running(0), "short", false)).toMatchObject({ fade: 0, chip: 0, glyph: 0, left: 1, done: false });
-    const closed = miniBreakFrame(running(I.lid), "short", false);
-    expect(closed).toMatchObject({ chip: 1, glyph: 1 });
-    expect(closed.fade).toBeCloseTo(MINI.strength);
-    expect(miniBreakFrame(running(5000), "short", false).left).toBe(0.75);
-    expect(miniBreakFrame(running(15_000), "short", false).glyph).toBe(1);
+  it("an eye break is the line of light: the hairline runs out evenly with the time", () => {
+    expect(miniBreakFrame(running(0), "short", false)).toMatchObject({ u: { spent: 0 }, fade: 0, done: false });
+    const arrived = miniBreakFrame(running(M.in), "short", false);
+    expect(arrived.fade).toBeCloseTo(MINI.strength);
+    expect(arrived.u.spent).toBeCloseTo(M.in / 20_000);
+    expect(miniBreakFrame(running(5000), "short", false).u.spent).toBe(0.25);
+    expect(miniBreakFrame(running(15_000), "short", false).u.spent).toBe(0.75);
+    expect(miniBreakFrame(running(20_000), "short", false)).toMatchObject({ u: { spent: 1 }, done: false });
   });
 
-  it("in a long break the figure raises its arms as the breath comes in, and the hairline swells with it", () => {
+  it("an eye break that ran out is done as soon as it ends: nothing is left to take away", () => {
+    expect(miniBreakFrame(leaving(0), "short", false)).toMatchObject({ u: { spent: 1 }, done: true });
+  });
+
+  it("a skipped eye break fades where it is", () => {
+    const skipped = (out: number) => miniBreakFrame({ ms: 6000 + out, lengthMs: 20_000, leavingMs: out }, "short", false);
+    expect(skipped(0).fade).toBeCloseTo(MINI.strength);
+    expect(skipped(0).done).toBe(false);
+    expect(skipped(BREAK_OUT_MS / 2).fade).toBeCloseTo(MINI.strength / 2);
+    expect(skipped(BREAK_OUT_MS)).toMatchObject({ fade: 0, done: true });
+  });
+
+  it("a long break is the ring to breathe with: the hairline swells for 4 s and settles for 6 s", () => {
     const breath = (sinceRing: number) => miniBreakFrame(running(I.ring + sinceRing, 300_000), "long", false);
-    expect(breath(10_000).glyph).toBeCloseTo(0);
-    expect(breath(12_000).glyph).toBeCloseTo(0.5);
-    expect(breath(14_000).glyph).toBeCloseTo(1);
-    expect(breath(17_000).glyph).toBeCloseTo(0.5);
+    expect(breath(10_000).u.breath).toBeCloseTo(0);
+    expect(breath(12_000).u.breath).toBeCloseTo(0.5);
+    expect(breath(14_000).u.breath).toBeCloseTo(1);
+    expect(breath(17_000).u.breath).toBeCloseTo(0.5);
     expect(breath(14_000).fade).toBeCloseTo(MINI.strength);
     expect(breath(20_000).fade).toBeCloseTo(MINI.strength * (1 - MINI.settle));
+    // It does not run out: five minutes of a moving end would be five minutes of motion.
+    expect(breath(150_000).u.spent).toBe(0);
   });
 
-  it("at the end the hairline brightens for a beat, the eye opens, and it is gone", () => {
-    const O = TIME.breakOut;
-    const bright = miniBreakFrame(leaving(O.brighten), "short", false);
-    expect(bright).toMatchObject({ u: { lift: 1 }, fade: 1, glyph: 1, chip: 1, done: false });
-    const opening = miniBreakFrame(leaving((O.brighten + BREAK_OUT_MS) / 2), "short", false);
-    expect(opening.glyph).toBeCloseTo(0.5);
-    expect(miniBreakFrame(leaving(BREAK_OUT_MS), "short", false)).toMatchObject({ fade: 0, chip: 0, glyph: 0, done: true });
+  it("at its end a long break brightens for a beat, and is gone", () => {
+    const at = (out: number) => miniBreakFrame({ ms: I.ring + 294_000 + out, lengthMs: 300_000, leavingMs: out }, "long", false);
+    // The breath goes on underneath (the frame's clock runs on while it leaves), near its peak here.
+    const bright = at(O.brighten);
+    expect(bright).toMatchObject({ u: { lift: 1 }, done: false });
+    expect(bright.fade).toBeGreaterThan(0.98);
+    expect(bright.fade).toBeGreaterThan(at(0).fade);
+    expect(at(BREAK_OUT_MS)).toMatchObject({ fade: 0, done: true });
   });
 
-  it("a skipped break leaves the same way, from wherever it was", () => {
-    const skipped = (out: number) => miniBreakFrame({ ms: 6000 + out, lengthMs: 20_000, leavingMs: out }, "short", false);
-    expect(skipped(0)).toMatchObject({ chip: 1, glyph: 1, done: false });
-    expect(skipped(BREAK_OUT_MS)).toMatchObject({ fade: 0, chip: 0, done: true });
-  });
-
-  it("with reduced motion it is a still chip that fades in and out", () => {
+  it("with reduced motion it is a still hairline that fades in and out", () => {
     const R = TIME.reduced;
     const short = miniBreakFrame(running(5000), "short", true);
-    expect(short).toMatchObject({ u: { ...OFF, hair: 1 }, still: true, chip: 1, glyph: 1, left: 0.75, done: false });
+    expect(short).toMatchObject({ u: { ...OFF, hair: 1 }, still: true, done: false });
     expect(short.fade).toBeCloseTo(MINI.strength);
-    for (const ms of [5000, 9000, 13_000]) expect(miniBreakFrame(running(ms, 300_000), "long", true).glyph).toBe(0.5);
-    expect(miniBreakFrame(running(0), "short", true)).toMatchObject({ fade: 0, chip: 0 });
-    expect(miniBreakFrame(leaving(R.fadeOut), "short", true)).toMatchObject({ fade: 0, chip: 0, done: true });
+    for (const ms of [5000, 9000, 13_000]) {
+      expect(miniBreakFrame(running(ms, 300_000), "long", true).u).toEqual({ ...OFF, hair: 1, breath: 0.5 });
+    }
+    expect(miniBreakFrame(running(0), "short", true).fade).toBe(0);
+    expect(miniBreakFrame(leaving(R.fadeOut), "short", true)).toMatchObject({ fade: 0, done: true });
   });
 });

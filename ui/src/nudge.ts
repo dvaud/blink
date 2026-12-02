@@ -6,37 +6,34 @@
 // toast.ts): light leaking from behind the pill on the primary monitor, and the screen edges
 // lighting up on every monitor before the break. When the break starts, its window opens on top
 // of this one and this light fades out under the closing lid. And the minimal reminders, breaks
-// included: a hairline on the screen edges and a chip at the top, which cover nothing and take
-// no click, so they need no window of their own.
+// included: a hairline on the screen edges, which covers nothing and takes no click, so they need
+// no window of their own.
 
 import { log } from "./lib/log";
 import "./styles/overlay.css";
-import { chime } from "./effects/chime";
-import { Chip, type ChipState } from "./effects/chip";
 import { ROLES, TIME, applyDesign } from "./effects/design";
 import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } from "./effects/frames";
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
-import { api, errorMessage, onBlinkEvent, type BreakKind, type SurfaceInfo } from "./lib/api";
+import { api, onBlinkEvent, type BreakKind, type SurfaceInfo } from "./lib/api";
 
 /** Let go of a warning or a minimal break whose end never arrived this long after it was due. */
 const END_GRACE_MS = 3000;
 /**
- * Once a minimal break has arrived, little moves, and slowly: draw it this often. It may run for
- * minutes over a film or a game, and should cost them next to nothing.
+ * Once a minimal break has arrived, what moves in it moves slowly: draw it this often. It may run
+ * for minutes over a film or a game, and should cost them next to nothing.
  */
 const CALM_FRAME_MS = 50;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
 const label = document.querySelector<HTMLElement>("#label")!;
-const chip = new Chip(document.querySelector<HTMLElement>("#chip")!);
 
 interface Nudge {
   /** When the scheduler started it. */
   startedAt: number;
   durationMs: number;
-  /** Shown in its minimal form: the hairline and the chip. */
+  /** Shown in its minimal form: the hairline. */
   minimal: boolean;
   /**
    * When it began to play here. A hidden window takes a moment to appear, and a nudge is short:
@@ -69,8 +66,6 @@ let warning: Warning | null = null;
 let rest: Rest | null = null;
 let info: SurfaceInfo | null = null;
 let running = false;
-/** The primary monitor's window plays the chime when a minimal break has run its full length. */
-let chimeAtEnd = false;
 let drawnAt = 0;
 
 /** Whose colours are on screen: a break's or a warning's own, otherwise the eye break's. */
@@ -103,8 +98,6 @@ interface Shown {
   frame: Frame;
   /** Opacity of the word "Blink". */
   label: number;
-  /** The chip of a minimal reminder, if one is playing. */
-  chip: ChipState | null;
   /** The start of whatever is playing: the light drifts from then. */
   since: number;
 }
@@ -130,10 +123,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
       reduced,
     );
     if (frame.done) rest = null;
-    else {
-      const state = { kind: rest.kind, opacity: frame.chip, glyph: frame.glyph, left: frame.left, remainingMs: rest.endsAt - now };
-      return { frame, label: 0, chip: state, since: rest.startedAt };
-    }
+    else return { frame, label: 0, since: rest.startedAt };
   }
   let light: { frame: Frame; since: number } | null = null;
   if (warning) {
@@ -165,7 +155,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
     } else if (nudge.minimal) {
       // The hairline is a still image, so it can't join a warning's light; the nudge takes over.
       const frame = miniNudgeFrame(ms, nudge.durationMs, reduced);
-      return { frame, label: 0, chip: { kind: "blink", opacity: frame.chip, glyph: frame.glyph }, since: now - ms };
+      return { frame, label: 0, since: now - ms };
     } else {
       const frame = nudgeFrame(ms, nudge.durationMs, reduced);
       // A nudge during a warning is rare (the scheduler holds nudges back before a break).
@@ -174,26 +164,25 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
         frame.u.edge = Math.max(frame.u.edge, light.frame.u.edge);
         frame.u.leak = light.frame.u.leak;
       }
-      return { frame, label: frame.label, chip: null, since: light?.since ?? now - ms };
+      return { frame, label: frame.label, since: light?.since ?? now - ms };
     }
   }
-  return light && { ...light, label: 0, chip: null };
+  return light && { ...light, label: 0 };
 }
 
 function draw(now: number, onScreen = true): boolean {
   // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
-  const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.breakIn.lid;
+  const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
   if (calm && onScreen && now - drawnAt < CALM_FRAME_MS) return true;
   drawnAt = now;
   const state = frameAt(now, onScreen);
   const frame = state?.frame ?? { u: OFF, fade: 1, still: false };
   layer.render(frame, state ? now - state.since : 0);
   label.style.opacity = String(state?.label ?? 0);
-  chip.render(state?.chip ?? null);
   // Without WebGL2: a plain glow on the edges, as strong as the edge light or the hairline would be.
   const style = document.body.style;
   style.setProperty("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
-  style.setProperty("--hair", String(frame.u.hair * frame.fade));
+  style.setProperty("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
   return state !== null;
 }
 
@@ -239,29 +228,13 @@ function startRest(next: Omit<Rest, "leavingAt">) {
   rest = { ...next, leavingAt: null };
   // The break takes the overlay over: a nudge, or the last of a withdrawn warning's light, goes.
   nudge = warning = null;
-  chimeAtEnd = false;
-  const started = rest;
-  void api.getSettings().then(
-    (settings) => {
-      if (rest === started) chimeAtEnd = settings.breakEndSound;
-    },
-    (err) => log.warn(`could not read the settings for the chime: ${errorMessage(err)}`),
-  );
   if (running) prepare();
   void play();
 }
 
-function endRest(completed: boolean) {
-  if (!rest || rest.leavingAt !== null) return;
-  rest.leavingAt = Date.now();
-  // Eyes may be shut or off the screen: the chime says the break is over, as after a full break.
-  if (completed && chimeAtEnd && info?.primary) {
-    try {
-      chime();
-    } catch (err) {
-      log.warn(`no chime: ${errorMessage(err)}`);
-    }
-  }
+/** The break ended, or was skipped or snoozed. No chime: a minimal break may be playing over a film. */
+function endRest() {
+  if (rest && rest.leavingAt === null) rest.leavingAt = Date.now();
 }
 
 async function init() {
@@ -279,7 +252,7 @@ async function init() {
       warning.ended = { at: Date.now(), breakFollows: event.outcome === "started" };
     }
     if (event.type === "breakStarted" && event.minimal) startRest(event);
-    if (event.type === "breakEnded") endRest(event.outcome === "completed");
+    if (event.type === "breakEnded") endRest();
   });
   const phase = await api.currentPhase();
   if (phase?.phase === "warning") startWarning(phase);

@@ -17,14 +17,18 @@
     leak   light behind the warning pill                   warning
     bloom  drifting blooms and the breathing ring          long break (the ring goes round the whole text column)
     hair   the edge light reduced to a hairline            the minimal reminders
+    squint how far the hairline's lids are closed          the minimal nudge
+    spent  how much of the hairline has run out            the minimal eye break
 
-  Every reminder also has a minimal form ("Minimal" above the screens), for people who want only a gentle
-  sign, and for the time a full-screen app is in front. It is the same parts drawn small: the hairline on all
-  four edges, and where the word and the pill sit, a chip of the same glass. The chip holds the lid as a small
-  eye (it blinks for a nudge and closes for an eye break) or, for a long break, a small figure that raises its
-  arms as the breath comes in, with the count over the line of light. The ring to breathe with is the hairline
-  itself then: it swells and settles round the whole screen. Nothing is covered and nothing takes a click, so
-  a minimal break has no warning.
+  Every reminder also has a minimal form ("Minimal" above the screens), for people who want only a thought put
+  in their mind while they work or watch a film, and nothing that asks for attention. All of it is on the screen
+  edges, a few pixels deep: no word, no pill, no count, nothing that floats over the picture. The edge light is
+  a hairline, and each reminder does one thing with it, so they can't be mistaken for each other:
+    blink nudge   the lids: the top line bows down a little and the bottom line rises to meet it, once
+    eye break     the line of light: the hairline runs out with the time, from the bottom round to the top centre
+    long break    the ring to breathe with: the hairline swells and settles round the whole screen
+  Everything arrives and leaves slowly. Nothing is covered and nothing takes a click, so a minimal break has no
+  warning.
   Sizes in the text layer use one unit, u (1% of the screen width on a 16:10 screen, less on a wider one), and
   the shader scales the ring by the same rule, so the layout holds on ultrawide and portrait screens.
 -->
@@ -120,17 +124,6 @@
   /* inset to the straight part of the pill's bottom edge, so the rounded ends never clip it */
   .pill .ln { position: absolute; left: calc(var(--u) * 2.5); right: calc(var(--u) * 2.5); bottom: calc(var(--u) * .5); }
 
-  /* The minimal reminders: a chip of the same glass, where the word and the pill sit. In it, the lid drawn
-     small as an eye, or a figure that stretches with the breath, and the count over the line of light. */
-  .mini { position: absolute; top: calc(var(--u) * 2.6); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: calc(var(--u) * .8);
-    padding: calc(var(--u) * .55) calc(var(--u) * 1.1); white-space: nowrap; opacity: 0;
-    box-shadow: 0 0 calc(var(--u) * 1.8) color-mix(in srgb, var(--lead) 34%, transparent); }
-  .mini.timed { padding-bottom: calc(var(--u) * 1.05); }
-  .mini svg { display: block; height: calc(var(--u) * 1.9); overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  .mini .eye { width: calc(var(--u) * 3.38); }
-  .mini .fig { width: calc(var(--u) * 2.44); height: calc(var(--u) * 2.2); margin: calc(var(--u) * -.15) 0; }
-  .mini .num { font-size: calc(var(--u) * 1.9); }
-  .mini .ln { position: absolute; left: calc(var(--u) * 1.3); right: calc(var(--u) * 1.3); bottom: calc(var(--u) * .42); }
 
   /* Both breaks are the same centred column, part for part: title, tip, count, line of light, buttons. */
   .brk { position: absolute; inset: 0; opacity: 0; text-align: center; display: grid; place-content: center; justify-items: center; gap: calc(var(--u) * 1.5); }
@@ -173,7 +166,7 @@
           <li><b>The count.</b> Thin numerals over one thin line of light that runs out with the time; identical in both breaks. The long break only adds a ring to breathe with.</li>
           <li><b>The colours.</b> Three lights on one night sky, the leading one at the top. Teal leads the nudge and the eye break, violet the long break.</li>
           <li><b>The type.</b> One family: thin numerals, semibold titles, spaced capitals for short cues.</li>
-          <li><b>Minimal.</b> The same parts drawn small: a hairline on the edges, and a chip with the lid as an eye, or a figure that stretches as you breathe, the count and the line. It covers nothing.</li>
+          <li><b>Minimal.</b> A hairline on the screen edges that does one thing per reminder: its lids dip (blink), it runs out with the time (eye break), it breathes (long break). Nothing floats, nothing counts.</li>
         </ul>
       </div></div>
       <figcaption><b>The system</b></figcaption>
@@ -208,9 +201,8 @@ const TIME = {
   breakOut: { brighten: 350, lift: 750, textOut: 330, bloomOut: 330, dimFrom: 660 },
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
-  // the minimal nudge: the chip comes, the small eye blinks twice, the chip goes; a longer nudge waits `pause`
-  // and blinks twice again
-  mini: { chipIn: 600, blink: { close: 280, dwell: 90, open: 400 }, between: 230, pause: 700, chipOut: 600 },
+  // the minimal reminders arrive and leave more slowly than the full ones: they must never catch the eye
+  mini: { in: 1400, out: 1200, lidClose: 1100, lidDwell: 250, lidOpen: 1200 },
 };
 // How far the lid comes down, in screen heights: for a blink, and to close the screen for a break. In a blink
 // the lower lid comes up to meet it (`lower`), by less, as in an eye; both stay small, so they don't get in the way
@@ -218,11 +210,10 @@ const TIME = {
 const LID = { blink: 0.11, lower: 0.065, arch: 0.17, closed: 1.45 };
 // How strong the nudge's light is at its peak: it appears while the user works, so it is quieter than the rest.
 const NUDGE_STRENGTH = 0.7;
-// The minimal reminders. `strength`: the hairline at rest (it plays over work or a video, like the nudge).
-// `settle`: how much of it a long break's breath takes away between breaths. `still`: how far the small eye is
-// closed in the still image of a nudge under reduced motion. `arms`: the angle of the small figure's arms, in
-// degrees above the horizontal, between breaths and at a full breath.
-const MINI = { strength: 0.7, settle: 0.35, still: 0.55, arms: { rest: -42, up: 38 } };
+// The minimal reminders. `strength`: the hairline at rest (it plays over work or a film). `lid`, `lower`: how far
+// its top line bows down and its bottom line rises when the lids are closed, in screen heights: a few pixels.
+// `settle`: how much of the light a long break's breath takes away between breaths.
+const MINI = { strength: 0.7, lid: 0.034, lower: 0.02, settle: 0.45 };
 // The long break's breathing ring, round the whole column: centre, resting radius and how much a full breath
 // adds, each as a fraction of the height of a 16:10 screen.
 const ORB = { cy: 0.5, r: 0.38, swell: 0.03 };
@@ -232,7 +223,8 @@ const DEMO = { loop: 20, nudgeAt: [1.0, 6.3, 11.6, 16.9], warningAt: 0.8, warnin
 const FRAG = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uArch;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uSquint, uSpent, uArch;
+uniform vec2 uMini;
 uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -245,6 +237,12 @@ void main(){
   vec2 uv=gl_FragCoord.xy/uRes; uv.y=1.-uv.y; float asp=uRes.x/uRes.y; vec2 p=vec2(uv.x*asp,uv.y); float t=uT;
   vec3 C=vec3(0.); float A=0.;                       // premultiplied colour and alpha, built back to front
 
+  // Distance to the top, the nearer side and the bottom edge. A frame that is only the hairline draws nothing
+  // away from them, and may play for minutes over a film or a game: it ends here for the rest of the screen.
+  vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
+  float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
+  if(uEdge<=0.&&uLid<=0.&&uLower<=0.&&uLeak<=0.&&uBloom<=0.&&min(dT,min(dS,dB))>.11){ o=vec4(0.); return; }
+
   // The light itself: vertical rays and slow ribbons. Every layer below is lit by this one field.
   float wave=fbm(vec2(p.x*1.4+t*.10,t*.13));
   float rays=smoothstep(.22,.82,fbm(vec2(p.x*8.+fbm(vec2(p.x*1.2,t*.06))*3.,uv.y*.7-t*.10)));
@@ -253,8 +251,6 @@ void main(){
   vec3 tint=mix(uLead,uBody,smoothstep(0.,1.,uv.y*.9+(wave-.5)*.5));   // one colour rule: the leading light at the top
 
   // Distance to the nearest screen edge. The rim follows a tightly rounded corner; the glow a softer one.
-  vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
-  float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
   float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
   float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
   float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
@@ -271,14 +267,24 @@ void main(){
   }
 
   // Hairline: the edge light reduced to its rim, a few pixels wide on all four edges, on the same backing.
-  // The minimal reminders are drawn with it.
+  // The minimal reminders are drawn with it, and each does one thing to it. uSquint: its top and bottom lines
+  // are the lids, bowing towards each other (uMini: how far), with a faint light between line and screen edge.
+  // uSpent: it is the line of light, running out from the bottom centre round both sides to the top centre.
+  // uBreath: it is the ring, a little wider and softer at a full breath.
   if(uHair>0.){
-    float eH=abs(-.007*log(exp(-dT/.007)+exp(-dS/.007)+exp(-dB/.007)));     // a tighter corner than the rim's
-    float rim=exp(-eH/.0028);
-    float glow=exp(-eH/.008)*.26;
+    vec2 n=abs(uv-.5)*2.; float bow=1.-n.x*n.x;                          // most in the middle, nothing at the corners
+    float hT=dT-uSquint*uMini.x*bow, hB=dB-uSquint*uMini.y*bow;
+    float eH=abs(-.007*log(exp(-hT/.007)+exp(-dS/.007)+exp(-hB/.007)));     // a tighter corner than the rim's
+    float lids=max(fall(-.005,0.,hT),fall(-.005,0.,hB));                // 1 between a lid's line and the screen edge
+    // how far round the frame this point is, from the top centre to the bottom centre (asp+1 in all)
+    float along=dT<=min(dS,dB) ? abs(q.x) : (dS<=dB ? hs.x+dT : hs.x+1.+dS);
+    float end=(1.-uSpent)*(asp+1.06);
+    float left=fall(end-.06,end,along);                                // what has not run out yet, with a soft end
+    float rim=exp(-eH/(.0028+.0012*uBreath));
+    float glow=exp(-eH/(.008+.009*uBreath))*(.26+.12*uBreath);
     vec3 hc=mix(tint,vec3(1.),rim*.30);
-    float ba=clamp(uHair*.28*exp(-eH/.011),0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
-    float ha=clamp(uHair*(rim*.95+glow),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
+    float ba=clamp(uHair*left*(.28*exp(-eH/.011)+.20*lids),0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
+    float ha=clamp(uHair*left*(rim*.95+glow+.26*lids),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
   }
 
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
@@ -363,7 +369,7 @@ const eio = (t) => { const x = clamp(t); return x < .5 ? 4 * x ** 3 : 1 - (-2 * 
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
-const OFF = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0 };
+const OFF = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
 const span = (ms, [from, to]) => seg(ms, from, to);
 const BREAK_AT = DEMO.warningAt + DEMO.warning, BREAK_END = BREAK_AT + DEMO.break;
 const OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
@@ -418,62 +424,40 @@ function breathAt(ms) {
 }
 
 /**
- * The minimal blink nudge, `ms` after it starts and `total` ms long: the hairline comes up on the edges, and
- * in the chip the small eye blinks twice. `eye` is how far the eye is closed.
+ * The minimal blink nudge, `ms` after it starts and `total` ms long: the hairline comes up slowly on the
+ * edges, its lids dip once and open again, and it goes as slowly. A shorter nudge plays faster.
  */
 function miniNudgeFrame(ms, total, reduced) {
-  const N = TIME.nudge, M = TIME.mini, R = TIME.reduced, speed = Math.min(1, total / N.total);
+  const M = TIME.mini, R = TIME.reduced, speed = Math.min(1, total / TIME.nudge.total);
   if (reduced) {
     const fade = seg(ms, 0, R.fadeIn * speed) * (1 - seg(ms, total - R.fadeOut * speed, total));
-    return { u: { ...OFF, hair: 1 }, fade: fade * MINI.strength, chip: fade, eye: MINI.still, still: true };
+    return { u: { ...OFF, hair: 1, squint: 1 }, fade: fade * MINI.strength, still: true };
   }
-  const close = M.blink.close * speed, dwell = M.blink.dwell * speed, one = close + dwell + M.blink.open * speed;
-  const between = M.between * speed, pair = 2 * one + between, pause = M.pause * speed, first = M.chipIn * speed;
-  const room = total - (M.chipIn + M.chipOut) * speed;
-  const count = Math.max(1, Math.floor((room + pause) / (pair + pause) + 1e-6)), every = room / count;
-  const index = Math.min(count - 1, Math.max(0, Math.floor((ms - first) / every)));
-  const x = ms - (first + index * every + (every - pair) / 2);          // into this pair of blinks
-  const blink = (x) => eios(seg(x, 0, close)) * (1 - eios(seg(x, close + dwell, one)));
-  const rim = eio(seg(ms, 0, N.edgeIn * speed)) * (1 - eio(seg(ms, total - N.edgeOut * speed, total)));
-  return { u: { ...OFF, hair: 1 }, fade: MINI.strength * rim, still: true, eye: Math.max(blink(x), blink(x - one - between)),
-    chip: eios(seg(ms, 0, M.chipIn * speed)) * (1 - eios(seg(ms, total - M.chipOut * speed, total))) };
+  const blink = (M.lidClose + M.lidDwell + M.lidOpen) * speed, start = (total - blink) / 2;      // the dip sits in the middle
+  const closed = start + M.lidClose * speed, open = closed + M.lidDwell * speed;
+  const squint = eios(seg(ms, start, closed)) * (1 - eios(seg(ms, open, open + M.lidOpen * speed)));
+  const rim = eios(seg(ms, 0, M.in * speed)) * (1 - eios(seg(ms, total - M.out * speed, total)));
+  return { u: { ...OFF, hair: 1, squint }, fade: MINI.strength * rim, still: true };
 }
 
 /**
  * A minimal break: `ms` since it started, `length` ms long, and `out` ms into leaving (null while it runs).
- * It is the break's own choreography with the small parts: the eye closes as the lid would and opens at the
- * end, the figure stretches and the hairline swells with the breath, and the hairline brightens for a beat
- * before it goes. `eye` is how far the eye is closed, `arms` how full the breath is.
+ * An eye break is the line of light and nothing else: the hairline runs out with the time, until the last of it
+ * goes at the top centre. A long break is the ring to breathe with: the hairline swells and settles, and
+ * brightens for a beat before it goes.
  */
 function miniBreakFrame(ms, length, out, kind, reduced) {
-  const I = TIME.breakIn, O = TIME.breakOut, R = TIME.reduced, long = kind === "long", leaving = out ?? 0;
-  const text = { count: Math.max(0, Math.ceil((length - ms) / 1000)), left: 1 - clamp(ms / length) };
+  const O = TIME.breakOut, M = TIME.mini, R = TIME.reduced, long = kind === "long", leaving = out ?? 0;
   if (reduced) {
     const fade = seg(ms, 0, R.fadeIn) * (1 - seg(leaving, 0, R.fadeOut));
-    return { ...text, u: { ...OFF, hair: 1 }, fade: fade * MINI.strength, chip: fade, still: true, ...(long ? { arms: .5 } : { eye: 1 }) };
+    return { u: { ...OFF, hair: 1, breath: long ? .5 : 0 }, fade: fade * MINI.strength, still: true };
   }
+  const here = eios(seg(ms, 0, M.in)) * (1 - eio(seg(leaving, long ? O.brighten : 0, OUT_MS)));
+  if (!long) return { u: { ...OFF, hair: 1, spent: clamp(ms / length) }, fade: MINI.strength * here, still: true };
   const { breath } = breathAt(ms);
-  const here = eio(seg(ms, 0, I.lid)) * (1 - eio(seg(leaving, O.brighten, OUT_MS)));    // as the lid closes and lifts
   const lift = seg(leaving, 0, O.brighten) * (1 - seg(leaving, O.dimFrom, OUT_MS));
-  const strength = (MINI.strength + (1 - MINI.strength) * lift) * (long ? 1 - MINI.settle * (1 - breath) : 1);
-  return { ...text, u: { ...OFF, hair: 1, lift }, fade: strength * here, still: true, ...(long ? { arms: breath } : { eye: here }),
-    chip: eios(seg(ms, 0, TIME.mini.chipIn)) * (1 - seg(leaving, OUT_MS - O.textOut, OUT_MS)) };
-}
-
-/** The small eye, `closed` of the way shut: the two lids, the iris between them, and lashes once it is shut. */
-function drawEye(svg, closed) {
-  const up = 9 + 2 * (-6.5 + 10.1 * closed), low = 9 + 2 * (5.2 - 1.6 * closed);     // control points: the lids meet at 3.6 below the corners
-  const lens = `M2 9Q16 ${up.toFixed(2)} 30 9Q16 ${low.toFixed(2)} 2 9Z`;
-  svg.querySelector(".lids").setAttribute("d", lens);
-  svg.querySelector("clipPath path").setAttribute("d", lens);
-  svg.querySelector(".iris").style.opacity = 1 - seg(closed, .55, .95);
-  svg.querySelector(".lash").style.opacity = seg(closed, .7, 1);
-}
-
-/** The small figure with its arms `raised` of the way up (0 between breaths, 1 at a full breath). */
-function drawFigure(svg, raised) {
-  const a = (MINI.arms.rest + (MINI.arms.up - MINI.arms.rest) * raised) * Math.PI / 180, x = 5.8 * Math.cos(a), y = 7.9 - 5.8 * Math.sin(a);
-  svg.querySelector(".arms").setAttribute("d", `M${(10 - x).toFixed(2)} ${y.toFixed(2)}L10 7.9L${(10 + x).toFixed(2)} ${y.toFixed(2)}`);
+  const strength = (MINI.strength + (1 - MINI.strength) * lift) * (1 - MINI.settle * (1 - breath));
+  return { u: { ...OFF, hair: 1, breath, lift }, fade: strength * here, still: true };
 }
 
 const DESK = `
@@ -519,13 +503,7 @@ const stages = SCREENS.map((screen) => {
   const cell = document.createElement("figure");
   cell.className = "cell";
   cell.innerHTML = `<div class="stage" data-key="${key}"><div class="desk">${DESK}</div><canvas></canvas>
-    <div class="ov"><div class="mini glass${key === "nudge" ? "" : " timed"}">${key === "long"
-        ? `<svg class="fig" viewBox="0 0 20 18"><defs><linearGradient id="g-${key}" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="17"><stop offset="0" style="stop-color:var(--lead-hi)"/><stop offset="1" style="stop-color:var(--body-hi)"/></linearGradient></defs>
-            <circle cx="10" cy="3" r="2.1" fill="url(#g-${key})"/><g stroke="url(#g-${key})" stroke-width="1.6"><path d="M10 6.9V11.8M6.9 17L10 11.8L13.1 17"/><path class="arms"/></g></svg>`
-        : `<svg class="eye" viewBox="0 0 32 18"><defs><linearGradient id="g-${key}" gradientUnits="userSpaceOnUse" x1="2" y1="0" x2="30" y2="0"><stop offset="0" style="stop-color:var(--lead-hi)"/><stop offset="1" style="stop-color:var(--body-hi)"/></linearGradient><clipPath id="c-${key}"><path/></clipPath></defs>
-            <circle class="iris" cx="16" cy="9.4" r="3.5" fill="url(#g-${key})" clip-path="url(#c-${key})"/>
-            <path class="lash" d="M9.5 11.8l-1.2 2.7M16 12.6v3M22.5 11.8l1.2 2.7" stroke="url(#g-${key})" stroke-width="1.7"/><path class="lids" stroke="url(#g-${key})" stroke-width="2"/></svg>`}${
-        key === "nudge" ? "" : `<span class="num"></span><span class="ln"><i></i></span>`}</div>
+    <div class="ov">
       ${key === "nudge" ? `<div class="nl"><span class="cap glass">Blink</span></div>` : `
       <div class="pill glass"><span class="pt">${screen.name} in <b></b>s</span><span class="pb"><i class="btn pri">Start now</i><i class="btn">Snooze</i><i class="btn">Skip</i></span><span class="ln"><i></i></span></div>
       <div class="brk"><div class="hd"><div class="title">${screen.name}</div><div class="tip">${screen.tip}</div></div><div class="num"></div><div class="ln"><i></i></div><div class="bb"><i class="btn">Snooze</i><i class="btn">Skip</i>${key === "long" ? `<div class="cap br"></div>` : ""}</div></div>`}
@@ -539,8 +517,7 @@ const stages = SCREENS.map((screen) => {
   el.style.setProperty("--lead-hi", brighter(TOKENS[roles.lead])); el.style.setProperty("--body-hi", brighter(TOKENS[roles.body]));
   el.style.setProperty("--cy", `${ORB.cy * 100}cqh`);
   const st = { ...screen, cell, el, canvas: q("canvas"), nl: q(".nl"), pill: q(".pill"), secs: q(".pill b"), hl: q(".pill .ln i"), brk: q(".brk"),
-    num: q(".brk .num"), ln: q(".brk .ln i"), br: q(".br"), phase: q("figcaption span"),
-    mini: q(".mini"), eye: q(".mini .eye"), fig: q(".mini .fig"), mnum: q(".mini .num"), mln: q(".mini .ln i") };
+    num: q(".brk .num"), ln: q(".brk .ln i"), br: q(".br"), phase: q("figcaption span") };
 
   const fail = (why) => { st.gl = null; el.querySelector(".nogl")?.remove(); el.insertAdjacentHTML("beforeend", `<div class="nogl">${why}</div>`); };
   st.canvas.addEventListener("webglcontextlost", (ev) => { ev.preventDefault(); fail("The graphics context was lost. Reload the page."); });
@@ -560,7 +537,7 @@ const stages = SCREENS.map((screen) => {
       const loc = (n) => gl.getUniformLocation(prog, n);
       gl.uniform3fv(loc("uLead"), rgb(TOKENS[roles.lead])); gl.uniform3fv(loc("uBody"), rgb(TOKENS[roles.body]));
       gl.uniform3fv(loc("uFringe"), rgb(TOKENS[roles.fringe])); gl.uniform3fv(loc("uNight"), rgb(TOKENS.night));
-      gl.uniform3f(loc("uOrb"), ORB.cy, ORB.r, ORB.swell); gl.uniform1f(loc("uArch"), LID.arch);
+      gl.uniform3f(loc("uOrb"), ORB.cy, ORB.r, ORB.swell); gl.uniform1f(loc("uArch"), LID.arch); gl.uniform2f(loc("uMini"), MINI.lid, MINI.lower);
       st.gl = gl; st.vao = gl.createVertexArray(); st.uRes = loc("uRes"); st.uT = loc("uT");
       st.loc = Object.fromEntries(Object.keys(OFF).map((n) => [n, loc("u" + n[0].toUpperCase() + n.slice(1))]));
     }
@@ -604,12 +581,6 @@ function draw() {
     st.phase.textContent = f.phase && `· ${f.phase}`;
     st.canvas.style.opacity = f.fade ?? 1;
     if (st.nl) st.nl.style.opacity = f.label ?? 0;
-    st.mini.style.opacity = f.chip ?? 0;
-    if (f.chip) {
-      if (st.eye) drawEye(st.eye, f.eye ?? 0);
-      if (st.fig) drawFigure(st.fig, f.arms ?? 0);
-      if (st.mnum && f.count !== undefined) { st.mnum.textContent = clock(f.count); st.mln.style.transform = `scaleX(${f.left})`; }
-    }
     if (st.pill) {
       st.pill.style.opacity = f.pill ?? 0;
       st.pill.style.transform = `translate(-50%, ${reduced ? 0 : (1 - (f.pillIn ?? 1)) * -80}%)`;
