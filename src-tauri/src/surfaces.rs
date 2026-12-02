@@ -1,13 +1,15 @@
 //! The app's windows ("surfaces"): per-monitor overlays, the warning toast and settings.
 //!
 //! - Blink nudge overlays: one per monitor, created hidden at startup and reused, so a nudge
-//!   starts instantly. Click-through and never focused.
+//!   starts instantly. Click-through and never focused. They also draw the light of the
+//!   pre-break warning (behind the pill, and on the screen edges before the break).
 //! - Break screens: one per monitor, created when the pre-break warning starts (hidden behind
 //!   the warning) and closed after the break, so nothing heavy sits in memory between breaks.
-//! - Toast: the pre-break warning card on the primary monitor.
+//! - Toast: the pre-break warning pill on the primary monitor, in a window just big enough for
+//!   it, so the rest of the screen stays clickable.
 //!
-//! Every overlay learns its place on the desktop through `surface_info`, so the shader draws one
-//! continuous shape across monitors. The geometry itself is computed in `blink_core::layout`.
+//! Every overlay learns about its monitor through `surface_info`. The geometry itself is computed
+//! in `blink_core::layout`.
 
 use crate::{engine, platform, shortcuts};
 use blink_core::PhaseKind;
@@ -36,12 +38,16 @@ const NUDGE: &str = "nudge-";
 const BREAK: &str = "break-";
 pub const TOAST: &str = "toast";
 pub const SETTINGS: &str = "settings";
-/// The warning card's size and distance from the top of the screen, in points.
-const TOAST_SIZE: (f64, f64) = (400.0, 104.0);
-#[cfg(target_os = "macos")]
-const TOAST_TOP: f64 = 36.0; // below the menu bar
-#[cfg(not(target_os = "macos"))]
-const TOAST_TOP: f64 = 16.0;
+/// The warning pill's window, in design units (`layout::unit`): the pill with room for its
+/// shadow. The page derives the unit from the window's width (`--u` for `.toast` in
+/// `overlay.css`), so keep the width in step with it.
+const TOAST_SIZE: (f64, f64) = (58.0, 11.0);
+/// The window's distance from the top of the screen, in design units. The pill sits 1.5 units
+/// below the window's top, 2.6 units from the top of the screen as in the design.
+const TOAST_TOP: f64 = 1.1;
+/// The least distance from the top of the screen, in points: the menu bar on macOS, which the
+/// window would otherwise cover and make unclickable.
+const TOAST_TOP_MIN: f64 = if cfg!(target_os = "macos") { 38.0 } else { 0.0 };
 
 /// A monitor in desktop units: points on macOS, physical pixels elsewhere.
 fn display(m: &Monitor, primary: bool) -> Display {
@@ -184,11 +190,18 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     } else {
         platform::show_without_focus(window);
     }
-    if CLICK_THROUGH_ON_SHOW
-        && window.label().starts_with(NUDGE)
-        && let Err(err) = window.set_ignore_cursor_events(true)
-    {
+    if !window.label().starts_with(NUDGE) {
+        return;
+    }
+    if CLICK_THROUGH_ON_SHOW && let Err(err) = window.set_ignore_cursor_events(true) {
         log::warn!("could not make {} click-through: {err}", window.label());
+    }
+    // The nudge overlays draw the light behind the warning pill. Whichever of the two shows
+    // last would be in front, so put the pill back on top.
+    if let Some(toast) = window.app_handle().get_webview_window(TOAST)
+        && toast.is_visible().unwrap_or(false)
+    {
+        platform::show_without_focus(&toast);
     }
 }
 
@@ -238,8 +251,10 @@ pub fn open_toast(app: &AppHandle) {
         log::warn!("no display for the warning toast");
         return;
     };
+    let unit = layout::unit(primary);
     let (width, height) = TOAST_SIZE;
-    let rect = layout::top_centre(primary, width, height, TOAST_TOP);
+    let top = (TOAST_TOP * unit).max(TOAST_TOP_MIN);
+    let rect = layout::top_centre(primary, width * unit, height * unit, top);
     let built = overlay_builder(app, TOAST, "toast.html", primary, rect)
         .focusable(false)
         .build()

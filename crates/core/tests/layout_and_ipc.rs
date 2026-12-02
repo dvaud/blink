@@ -15,7 +15,7 @@ fn display(x: f64, y: f64, width: f64, height: f64, primary: bool) -> Display {
 }
 
 #[test]
-fn the_glow_grows_from_the_top_centre_of_the_primary_display() {
+fn every_display_gets_a_surface_and_one_is_the_primary() {
     // A laptop (primary) with a larger monitor to its right, top-aligned.
     let displays = [
         display(0.0, 0.0, 1440.0, 900.0, true),
@@ -23,13 +23,6 @@ fn the_glow_grows_from_the_top_centre_of_the_primary_display() {
     ];
     let surfaces = layout::surfaces(&displays);
     assert_eq!(surfaces.len(), 2);
-    for s in &surfaces {
-        assert_eq!((s.origin.x, s.origin.y), (720.0, 0.0));
-    }
-    // The farthest corner is the bottom right of the big monitor.
-    let expected = (4000.0f64 - 720.0).hypot(1440.0);
-    assert!((surfaces[0].reach - expected).abs() < 1e-9);
-    assert_eq!(surfaces[0].reach, surfaces[1].reach);
     assert!(surfaces[0].primary && !surfaces[1].primary);
     assert_eq!(surfaces[1].rect, displays[1].rect);
 }
@@ -42,8 +35,24 @@ fn without_a_marked_primary_the_first_display_is_used() {
     ];
     let surfaces = layout::surfaces(&displays);
     assert!(surfaces[0].primary && !surfaces[1].primary);
-    assert_eq!(surfaces[0].origin.x, -960.0);
     assert!(layout::surfaces(&[]).is_empty());
+}
+
+#[test]
+fn the_design_unit_follows_the_width_until_the_screen_is_wider_than_16_to_10() {
+    // 16:10: 1% of the width.
+    assert_eq!(layout::unit(&display(0.0, 0.0, 1440.0, 900.0, true)), 14.4);
+    // Ultrawide: limited by the height, as if the screen were 16:10.
+    assert_eq!(
+        layout::unit(&display(0.0, 0.0, 3440.0, 1440.0, true)),
+        23.04
+    );
+    // Portrait: 1% of the (short) width.
+    assert_eq!(layout::unit(&display(0.0, 0.0, 1080.0, 1920.0, true)), 10.8);
+    // In points, whatever the desktop units are (physical pixels on Windows).
+    let mut scaled = display(0.0, 0.0, 2880.0, 1800.0, true);
+    scaled.scale = 2.0;
+    assert_eq!(layout::unit(&scaled), 14.4);
 }
 
 #[test]

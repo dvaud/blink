@@ -16,7 +16,7 @@ pub mod shortcuts;
 pub mod stats;
 
 pub use ipc::{AppError, ErrorCode, Overview, UpdateStatus};
-pub use layout::{Display, Point, Rect, SurfaceInfo};
+pub use layout::{Display, Rect, SurfaceInfo};
 pub use scheduler::{
     Activity, BreakKind, CommandError, CurrentPhase, Event, Millis, Outcome, PhaseKind, Scheduler,
     Signals, Snapshot, State, Status, TickOutput, Upcoming,
@@ -72,7 +72,6 @@ pub fn typescript() -> String {
         ErrorCode::decl(&cfg),
         SurfaceInfo::decl(&cfg),
         Rect::decl(&cfg),
-        Point::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from the Rust types in crates/core by \

@@ -7,16 +7,19 @@ This is the MVP: every core function works, with a basic but animated UI to test
 
 ## What it does
 
-- **Blink nudges** (default every 5 min, 3 s): a glowing gradient grows from the top of the primary screen until it
-  covers every monitor, holds while "Blink" shows, then recedes. Translucent and click-through: you can keep
-  working.
-- **Eye breaks** (every 20 min, 20 s) and **long breaks** (every 60 min, 5 min): a 10-second warning card at the
-  top of the screen (Start now / Snooze / Skip), then a full-screen break on every monitor with a countdown.
+- **Blink nudges** (default every 5 min, 3 s): the edges of every monitor light up and light dips down from the
+  top edge like an eyelid, with the word "Blink"; a longer nudge blinks more than once. Translucent and
+  click-through: you can keep working.
+- **Eye breaks** (every 20 min, 20 s) and **long breaks** (every 60 min, 5 min): a 10-second warning pill at the
+  top of the screen (Start now / Snooze / Skip) with light growing behind it; in its last 3 s the screen edges
+  light up. Then the light comes down over every monitor and closes it into a night sky, with a countdown over
+  a line of light that runs out with the time. The long break adds a ring that swells and settles at breathing
+  pace (4 s in, 6 s out). At the end the sky brightens for a moment and lifts.
   The break screen suggests something to do, a different tip from break to break. A break that ran its full
   length ends with a soft chime, so you can keep your eyes off the screen.
 - **Reduce motion**: with the system's reduce-motion setting on (Windows: Accessibility → Visual effects →
-  Animation effects off; macOS: Accessibility → Display → Reduce motion), the glow fades in and out as a still
-  image instead of growing and drifting, and nothing on the overlays slides or pulses.
+  Animation effects off; macOS: Accessibility → Display → Reduce motion), every reminder fades in and out as a
+  still image, nothing slides, and the long break says "Breathe slowly" instead of pacing the breath.
 - **Smart pause**:
   - Timers stop while you're away (no input for 2 min). Being away longer than a break counts as that break.
     The 2 minutes of waiting don't count as screen time once you turn out to be away, so the stats and
@@ -69,8 +72,10 @@ src-tauri     Tauri 2 shell
 ui            Vite multi-page frontend, one entry per window
   settings      React
   nudge, break, toast   framework-free TypeScript
-  effects/      framework-agnostic WebGL2 renderers (glowMorph), time-based keyframes, the chime
+  effects/      the design's tokens and timings (design.ts), its shader (material.ts), what each reminder
+                looks like at a moment in time (frames.ts), the chime
   lib/          bindings.ts (generated types), api.ts (typed commands and events), log.ts, tips.ts
+design        reminders.html: the mock-up the reminders' look and motion were agreed on (open it in a browser)
 schema        JSON Schemas generated from the core types shared with the frontend
 scripts       check-targets.sh: lint the shell for Windows and macOS from Linux
               linux-smoke.sh: run the real app in a container and check a short session
@@ -84,9 +89,11 @@ Commands reject with an `AppError` (`{ code, message, fields }`), so pages can r
 
 Frontend principles (from the stack decision):
 
-- Visual effects are GPU fragment shaders (WebGL2) in framework-agnostic modules that take a progress value.
-- Every overlay computes its animation from timestamps set by the Rust core. Each window knows its place on the
-  desktop, so the glow is one continuous shape across monitors.
+- Visual effects are GPU fragment shaders (WebGL2) in framework-agnostic modules that take progress values.
+  All reminders are drawn with one shader ("the material") and one set of colours and timings, so they look
+  like one design; `design/reminders.html` is the reference.
+- Every overlay computes its animation from timestamps set by the Rust core, so the windows on different
+  monitors show the same frame.
 - One window per monitor, at that monitor's scale.
 - Windows appear only after their first frame is drawn, and animation loops stop when a window is hidden.
 - Pages subscribe to events first and then ask for the current state, so nothing is missed while a window loads.
@@ -112,12 +119,16 @@ Properties → Digital Signatures. A signed and notarized macOS build opens with
 Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → break cycle quickly.
 
 1. First launch: the tray/menu bar icon appears and the settings window opens.
-2. **Blink nudge** (settings or tray): the glow grows from the top centre, covers all monitors, shows "Blink", and
-   recedes after 3 s. You can click and type through it, and keyboard focus stays in your app.
-3. **Eye break now**: a break screen covers every monitor with a countdown. Snooze and Skip work, and it ends on
-   its own after 20 s with a soft two-note chime (once, also with several monitors). No chime after Skip or
-   Snooze, or with "Chime when a break ends" switched off.
-4. With a 0.5 min interval: the warning card appears 10 s before the break; try Start now, Snooze and Skip.
+2. **Blink nudge** (settings or tray): the edges of every monitor light up, light dips from the top edge with
+   the word "Blink", and everything is gone after 3 s. You can click and type through it, and keyboard focus
+   stays in your app.
+3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
+   work, and it ends on its own after 20 s with a soft two-note chime (once, also with several monitors). No
+   chime after Skip or Snooze, or with "Chime when a break ends" switched off. A **long break** looks the same
+   in other colours, with a ring round the text that swells and settles ("Breathe in" / "Breathe out").
+4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
+   and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
+   Skip. When the break starts, the edge light fades under the closing sky without a flash.
 5. **Idle**: stop touching the keyboard and mouse. The idle counter in settings climbs, and after 2 min the state
    becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
@@ -139,9 +150,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 15. **Updates** (needs two published releases, see "Releases"): install the older one, wait a minute or click
     **Check now** in settings. It shows "Blink x.y.z is ready" and the tray offers **Restart to update**; after
     the restart, settings shows the new version, and the timers and stats are kept.
-16. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor without a
-    moving edge; the warning card appears without sliding and its orb doesn't pulse; the break screen fades in
-    with a still glow. Switched off again, the glow grows and drifts as before.
+16. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor as a still
+    image; the warning pill appears without sliding; the break screen fades in with a still sky. Switched off
+    again, the light moves as before.
 
 ### Logs
 
@@ -152,7 +163,7 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 
 ### Known limitations (MVP)
 
-- Focus behaviour of nudges and the warning card, and macOS fullscreen-Space coverage, are implemented but have
+- Focus behaviour of nudges and the warning pill, and macOS fullscreen-Space coverage, are implemented but have
   not been verified on real hardware yet.
 - macOS microphone detection watches the default input device. A headset used for both input and output may count
   as "in use" while audio plays.

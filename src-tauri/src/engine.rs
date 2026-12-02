@@ -199,6 +199,9 @@ fn dispatch(app: &AppHandle, event: Event) {
             }
         }
         Event::WarningStarted { .. } => {
+            // The nudge overlays draw the warning's light. Ones created here ask for the
+            // running warning as soon as they have loaded.
+            surfaces::ensure_nudges(app);
             surfaces::open_toast(app);
             // Build the break screens now, hidden behind the warning, so the break starts
             // without a loading flash.

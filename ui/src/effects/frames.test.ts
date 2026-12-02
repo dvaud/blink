@@ -1,0 +1,199 @@
+import { describe, expect, it } from "vitest";
+import { LID, TIME } from "./design";
+import { BREAK_OUT_MS, breakFrame, nudgeFrame, pillFrame, warningFrame, type WarningTimes } from "./frames";
+import { OFF } from "./material";
+
+const N = TIME.nudge;
+
+describe("nudgeFrame", () => {
+  it("starts and ends with nothing on screen", () => {
+    for (const duration of [1000, N.total, 3000, 30_000]) {
+      expect(nudgeFrame(0, duration, false)).toMatchObject({ u: OFF, label: 0 });
+      expect(nudgeFrame(duration, duration, false)).toMatchObject({ u: OFF, label: 0 });
+    }
+  });
+
+  it("at the designed length: the edges light up, the lid dips once and the word shows while it is down", () => {
+    const closed = N.lidStart + N.lidClose;
+    const down = nudgeFrame(closed + N.lidDwell / 2, N.total, false);
+    expect(down.u.edge).toBe(1);
+    expect(down.u.lid).toBeCloseTo(LID.blink);
+    expect(down.label).toBe(1);
+    expect(down).toMatchObject({ fade: 1, still: false });
+    // Open again before the edge light leaves.
+    const open = nudgeFrame(closed + N.lidDwell + N.lidOpen, N.total, false);
+    expect(open.u.lid).toBe(0);
+    expect(open.u.edge).toBe(1);
+    expect(open.label).toBe(0);
+  });
+
+  it("a longer nudge holds the edge light and blinks again", () => {
+    const dips = (duration: number) => {
+      let count = 0;
+      let wasDown = false;
+      for (let ms = 0; ms <= duration; ms += 10) {
+        const isDown = nudgeFrame(ms, duration, false).u.lid > LID.blink * 0.9;
+        if (isDown && !wasDown) count += 1;
+        wasDown = isDown;
+      }
+      return count;
+    };
+    expect(dips(N.total)).toBe(1);
+    expect(dips(3000)).toBe(1);
+    expect(dips(6000)).toBe(3);
+    // The edge light stays on between the blinks.
+    expect(nudgeFrame(3000, 6000, false).u.edge).toBe(1);
+  });
+
+  it("a shorter nudge plays the same blink faster", () => {
+    const half = N.total / 2;
+    const down = nudgeFrame((N.lidStart + N.lidClose + N.lidDwell / 2) / 2, half, false);
+    expect(down.u.lid).toBeCloseTo(LID.blink);
+    expect(down.label).toBe(1);
+  });
+
+  it("with reduced motion: one still frame that fades in and out", () => {
+    const frames = [100, 1200, N.total - 100].map((ms) => nudgeFrame(ms, N.total, true));
+    for (const frame of frames) {
+      expect(frame.still).toBe(true);
+      expect(frame.u).toEqual({ ...OFF, edge: 1, lid: LID.blink });
+      expect(frame.label).toBe(frame.fade);
+    }
+    expect(frames[0].fade).toBeCloseTo(0.2);
+    expect(frames[1].fade).toBe(1);
+    expect(frames[2].fade).toBeCloseTo(1 / 6);
+  });
+});
+
+const warning = (ms: number, more: Partial<WarningTimes> = {}): WarningTimes => ({
+  ms,
+  lengthMs: 10_000,
+  endedMs: null,
+  breakFollows: false,
+  ...more,
+});
+
+describe("warningFrame", () => {
+  it("light leaks from behind the pill and grows with the countdown", () => {
+    const early = warningFrame(warning(1000), false);
+    const late = warningFrame(warning(6000), false);
+    expect(early.u.leak).toBeGreaterThan(0.2);
+    expect(late.u.leak).toBeGreaterThan(early.u.leak);
+    expect(early.u.edge).toBe(0);
+    expect(late.u.edge).toBe(0);
+    expect(late.done).toBe(false);
+  });
+
+  it("the screen edges light up over the last three seconds", () => {
+    expect(warningFrame(warning(7000), false).u.edge).toBe(0);
+    expect(warningFrame(warning(8500), false).u.edge).toBeCloseTo(0.45);
+    expect(warningFrame(warning(10_000), false).u).toMatchObject({ edge: 0.9, leak: 1 });
+    // A warning shorter than that swells from its start.
+    expect(warningFrame(warning(1000, { lengthMs: 2000 }), false).u.edge).toBeCloseTo(0.45);
+  });
+
+  it("holds its last frame until the end arrives (the scheduler ticks twice a second)", () => {
+    expect(warningFrame(warning(10_400), false)).toMatchObject({ u: { edge: 0.9, leak: 1 }, done: false });
+  });
+
+  it("when the break starts, the light fades under the closing lid", () => {
+    const at = (since: number) => warningFrame(warning(10_000 + since, { endedMs: 10_000, breakFollows: true }), false);
+    const [from, to] = TIME.breakIn.edgeOut;
+    expect(at(from).u.edge).toBe(0.9);
+    expect(at(TIME.breakIn.leakOut).u.leak).toBe(0);
+    expect(at(to - 1).done).toBe(false);
+    expect(at(to)).toMatchObject({ u: OFF, done: true });
+  });
+
+  it("started early, it fades from where it was", () => {
+    const frame = warningFrame(warning(2000, { endedMs: 2000, breakFollows: true }), false);
+    expect(frame.u.edge).toBe(0);
+    expect(frame.u.leak).toBeCloseTo(0.22 + 0.78 * 0.2);
+  });
+
+  it("skipped or snoozed, it leaves with the pill", () => {
+    const at = (since: number) => warningFrame(warning(9000 + since, { endedMs: 9000 }), false);
+    expect(at(0).u.edge).toBeGreaterThan(0);
+    expect(at(TIME.warning.pillOut / 2).u.leak).toBeCloseTo(at(0).u.leak / 2);
+    expect(at(TIME.warning.pillOut)).toMatchObject({ u: OFF, done: true });
+  });
+
+  it("with reduced motion: a still light behind the pill that fades in and out", () => {
+    const running = warningFrame(warning(5000), true);
+    expect(running).toMatchObject({ u: { ...OFF, leak: 0.6 }, fade: 1, still: true, done: false });
+    expect(warningFrame(warning(250), true).fade).toBe(0.5);
+    const gone = warningFrame(warning(10_000 + TIME.reduced.fadeOut, { endedMs: 10_000, breakFollows: true }), true);
+    expect(gone).toMatchObject({ fade: 0, done: true });
+  });
+});
+
+describe("pillFrame", () => {
+  it("slides in, counts down and never shows 0", () => {
+    expect(pillFrame(warning(0), false)).toMatchObject({ opacity: 0, slide: 1, remaining: 1, secs: 10 });
+    expect(pillFrame(warning(TIME.warning.pillIn), false)).toMatchObject({ opacity: 1, slide: 0 });
+    expect(pillFrame(warning(2500), false)).toMatchObject({ remaining: 0.75, secs: 8 });
+    expect(pillFrame(warning(10_300), false)).toMatchObject({ opacity: 1, remaining: 0, secs: 1, done: false });
+  });
+
+  it("fades where it is once the warning has ended", () => {
+    const half = pillFrame(warning(4000 + TIME.warning.pillOut / 2, { endedMs: 4000 }), false);
+    expect(half).toMatchObject({ opacity: 0.5, slide: 0, remaining: 0.6, secs: 6, done: false });
+    expect(pillFrame(warning(4000 + TIME.warning.pillOut, { endedMs: 4000 }), false)).toMatchObject({ opacity: 0, done: true });
+  });
+
+  it("with reduced motion it fades in without sliding", () => {
+    expect(pillFrame(warning(250), true)).toMatchObject({ opacity: 0.5, slide: 0 });
+  });
+});
+
+describe("breakFrame", () => {
+  const I = TIME.breakIn;
+  const running = (ms: number, lengthMs = 20_000) => ({ ms, lengthMs, leavingMs: null });
+
+  it("the lid closes into a night sky and the text appears", () => {
+    expect(breakFrame(running(0), "short", false)).toMatchObject({ u: OFF, text: 0, left: 1, done: false });
+    const closed = breakFrame(running(I.lid), "short", false);
+    expect(closed.u).toMatchObject({ lid: LID.closed, deep: 1, bloom: 0, lift: 0 });
+    expect(closed.text).toBe(1);
+    expect(breakFrame(running(5000), "short", false).left).toBe(0.75);
+  });
+
+  it("only the long break has blooms and a ring", () => {
+    const at = I.ring + I.bloom;
+    expect(breakFrame(running(at), "short", false).u.bloom).toBe(0);
+    expect(breakFrame(running(at), "long", false).u.bloom).toBe(1);
+  });
+
+  it("the ring breathes in for 4 s and out for 6 s", () => {
+    const breath = (sinceRing: number) => breakFrame(running(I.ring + sinceRing, 300_000), "long", false);
+    expect(breath(0)).toMatchObject({ u: { breath: 0 }, inhale: true });
+    expect(breath(2000).u.breath).toBeCloseTo(0.5);
+    expect(breath(4000).u.breath).toBeCloseTo(1);
+    expect(breath(4000).inhale).toBe(false);
+    expect(breath(7000).u.breath).toBeCloseTo(0.5);
+    expect(breath(10_000)).toMatchObject({ inhale: true });
+    expect(breath(10_000).u.breath).toBeCloseTo(0);
+  });
+
+  it("at the end the sky brightens for a beat, then the lid lifts", () => {
+    const O = TIME.breakOut;
+    const leaving = (out: number) => breakFrame({ ms: 20_000 + out, lengthMs: 20_000, leavingMs: out }, "long", false);
+    expect(leaving(O.brighten).u).toMatchObject({ lid: LID.closed, lift: 1, bloom: 0 });
+    expect(leaving(O.textOut).text).toBe(0);
+    expect(leaving(BREAK_OUT_MS - 1).done).toBe(false);
+    expect(leaving(BREAK_OUT_MS)).toMatchObject({ u: { lid: 0, lift: 0 }, done: true });
+  });
+
+  it("left during its start, it lifts from where the lid was", () => {
+    const frame = breakFrame({ ms: I.lid / 2, lengthMs: 20_000, leavingMs: 0 }, "short", false);
+    expect(frame.u.lid).toBeCloseTo(LID.closed / 2);
+  });
+
+  it("with reduced motion: a still night sky that fades, and no breathing", () => {
+    const frame = breakFrame(running(5000), "long", true);
+    expect(frame).toMatchObject({ u: { ...OFF, lid: LID.closed, deep: 1, bloom: 1, breath: 0.5 }, fade: 1, still: true, text: 1 });
+    expect(breakFrame(running(250), "short", true).fade).toBe(0.5);
+    const R = TIME.reduced;
+    expect(breakFrame({ ms: 20_000, lengthMs: 20_000, leavingMs: R.fadeOut }, "short", true)).toMatchObject({ fade: 0, text: 0, done: true });
+  });
+});

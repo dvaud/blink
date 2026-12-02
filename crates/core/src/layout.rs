@@ -1,5 +1,5 @@
-//! Desktop geometry for the overlay windows: where each monitor sits, and where the glow grows
-//! from so that one continuous shape spans every monitor.
+//! Desktop geometry for the overlay windows: where each monitor sits, which one is the primary,
+//! and the unit the reminder design is drawn in.
 //!
 //! Coordinates are "desktop units", whatever the OS positions windows in: physical pixels on
 //! Windows (consistent across mixed-DPI monitors there) and points on macOS. [`Display::scale`]
@@ -16,12 +16,6 @@ pub struct Rect {
     pub height: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
-pub struct Point {
-    pub x: f64,
-    pub y: f64,
-}
-
 /// A monitor, as the shell reads it from the OS.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Display {
@@ -31,16 +25,14 @@ pub struct Display {
     pub scale: f64,
 }
 
-/// What an overlay window needs to know to draw its part of the desktop-wide glow.
+/// What an overlay window needs to know about the monitor it covers.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SurfaceInfo {
     /// This window's monitor, in desktop units.
     pub rect: Rect,
-    /// Where the glow grows from: the top centre of the primary monitor, near the camera.
-    pub origin: Point,
-    /// Distance from the origin to the farthest desktop corner: progress 1 covers everything.
-    pub reach: f64,
+    /// The primary monitor shows what exists only once: the light behind the warning pill, and
+    /// the chime at the end of a break.
     pub primary: bool,
 }
 
@@ -52,39 +44,29 @@ pub fn primary(displays: &[Display]) -> Option<&Display> {
         .or_else(|| displays.first())
 }
 
-/// The overlay layout: one [`SurfaceInfo`] per display, in the same order, sharing one origin
-/// and reach.
+/// The overlay layout: one [`SurfaceInfo`] per display, in the same order.
 pub fn surfaces(displays: &[Display]) -> Vec<SurfaceInfo> {
     let Some(main) = primary(displays) else {
         return Vec::new();
     };
-    let origin = Point {
-        x: main.rect.x + main.rect.width / 2.0,
-        y: main.rect.y,
-    };
-    let reach = displays
-        .iter()
-        .flat_map(|d| corners(d.rect))
-        .map(|(x, y)| (x - origin.x).hypot(y - origin.y))
-        .fold(1.0, f64::max);
     displays
         .iter()
         .map(|d| SurfaceInfo {
             rect: d.rect,
-            origin,
-            reach,
             primary: std::ptr::eq(d, main),
         })
         .collect()
 }
 
-fn corners(r: Rect) -> [(f64, f64); 4] {
-    [
-        (r.x, r.y),
-        (r.x + r.width, r.y),
-        (r.x, r.y + r.height),
-        (r.x + r.width, r.y + r.height),
-    ]
+/// The unit the reminders are drawn in on `display`, in points: 1% of the screen's width on a
+/// 16:10 screen, less on a wider one, so the layout also holds on ultrawide and portrait screens.
+/// The overlay pages compute the same value in CSS (`--u` in `overlay.css`).
+pub fn unit(display: &Display) -> f64 {
+    let (width, height) = (
+        display.rect.width / display.scale,
+        display.rect.height / display.scale,
+    );
+    (width / 100.0).min(height * 1.6 / 100.0)
 }
 
 /// A window of `width` × `height` points, centred horizontally on `display`, `top` points below

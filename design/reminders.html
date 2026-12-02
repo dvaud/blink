@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blink reminder design</title>
+<!--
+  Design mock-up for Blink's four reminders: the blink nudge, the break warning, the eye break and the long break.
+  It is a reference for the look and the motion, not app code. Open it in a browser; there is no build step.
+
+  One material draws everything (the fragment shader below), and one set of tokens (TOKENS) colours both the
+  shader and the text layer. The reminders differ only in the inputs they feed the material:
+    edge   light on all four screen edges                  nudge, last 3 s of the warning
+    lid    how far the light has come down from the top    LID.blink = a blink, LID.closed = a break
+    deep   the lid turns from translucent to night sky     breaks
+    leak   light behind the warning pill                   warning
+    bloom  drifting blooms and the breathing ring          long break (the ring goes round the whole text column)
+  Sizes in the text layer use one unit, u (1% of the screen width on a 16:10 screen, less on a wider one), and
+  the shader scales the ring by the same rule, so the layout holds on ultrawide and portrait screens.
+-->
+<style>
+  .standalone body { background: #0e0f13; color: #e6e6ea; font-family: system-ui, sans-serif; margin: 0 auto; padding: 24px; max-width: 1500px; }
+  .wrap { display: grid; gap: 12px; min-width: 0; color: var(--foreground, #e6e6ea); font-family: var(--font-sans, system-ui, sans-serif); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--border, #33353f); border-radius: 999px; padding: 2px; gap: 2px; }
+  .seg button, .transport button { font: inherit; color: inherit; background: none; border: 0; padding: 5px 12px; border-radius: 999px; cursor: pointer; opacity: .7; }
+  .seg button:hover { opacity: 1; }
+  .seg button.on { background: var(--secondary, #2a2c36); opacity: 1; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 8px; min-width: 0; }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  .grid.solo { grid-template-columns: 1fr; }
+  .grid.solo > :not(.big) { display: none; }
+  .cell { margin: 0; min-width: 0; display: grid; gap: 5px; align-content: start; }
+  .cell figcaption { display: flex; gap: 6px; align-items: baseline; font-size: 12px; min-height: 18px; }
+  .cell figcaption span { opacity: .6; }
+  .cell figcaption button { margin-left: auto; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; opacity: .6; text-decoration: underline; }
+  .cell figcaption button:hover { opacity: 1; }
+  .transport { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+  .transport button { border: 1px solid var(--border, #33353f); opacity: 1; min-width: 64px; }
+  .transport input { flex: 1; min-width: 80px; accent-color: var(--primary, #7c5cf6); }
+  .clock { min-width: 4.5em; text-align: right; opacity: .75; font-variant-numeric: tabular-nums; }
+  .hint { margin: 0; opacity: .6; font-size: 12px; line-height: 1.5; }
+
+  /* ── the system card: sized like a screen, so it always fills its cell ── */
+  .system { aspect-ratio: 16 / 10; container-type: size; border: 1px solid var(--border, #33353f); border-radius: 10px; overflow: hidden; min-width: 0; }
+  .system > div { padding: 3.8cqw 4.4cqw; display: grid; gap: 1.5cqw; align-content: start; font-size: 2.85cqw; line-height: 1.34; }
+  .system h3 { margin: 0 0 .4cqw; font-size: 3.8cqw; line-height: 1.2; }
+  .system ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 1.2cqw; }
+  .system li { opacity: .78; }
+  .system li b { font-weight: 600; }
+  .sw { display: flex; gap: 3cqw; }
+  .sw span { display: inline-flex; align-items: center; gap: 1.2cqw; }
+  .sw i { width: 3cqw; height: 3cqw; border-radius: 50%; border: 1px solid rgb(128 128 128 / .45); }
+
+  /* ── a mock screen ───────────────────────────────────────── */
+  .stage {
+    position: relative; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; container-type: size; min-width: 0;
+    cursor: zoom-in; border: 1px solid var(--border, #33353f); background: #111; user-select: none; -webkit-user-select: none;
+    font-family: Inter, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --wall: linear-gradient(140deg, #1d2638, #0e121c 70%); --win: #1b1c25; --chrome: #292a35; --tx: #c9cbd6; --tx2: #8a8d9c;
+    --k1: #c792ea; --k2: #82aaff; --k3: #c3e88d; --k4: #f78c6c;
+  }
+  .grid.solo .stage { cursor: zoom-out; }
+  .stage:fullscreen { border-radius: 0; border: 0; aspect-ratio: auto; cursor: default; }
+  .grid.light .stage {
+    --wall: linear-gradient(140deg, #dbe6f3, #b7c8de 70%); --win: #ffffff; --chrome: #eceef3; --tx: #1f2330; --tx2: #5c6170;
+    --k1: #7c3aed; --k2: #1d4ed8; --k3: #15803d; --k4: #c2410c;
+  }
+  .desk { position: absolute; inset: 0; background: var(--wall); }
+  .w { position: absolute; border-radius: 1cqw; background: var(--win); box-shadow: 0 1.2cqw 3cqw rgb(0 0 0 / .35); overflow: hidden; color: var(--tx); font-size: 1.32cqw; line-height: 1.55; }
+  .w .tb { height: 2.5cqw; background: var(--chrome); display: flex; gap: .55cqw; align-items: center; padding: 0 1cqw; }
+  .w .tb i { width: .9cqw; height: .9cqw; border-radius: 50%; background: var(--tx2); opacity: .5; }
+  .w pre { margin: 0; padding: 1.2cqw 1.6cqw; font: inherit; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; }
+  .w .doc { padding: 1.6cqw 2cqw; }
+  .w h4 { margin: 0 0 .8cqw; font-size: 2cqw; line-height: 1.2; }
+  .w p { margin: 0 0 1cqw; color: var(--tx2); }
+  .c1 { color: var(--k1); } .c2 { color: var(--k2); } .c3 { color: var(--k3); } .c4 { color: var(--k4); } .cm { color: var(--tx2); }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  /* ── the text layer: one unit, one type scale, one glass, one button, one line of light ── */
+  .ov { position: absolute; inset: 0; color: var(--ink); pointer-events: none; --u: min(1cqw, 1.6cqh); line-height: 1.2; }
+  .cap { font-size: calc(var(--u) * 1.35); font-weight: 600; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase; }
+  .title { font-size: calc(var(--u) * 2.5); font-weight: 600; letter-spacing: .01em; }
+  .tip { font-size: calc(var(--u) * 1.85); font-weight: 400; opacity: .72; }
+  .num { font-weight: 200; font-variant-numeric: tabular-nums; letter-spacing: -.03em; line-height: 1; }
+  .glass { border-radius: 99px; background: color-mix(in srgb, var(--night) 90%, transparent); border: 1px solid rgb(255 255 255 / .14); }
+  .btn { font-style: normal; font-size: calc(var(--u) * 1.45); font-weight: 600; padding: calc(var(--u) * .6) calc(var(--u) * 1.5); border-radius: 99px; border: 1px solid rgb(255 255 255 / .16); background: rgb(255 255 255 / .07); }
+  .btn.pri { border-color: transparent; color: var(--night); background: color-mix(in srgb, var(--lead) 62%, white); }
+  /* The line of light: one thickness and one bright core wherever it appears (warning pill, both breaks). */
+  .ln { height: calc(var(--u) * .32); border-radius: 99px; background: rgb(255 255 255 / .13); overflow: hidden; }
+  .ln i { display: block; height: 100%; border-radius: 99px; transform-origin: left; background: linear-gradient(90deg, var(--lead-hi), var(--body-hi)); }
+
+  /* blink nudge: the word sits in the lid, on the same glass as the warning pill */
+  .nl { position: absolute; top: calc(var(--u) * 2.6); left: 0; right: 0; display: flex; justify-content: center; opacity: 0; }
+  .nl span { padding: calc(var(--u) * .7) calc(var(--u) * 1.5); }
+
+  .pill { position: absolute; top: calc(var(--u) * 2.6); left: 50%; display: flex; align-items: center; gap: calc(var(--u) * 1.6); white-space: nowrap; overflow: hidden;
+    padding: calc(var(--u) * .85) var(--u) calc(var(--u) * 1.3) calc(var(--u) * 1.7); opacity: 0;
+    box-shadow: 0 0 calc(var(--u) * 4) color-mix(in srgb, var(--lead) 34%, transparent), 0 var(--u) calc(var(--u) * 3.5) rgb(0 0 0 / .4); }
+  .pill .pt { font-size: calc(var(--u) * 1.75); font-weight: 600; }
+  .pill .pt b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill .pb, .brk .bb { display: flex; gap: calc(var(--u) * .7); }
+  /* inset to the straight part of the pill's bottom edge, so the rounded ends never clip it */
+  .pill .ln { position: absolute; left: calc(var(--u) * 2.5); right: calc(var(--u) * 2.5); bottom: calc(var(--u) * .5); }
+
+  /* Both breaks are the same centred column, part for part: title, tip, count, line of light, buttons. */
+  .brk { position: absolute; inset: 0; opacity: 0; text-align: center; display: grid; place-content: center; justify-items: center; gap: calc(var(--u) * 1.5); }
+  .brk .hd { display: grid; gap: calc(var(--u) * 1.5); justify-items: center; }
+  .brk .num { font-size: calc(var(--u) * 11); }
+  .brk .ln { width: calc(var(--u) * 30); }
+  .brk .bb { margin-top: calc(var(--u) * .6); }
+  /* The long break adds only the breathing ring, drawn by the shader round the whole column, and its cue,
+     which hangs below the buttons inside the ring without moving anything in the column. */
+  [data-key="long"] .tip { max-width: calc(var(--u) * 40); }      /* a long tip wraps before it reaches the ring */
+  .brk .bb { position: relative; }
+  .brk .br { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: calc(var(--u) * 2.2); white-space: nowrap; opacity: .72; }
+  .nogl { position: absolute; inset: 0; display: grid; place-content: center; color: #fff; font: 12px system-ui, sans-serif; background: rgb(0 0 0 / .5); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div class="seg" id="desk">
+      <button data-v="dark" class="on">Dark desktop</button>
+      <button data-v="light">Light desktop</button>
+    </div>
+    <div class="seg" id="motion">
+      <button data-v="full" class="on">Full motion</button>
+      <button data-v="reduced">Reduced motion</button>
+    </div>
+  </div>
+  <div class="grid" id="grid">
+    <figure class="cell" id="system">
+      <div class="system"><div>
+        <h3>One material, four reminders</h3>
+        <div class="sw" id="swatches"></div>
+        <ul>
+          <li><b>The lid.</b> Light comes down from the top edge like an eyelid: a dip is a blink, fully down is a break.</li>
+          <li><b>The count.</b> Thin numerals over one thin line of light that runs out with the time; identical in both breaks. The long break only adds a ring to breathe with.</li>
+          <li><b>The colours.</b> Three lights on one night sky, the leading one at the top. Teal leads the nudge and the eye break, violet the long break.</li>
+          <li><b>The type.</b> One family: thin numerals, semibold titles, spaced capitals for short cues.</li>
+        </ul>
+      </div></div>
+      <figcaption><b>The system</b></figcaption>
+    </figure>
+  </div>
+  <div class="transport">
+    <button id="play">Pause</button>
+    <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Position in the demo loop">
+    <span class="clock" id="clock"></span>
+  </div>
+  <p class="hint">Click a screen to enlarge it; "Full screen" shows it at real size. Drag the slider to step through.
+    The demo shortens the waits: the warning runs 5 s here instead of 10 s, and each break 12 s.</p>
+</div>
+
+<script>
+// ── tokens: the only colours in the design ────────────────────────────────────────────────────────
+const TOKENS = { night: "#070d22", teal: "#2de5b5", violet: "#7c5cf6", pink: "#f472d0", ink: "#f5f3ff" };
+// Each reminder gives the three lights a role. The long break rotates them instead of adding colours.
+const ROLES = {
+  eye: { lead: "teal", body: "violet", fringe: "pink" },   // also the nudge and the eye-break warning
+  long: { lead: "violet", body: "pink", fringe: "teal" },
+};
+// Motion timings in milliseconds; a pair is [from, to]. These are the design's own and carry over to the build.
+const TIME = {
+  nudge: { edgeIn: 240, lidStart: 210, lidClose: 420, lidDwell: 140, lidOpen: 950, edgeOut: 600, total: 2400, wordIn: 200, wordOut: 420 },
+  warning: { total: 10000, edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
+  // the lid closing into a break, counted from the break's start
+  breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, bloom: 1700 },
+  // the end of a break: the sky brightens, then the lid lifts
+  breakOut: { brighten: 350, lift: 750, textOut: 330, bloomOut: 330, dimFrom: 660 },
+  breath: { in: 4000, out: 6000 },
+  reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
+};
+// How far the lid comes down, in screen heights: for a blink, and to close the screen for a break.
+const LID = { blink: 0.17, closed: 1.45 };
+// The long break's breathing ring, round the whole column: centre, resting radius and how much a full breath
+// adds, each as a fraction of the height of a 16:10 screen.
+const ORB = { cy: 0.5, r: 0.38, swell: 0.03 };
+// Only the demo loop is shortened: how long the waits last here, in seconds.
+const DEMO = { loop: 20, nudgeAt: [1.0, 6.3, 11.6, 16.9], warningAt: 0.8, warning: 5, break: 12 };
+
+const FRAG = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform float uT, uEdge, uLid, uDeep, uLeak, uBloom, uBreath, uLift, uBlink;
+uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
+out vec4 o;
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x), u.y); }
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<4;i++){ v+=a*noise(p); p=p*2.03+vec2(17.1,9.2); a*=.5; } return v; }
+float fall(float a, float b, float x){ return 1.-smoothstep(a,b,x); }    // 1 below a, 0 above b (a < b)
+float angle(vec2 v){ return dot(v,v)>1e-8 ? atan(v.y,v.x) : 0.; }
+void main(){
+  vec2 uv=gl_FragCoord.xy/uRes; uv.y=1.-uv.y; float asp=uRes.x/uRes.y; vec2 p=vec2(uv.x*asp,uv.y); float t=uT;
+  vec3 C=vec3(0.); float A=0.;                       // premultiplied colour and alpha, built back to front
+
+  // The light itself: vertical rays and slow ribbons. Every layer below is lit by this one field.
+  float wave=fbm(vec2(p.x*1.4+t*.10,t*.13));
+  float rays=smoothstep(.22,.82,fbm(vec2(p.x*8.+fbm(vec2(p.x*1.2,t*.06))*3.,uv.y*.7-t*.10)));
+  float rib=pow(.5+.5*sin((uv.y+(fbm(vec2(p.x*.8+t*.04,3.1))-.5)*.55)*8.-t*.33),3.);
+  vec3 night=uNight*mix(.45,1.15,uv.y);
+  vec3 tint=mix(uLead,uBody,smoothstep(0.,1.,uv.y*.9+(wave-.5)*.5));   // one colour rule: the leading light at the top
+
+  // Distance to the nearest screen edge. The rim follows a tightly rounded corner; the glow a softer one.
+  vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
+  float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
+  float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
+  float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
+  float shallow=fall(uBlink*1.2,uBlink*3.5,uLid);                    // 1 while the lid is only a blink, 0 once it is a curtain
+
+  // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
+  // reads over white windows. While the lid dips, the bottom edge rises a little to meet it.
+  if(uEdge>0.){
+    float rim=exp(-eRim/.006);
+    float rise=shallow*clamp(uLid/uBlink,0.,1.);
+    float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14+rise*exp(-dB/.055)*.30)*(.72+.45*rays);
+    vec3 ec=tint;
+    ec=mix(ec,vec3(1.),rim*.35);
+    float ba=clamp(uEdge*.24*exp(-e/.07),0.,1.); C=night*ba; A=ba;
+    float ea=clamp(uEdge*(rim*.9+glow),0.,1.); C=ec*ea+C*(1.-ea); A=ea+A*(1.-ea);
+  }
+
+  // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
+  // deep, it is the curtain that closes the screen, and uDeep turns what is behind it into night sky.
+  if(uLid>0.){
+    vec2 n=abs(uv-.5)*2.;
+    float edge=uLid*(1.+shallow*.55*(n.x*n.x-.35))+(wave-.5)*min(.34,uLid*.5);
+    float feather=clamp(uLid*.9,.04,.30);
+    float inside=fall(edge-feather,edge,uv.y);
+    float fr=exp(-pow((uv.y-edge+feather*.55)/(feather*.34),2.));          // the bright fringe along the lid's edge
+    vec3 col=mix(tint,uFringe,clamp(fr*.75+rib*.22,0.,1.));
+    col+=uLead*rays*.16;
+    float a=clamp(inside*.40*(.75+.41*rays+.34*rib)+fr*.28,0.,1.);
+    float ba=inside*.30;
+    vec3 Ct=col*a+night*ba*(1.-a); float At=a+ba*(1.-a);                  // translucent: a blink
+    float ad=max(inside,fr*.6);                                       // deep: a break
+    vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
+    vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
+    C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
+  }
+
+  // Warning: light leaking from behind the pill along the top edge, growing as the countdown runs,
+  // on the same night backing as the edge light.
+  if(uLeak>0.){
+    float shape=uLeak*fall(0.,.12+.50*uLeak,abs(uv.x-.5))*exp(-uv.y/(.03+.10*uLeak));
+    float ba=clamp(shape*.45,0.,1.); C=night*ba+C*(1.-ba); A=ba+A*(1.-ba);
+    float la=clamp(shape*(.55+.65*rays)*.9,0.,1.);
+    vec3 lc=mix(uLead,uFringe,smoothstep(0.,.55,abs(uv.x-.5)*2.));
+    C=lc*la+C*(1.-la); A=la+A*(1.-la);
+  }
+
+  // Long break: slow blooms of the same light, and a ring round the text that swells and settles at breathing
+  // pace. It is the nudge's edge light bent into a circle: a crisp rim with a soft glow behind it.
+  // uOrb is the ring's centre height, resting radius and swell.
+  if(uBloom>0.){
+    float unit=min(1.,asp/1.6);
+    vec3 add=vec3(0.);
+    for(int i=0;i<5;i++){
+      float fi=float(i);
+      vec2 c=vec2((.14+.72*fract(fi*.381+.17))*asp,.42+.42*hash(vec2(fi,9.3)));
+      c+=.06*vec2(sin(t*.21+fi*1.7),cos(t*.17+fi*2.3));
+      float r=.20+.10*hash(vec2(fi,1.7));
+      vec3 bc=i%3==0?uLead:(i%3==1?uBody:uFringe);
+      add+=bc*exp(-dot(p-c,p-c)/(r*r))*.24*(.75+.4*rays)*clamp(asp/1.6,.45,1.);   // dimmer where a narrow screen crowds them
+    }
+    vec2 od=p-vec2(asp*.5,uOrb.x); float d=length(od)/unit, R=uOrb.y+uOrb.z*uBreath;
+    vec3 oc=mix(uLead,uBody,smoothstep(-1.,1.,od.y/(R*unit)));          // the ring follows the same rule
+    oc=mix(oc,uFringe,.30*(.5+.5*sin(angle(od)*2.-t*.2+1.)));
+    float dr=abs(d-R);
+    add+=mix(oc,vec3(1.),exp(-dr/.004)*.35)*(exp(-dr/.004)*.55+exp(-dr/.022)*.30+exp(-max(d-R,0.)/.07)*(.10+.08*uBreath));
+    C*=1.-.30*uBloom*fall(R-.06,R,d);                  // a darker centre, so the text stays readable
+    C+=add*uBloom*A;
+  }
+
+  C*=1.+.22*uLift;                                     // the brightening beat before a break lifts
+  C+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.*A;       // dither against banding
+  A=clamp(A,0.,1.);
+  o=vec4(clamp(C,vec3(0.),vec3(A)),A);
+}`;
+
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (t) => 1 - (1 - clamp(t)) ** 3;
+const eoq = (t) => 1 - (1 - clamp(t)) ** 4;
+const eio = (t) => { const x = clamp(t); return x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2; };
+const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+
+const OFF = { edge: 0, lid: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0 };
+const span = (ms, [from, to]) => seg(ms, from, to);
+const BREAK_AT = DEMO.warningAt + DEMO.warning, BREAK_END = BREAK_AT + DEMO.break;
+const OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
+
+/** The blink nudge, `ms` after it starts. */
+function nudgeFrame(ms, reduced) {
+  const N = TIME.nudge, R = TIME.reduced;
+  if (reduced) {
+    const fade = seg(ms, 0, R.fadeIn) * (1 - seg(ms, N.total - R.fadeOut, N.total));
+    return { u: { ...OFF, edge: 1, lid: LID.blink }, fade, label: fade, still: true };
+  }
+  const closed = N.lidStart + N.lidClose, open = closed + N.lidDwell;
+  const lid = eio(seg(ms, N.lidStart, closed)) * (1 - eio(seg(ms, open, open + N.lidOpen)));
+  const edge = eoq(seg(ms, 0, N.edgeIn)) * (1 - eio(seg(ms, N.total - N.edgeOut, N.total)));
+  return { u: { ...OFF, edge, lid: LID.blink * lid }, label: seg(ms, closed - N.wordIn, closed) * (1 - seg(ms, open, open + N.wordOut)) };
+}
+
+/** A break (warning, break, end) at `t` seconds into the demo loop. */
+function breakFrame(t, kind, reduced) {
+  const W = TIME.warning, I = TIME.breakIn, O = TIME.breakOut, R = TIME.reduced;
+  if (t >= DEMO.warningAt && t < BREAK_AT) {
+    const ms = (t - DEMO.warningAt) * 1000, length = DEMO.warning * 1000, w = ms / length;   // w: 0..1 through the warning
+    const pillIn = eo(seg(ms, 0, W.pillIn));
+    const text = { phase: "warning", pill: pillIn, pillIn, remaining: 1 - w, secs: Math.ceil((1 - w) * DEMO.warning) };
+    if (reduced) {      // a still light and the pill fade in, and leave together before the break's still fades in
+      const fade = seg(ms, 0, R.fadeIn) * (1 - seg(ms, length - R.fadeOut, length));
+      return { ...text, pill: fade, pillIn: 1, u: { ...OFF, leak: .6 }, fade, still: true };
+    }
+    const swell = seg(w, 1 - W.edgesSwellLast / W.total, 1);            // the last 3 s of the real 10 s
+    return { ...text, u: { ...OFF, leak: (.22 + .78 * w) * pillIn, edge: .9 * eio(swell) } };
+  }
+  if (t >= BREAK_AT && t < BREAK_END + (reduced ? R.fadeOut : OUT_MS) / 1000) {
+    const ms = (t - BREAK_AT) * 1000, out = Math.max(0, (t - BREAK_END) * 1000);   // ms into the break, and into its end
+    const cycle = TIME.breath.in + TIME.breath.out, tau = Math.max(0, ms - I.ring) % cycle, inhale = tau < TIME.breath.in;
+    const breath = inhale ? .5 - .5 * Math.cos(Math.PI * tau / TIME.breath.in) : .5 + .5 * Math.cos(Math.PI * (tau - TIME.breath.in) / TIME.breath.out);
+    const text = { phase: out > 0 ? "ending" : "break", pill: 1 - seg(ms, 0, W.pillOut), pillIn: 1, remaining: 0, secs: 1,   // the pill keeps its last count as it fades
+      brk: span(ms, I.text) * (1 - seg(out, 0, O.textOut)), left: 1 - clamp(ms / (DEMO.break * 1000)), count: Math.max(0, Math.ceil(BREAK_END - t)), inhale };
+    if (reduced) return { ...text, pill: 0, brk: span(ms, R.textIn) * (1 - seg(out, 0, R.fadeOut)), breath: .5, still: true,
+      u: { ...OFF, lid: LID.closed, deep: 1, bloom: kind === "long" ? 1 : 0, breath: .5 }, fade: seg(ms, 0, R.fadeIn) * (1 - seg(out, 0, R.fadeOut)) };
+    return { ...text, breath, u: {
+      edge: .9 * (1 - span(ms, I.edgeOut)), lid: LID.closed * eio(seg(ms, 0, I.lid)) * (1 - eio(seg(out, O.brighten, OUT_MS))), deep: span(ms, I.sky),
+      leak: 1 - seg(ms, 0, I.leakOut), bloom: kind === "long" ? eio(seg(ms, I.ring, I.ring + I.bloom)) * (1 - seg(out, 0, O.bloomOut)) : 0,
+      breath, lift: seg(out, 0, O.brighten) * (1 - seg(out, O.dimFrom, OUT_MS)) } };
+  }
+  return { phase: "", u: OFF };
+}
+
+const DESK = `
+  <div class="w" style="left:4%;top:8%;width:55%;height:80%"><div class="tb"><i></i><i></i><i></i></div><pre>
+<span class="c1">export function</span> <span class="c2">nextBreak</span>(state, now) {
+  <span class="c1">const</span> due = state.lastBreak + state.interval;
+  <span class="c1">if</span> (state.paused) <span class="c1">return</span> <span class="c4">null</span>;
+  <span class="cm">// time away from the keyboard counts as a break</span>
+  <span class="c1">if</span> (now - state.lastInput &gt; <span class="c4">IDLE_MS</span>) {
+    <span class="c1">return</span> { kind: <span class="c3">"none"</span>, at: now + state.interval };
+  }
+  <span class="c1">const</span> kind = due.long &lt;= due.short ? <span class="c3">"long"</span> : <span class="c3">"short"</span>;
+  <span class="c1">return</span> { kind, at: <span class="c2">Math</span>.max(now, due[kind]) };
+}
+
+<span class="c1">export function</span> <span class="c2">snooze</span>(state, minutes) {
+  <span class="c1">return</span> { ...state, snoozedUntil: state.now + minutes * <span class="c4">60_000</span> };
+}
+
+<span class="cm">// warnings start ten seconds before the break itself</span>
+<span class="c1">export const</span> <span class="c4">WARNING_MS</span> = <span class="c4">10_000</span>;</pre></div>
+  <div class="w" style="left:52%;top:17%;width:44%;height:74%"><div class="tb"><i></i><i></i><i></i></div><div class="doc">
+    <h4>Notes for Thursday</h4>
+    <p>The second draft is with the reviewers. Two of the three figures need new axis labels, and the table in section four should move to the appendix.</p>
+    <p>Still open: whether the pilot results go in the main text. They support the argument, but the sample is small and one site dropped out halfway.</p>
+    <p>Ask about the room for the afternoon session, and send the slides the evening before so the links can be checked.</p>
+    <p>Reading for next week: chapters three and five, and the two response papers.</p>
+  </div></div>`;
+
+const SCREENS = [
+  { key: "nudge", name: "Blink nudge", kind: "eye" },
+  { key: "eye", name: "Eye break", kind: "eye", tip: "Look at something far away and let your eyes relax." },
+  { key: "long", name: "Long break", kind: "long", tip: "Stand up, stretch, and get some water." },
+];
+const brighter = (hex) => "#" + rgb(hex).map((v) => Math.round((v * .78 + .22) * 255).toString(16).padStart(2, "0")).join("");   // 22% towards white
+
+const grid = document.getElementById("grid");
+const system = document.getElementById("system");
+let dirty = true;
+
+const stages = SCREENS.map((screen) => {
+  const { key, kind } = screen, roles = ROLES[kind];
+  const cell = document.createElement("figure");
+  cell.className = "cell";
+  cell.innerHTML = `<div class="stage" data-key="${key}"><div class="desk">${DESK}</div><canvas></canvas>
+    <div class="ov">${key === "nudge" ? `<div class="nl"><span class="cap glass">Blink</span></div>` : `
+      <div class="pill glass"><span class="pt">${screen.name} in <b></b>s</span><span class="pb"><i class="btn pri">Start now</i><i class="btn">Snooze</i><i class="btn">Skip</i></span><span class="ln"><i></i></span></div>
+      <div class="brk"><div class="hd"><div class="title">${screen.name}</div><div class="tip">${screen.tip}</div></div><div class="num"></div><div class="ln"><i></i></div><div class="bb"><i class="btn">Snooze</i><i class="btn">Skip</i>${key === "long" ? `<div class="cap br"></div>` : ""}</div></div>`}
+    </div></div>
+    <figcaption><b>${screen.name}</b><span></span><button type="button">Full screen</button></figcaption>`;
+  grid.insertBefore(cell, system);
+  const q = (s) => cell.querySelector(s);
+  const el = q(".stage");
+  for (const [role, token] of Object.entries(roles)) el.style.setProperty(`--${role}`, TOKENS[token]);
+  el.style.setProperty("--night", TOKENS.night); el.style.setProperty("--ink", TOKENS.ink);
+  el.style.setProperty("--lead-hi", brighter(TOKENS[roles.lead])); el.style.setProperty("--body-hi", brighter(TOKENS[roles.body]));
+  el.style.setProperty("--cy", `${ORB.cy * 100}cqh`);
+  const st = { ...screen, cell, el, canvas: q("canvas"), nl: q(".nl"), pill: q(".pill"), secs: q(".pill b"), hl: q(".pill .ln i"), brk: q(".brk"),
+    num: q(".num"), ln: q(".brk .ln i"), br: q(".br"), phase: q("figcaption span") };
+
+  const fail = (why) => { st.gl = null; el.querySelector(".nogl")?.remove(); el.insertAdjacentHTML("beforeend", `<div class="nogl">${why}</div>`); };
+  st.canvas.addEventListener("webglcontextlost", (ev) => { ev.preventDefault(); fail("The graphics context was lost. Reload the page."); });
+  const gl = st.canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
+  if (!gl) fail("WebGL2 is not available here");
+  else {
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(key, gl.getShaderInfoLog(s)); return s; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+      void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.-1.,0.,1.); }`));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(key, gl.getProgramInfoLog(prog)); fail("The effect could not be compiled here"); }
+    else {
+      gl.useProgram(prog);
+      const loc = (n) => gl.getUniformLocation(prog, n);
+      gl.uniform3fv(loc("uLead"), rgb(TOKENS[roles.lead])); gl.uniform3fv(loc("uBody"), rgb(TOKENS[roles.body]));
+      gl.uniform3fv(loc("uFringe"), rgb(TOKENS[roles.fringe])); gl.uniform3fv(loc("uNight"), rgb(TOKENS.night));
+      gl.uniform3f(loc("uOrb"), ORB.cy, ORB.r, ORB.swell); gl.uniform1f(loc("uBlink"), LID.blink);
+      st.gl = gl; st.vao = gl.createVertexArray(); st.uRes = loc("uRes"); st.uT = loc("uT");
+      st.loc = Object.fromEntries(Object.keys(OFF).map((n) => [n, loc("u" + n[0].toUpperCase() + n.slice(1))]));
+    }
+  }
+
+  q("figcaption button").addEventListener("click", (ev) => {
+    (el.requestFullscreen?.() ?? Promise.reject()).catch(() => { ev.target.textContent = "Open the file to go full screen"; });
+  });
+  el.addEventListener("click", () => {
+    if (document.fullscreenElement) return;
+    const solo = grid.classList.contains("solo") && cell.classList.contains("big");
+    stages.forEach((s) => s.cell.classList.remove("big"));
+    grid.classList.toggle("solo", !solo); cell.classList.toggle("big", !solo);
+    touch();
+  });
+  return st;
+});
+
+document.getElementById("swatches").innerHTML = Object.entries(TOKENS)
+  .map(([name, hex]) => `<span title="${hex}"><i style="background:${hex}"></i>${name[0].toUpperCase() + name.slice(1)}</span>`).join("");
+
+let t = 0, playing = true, reduced = false, last = performance.now();
+
+function frameFor(st) {
+  if (st.key !== "nudge") return breakFrame(t, st.kind, reduced);
+  const at = DEMO.nudgeAt.find((a) => t >= a && (t - a) * 1000 < TIME.nudge.total);
+  return at === undefined ? { phase: "", u: OFF } : { phase: "blinking", ...nudgeFrame((t - at) * 1000, reduced) };
+}
+
+function draw() {
+  for (const st of stages) {
+    if (!st.el.getClientRects().length) continue;      // hidden while another screen is enlarged
+    const f = frameFor(st);
+    st.phase.textContent = f.phase && `· ${f.phase}`;
+    st.canvas.style.opacity = f.fade ?? 1;
+    if (st.nl) st.nl.style.opacity = f.label ?? 0;
+    if (st.pill) {
+      st.pill.style.opacity = f.pill ?? 0;
+      st.pill.style.transform = `translate(-50%, ${reduced ? 0 : (1 - (f.pillIn ?? 1)) * -80}%)`;
+      st.hl.style.transform = `scaleX(${f.remaining ?? 1})`;
+      if (f.secs !== undefined) st.secs.textContent = f.secs;
+      st.brk.style.opacity = f.brk ?? 0;
+      if (f.count !== undefined) {
+        st.num.textContent = clock(f.count);
+        st.ln.style.transform = `scaleX(${f.left})`;      // runs out with the time, like the line under the warning
+        if (st.br) st.br.textContent = reduced ? "Breathe slowly" : f.inhale ? "Breathe in" : "Breathe out";
+      }
+    }
+    const gl = st.gl; if (!gl) continue;
+    const scale = Math.min(window.devicePixelRatio || 1, 2) * .7;
+    const w = Math.max(1, Math.round(st.canvas.clientWidth * scale)), h = Math.max(1, Math.round(st.canvas.clientHeight * scale));
+    if (st.canvas.width !== w || st.canvas.height !== h) { st.canvas.width = w; st.canvas.height = h; }
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    if (Object.values(f.u).every((v) => v === 0)) continue;
+    gl.bindVertexArray(st.vao);
+    gl.uniform2f(st.uRes, w, h); gl.uniform1f(st.uT, f.still ? 20 : t + 20);
+    for (const [n, l] of Object.entries(st.loc)) gl.uniform1f(l, f.u[n]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  document.getElementById("clock").textContent = `${t.toFixed(1)} s`;
+}
+
+// A frame is requested only while playing, or after a control, a resize or a seek changed something.
+const scrub = document.getElementById("scrub"), play = document.getElementById("play");
+let frame = 0;
+function touch() { dirty = true; if (!frame) frame = requestAnimationFrame(tick); }
+function tick(now) {
+  frame = 0;
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (playing) { t = (t + dt) % DEMO.loop; scrub.value = t / DEMO.loop; dirty = true; }
+  if (dirty) { dirty = false; draw(); }
+  if (playing) frame = requestAnimationFrame(tick);
+}
+function setPlaying(p) { playing = p; play.textContent = p ? "Pause" : "Play"; last = performance.now(); touch(); }
+play.addEventListener("click", () => setPlaying(!playing));
+scrub.addEventListener("input", () => { setPlaying(false); t = scrub.value * DEMO.loop * .9999; touch(); });
+function segmented(id, apply) {
+  const box = document.getElementById(id);
+  const set = (v) => { box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v)); apply(v); touch(); };
+  box.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) set(b.dataset.v); });
+  return set;
+}
+const setDesk = segmented("desk", (v) => grid.classList.toggle("light", v === "light"));
+const setMotion = segmented("motion", (v) => { reduced = v === "reduced"; });
+if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setMotion("reduced");
+window.addEventListener("resize", touch);
+document.addEventListener("fullscreenchange", touch);
+// For checking a frame from outside: __seek(9.5, "light", "reduced")
+window.__seek = (time, desk = "dark", motion = "full") => { t = time; scrub.value = t / DEMO.loop; setPlaying(false); setDesk(desk); setMotion(motion); draw(); };
+if (!getComputedStyle(document.documentElement).getPropertyValue("--background").trim()) document.documentElement.classList.add("standalone");
+touch();
+</script>
+</body>
+</html>

@@ -6,16 +6,16 @@
     <title>Break soon</title>
   </head>
   <body class="toast">
-    <div class="card">
-      <div class="orb"></div>
-      <div class="title" id="title">Break soon</div>
-      <div class="actions">
+    <div class="pill glass" id="pill">
+      <span class="pill-text"><span id="name">Break</span> in <b id="secs"></b>s</span>
+      <span class="actions">
         <button class="primary" id="start" type="button">Start now</button>
         <button id="snooze" type="button">Snooze</button>
         <button id="skip" type="button">Skip</button>
-      </div>
-      <div class="error" id="error"></div>
+      </span>
+      <span class="line"><i id="line"></i></span>
     </div>
+    <div class="error" id="error"></div>
     <script type="module" src="/src/toast.ts"></script>
   </body>
 </html>

@@ -45,7 +45,14 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different
   monitors stay in sync. Stop every animation loop when a window is hidden. Honour `prefers-reduced-motion`:
-  draw glows through `GlowLayer` (it fades a still frame then) and give new CSS motion a reduced-motion rule.
+  the frame functions in `effects/frames.ts` take a `reduced` flag and return a still frame that fades, and
+  new CSS motion needs a reduced-motion rule.
+- The reminders are one design: `design/reminders.html` is the mock-up it was agreed on. Colours, roles and
+  timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
+  `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
+  `--u`) instead of adding styles, and change the mock-up along with the app.
+- The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
+  pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run
   in CI (`.github/workflows/ci.yml`). `scripts/check-targets.sh` lints the shell for both targets locally with
   stand-in `llvm-rc`/`cc`/`ar` tools (clippy never links). `scripts/linux-smoke.sh` builds and runs the app in a

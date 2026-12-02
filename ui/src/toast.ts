@@ -1,7 +1,11 @@
-// Pre-break warning: a small card at the top of the primary monitor, counting down to the break.
+// Pre-break warning: a pill at the top of the primary monitor, counting down to the break, in a
+// window just big enough for it. The light behind it is drawn by the overlay under it (nudge.ts).
 
 import "./lib/log";
 import "./styles/overlay.css";
+import { ROLES, applyDesign } from "./effects/design";
+import { pillFrame } from "./effects/frames";
+import { prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
 import { api, errorMessage, onBlinkEvent, type BreakKind } from "./lib/api";
 
@@ -9,31 +13,51 @@ interface Warning {
   kind: BreakKind;
   startedAt: number;
   endsAt: number;
+  endedAt: number | null;
 }
 
+const NAMES: Record<BreakKind, string> = { short: "Eye break", long: "Long break" };
+
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-const title = $("#title");
+const pill = $("#pill");
+const name = $("#name");
+const secs = $("#secs");
+const line = $("#line");
 const error = $("#error");
 let shown: Warning | null = null;
 
-async function show(warning: Warning) {
-  if (shown?.startedAt === warning.startedAt) return;
+function draw(warning: Warning, now: number): boolean {
+  const frame = pillFrame(
+    {
+      ms: now - warning.startedAt,
+      lengthMs: warning.endsAt - warning.startedAt,
+      endedMs: warning.endedAt && warning.endedAt - warning.startedAt,
+      breakFollows: false,
+    },
+    prefersReducedMotion(),
+  );
+  pill.style.opacity = String(frame.opacity);
+  pill.style.transform = `translate(-50%, ${frame.slide * -80}%)`;
+  line.style.transform = `scaleX(${frame.remaining})`;
+  const count = String(frame.secs);
+  if (secs.textContent !== count) secs.textContent = count;
+  return !frame.done;
+}
+
+async function show(next: Omit<Warning, "endedAt">) {
+  if (shown?.startedAt === next.startedAt) return;
+  const warning: Warning = { ...next, endedAt: null };
   shown = warning;
+  applyDesign(ROLES[warning.kind]);
+  name.textContent = NAMES[warning.kind];
   error.textContent = "";
-  const name = warning.kind === "long" ? "Long break" : "Eye break";
-  document.body.classList.add("visible");
+  draw(warning, Date.now());
   await api.showSurface(false);
-  await animate((now) => {
-    if (shown !== warning) return false;
-    const secs = Math.max(0, Math.ceil((warning.endsAt - now) / 1000));
-    title.textContent = `${name} in ${secs}s`;
-    return now < warning.endsAt;
-  });
+  await animate((now) => shown === warning && draw(warning, now));
 }
 
 function hide() {
-  shown = null;
-  document.body.classList.remove("visible");
+  if (shown && shown.endedAt === null) shown.endedAt = Date.now();
 }
 
 async function run(action: () => Promise<void>) {

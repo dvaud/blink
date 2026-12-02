@@ -197,14 +197,9 @@ export type SurfaceInfo = {
  */
 rect: Rect, 
 /**
- * Where the glow grows from: the top centre of the primary monitor, near the camera.
+ * The primary monitor shows what exists only once: the light behind the warning pill, and
+ * the chime at the end of a break.
  */
-origin: Point, 
-/**
- * Distance from the origin to the farthest desktop corner: progress 1 covers everything.
- */
-reach: number, primary: boolean, };
+primary: boolean, };
 
 export type Rect = { x: number, y: number, width: number, height: number, };
-
-export type Point = { x: number, y: number, };
