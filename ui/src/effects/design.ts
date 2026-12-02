@@ -32,8 +32,11 @@ export const ROLES: Record<BreakKind, Roles> = {
 
 /** Motion timings in milliseconds; a pair is `[from, to]`. */
 export const TIME = {
-  /** The blink nudge at its designed length (`total`); see `nudgeFrame` for other lengths. */
-  nudge: { edgeIn: 240, lidStart: 210, lidClose: 420, lidDwell: 140, lidOpen: 950, edgeOut: 600, total: 2400, wordIn: 200, wordOut: 420 },
+  /**
+   * The blink nudge at its designed length (`total`); see `nudgeFrame` for other lengths. It
+   * comes up slowly: the light is well on its way before the lid moves.
+   */
+  nudge: { edgeIn: 900, lidStart: 600, lidClose: 600, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000, wordIn: 250, wordOut: 450 },
   warning: { edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
   /** The lid closing into a break, counted from the break's start. */
   breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, bloom: 1700 },
@@ -42,6 +45,12 @@ export const TIME = {
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
 } as const;
+
+/**
+ * How strong the nudge's light is at its peak. It is the one reminder that appears while the
+ * user works, so it is quieter than the rest.
+ */
+export const NUDGE_STRENGTH = 0.7;
 
 /** How far the lid comes down, in screen heights: for a blink, and to close the screen. */
 export const LID = { blink: 0.17, closed: 1.45 } as const;

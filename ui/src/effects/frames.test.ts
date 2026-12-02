@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LID, TIME } from "./design";
+import { LID, NUDGE_STRENGTH, TIME } from "./design";
 import { BREAK_OUT_MS, breakFrame, nudgeFrame, pillFrame, warningFrame, type WarningTimes } from "./frames";
 import { OFF } from "./material";
 
@@ -13,17 +13,23 @@ describe("nudgeFrame", () => {
     }
   });
 
+  it("comes up slowly: a third of the way into the fade-in, the light is still faint", () => {
+    expect(nudgeFrame(N.edgeIn / 3, N.total, false).u.edge).toBeLessThan(0.2);
+    expect(nudgeFrame(N.edgeIn / 3, N.total, false).u.lid).toBe(0);
+    expect(nudgeFrame(N.edgeIn, N.total, false).u.edge).toBe(1);
+  });
+
   it("at the designed length: the edges light up, the lid dips once and the word shows while it is down", () => {
     const closed = N.lidStart + N.lidClose;
     const down = nudgeFrame(closed + N.lidDwell / 2, N.total, false);
     expect(down.u.edge).toBe(1);
     expect(down.u.lid).toBeCloseTo(LID.blink);
     expect(down.label).toBe(1);
-    expect(down).toMatchObject({ fade: 1, still: false });
-    // Open again before the edge light leaves.
+    expect(down).toMatchObject({ fade: NUDGE_STRENGTH, still: false });
+    // Open again while the edge light has only begun to leave.
     const open = nudgeFrame(closed + N.lidDwell + N.lidOpen, N.total, false);
     expect(open.u.lid).toBe(0);
-    expect(open.u.edge).toBe(1);
+    expect(open.u.edge).toBeGreaterThan(0.9);
     expect(open.label).toBe(0);
   });
 
@@ -39,10 +45,11 @@ describe("nudgeFrame", () => {
       return count;
     };
     expect(dips(N.total)).toBe(1);
-    expect(dips(3000)).toBe(1);
-    expect(dips(6000)).toBe(3);
+    expect(dips(4000)).toBe(1);
+    expect(dips(5000)).toBe(2);
+    expect(dips(10_000)).toBe(4);
     // The edge light stays on between the blinks.
-    expect(nudgeFrame(3000, 6000, false).u.edge).toBe(1);
+    expect(nudgeFrame(2500, 5000, false).u.edge).toBe(1);
   });
 
   it("a shorter nudge plays the same blink faster", () => {
@@ -57,11 +64,11 @@ describe("nudgeFrame", () => {
     for (const frame of frames) {
       expect(frame.still).toBe(true);
       expect(frame.u).toEqual({ ...OFF, edge: 1, lid: LID.blink });
-      expect(frame.label).toBe(frame.fade);
     }
-    expect(frames[0].fade).toBeCloseTo(0.2);
-    expect(frames[1].fade).toBe(1);
-    expect(frames[2].fade).toBeCloseTo(1 / 6);
+    expect(frames.map((frame) => frame.label)).toEqual([0.2, 1, expect.closeTo(1 / 6)]);
+    // The image is as quiet as the moving nudge; the word is not dimmed with it.
+    expect(frames[1].fade).toBe(NUDGE_STRENGTH);
+    expect(frames[0].fade).toBeCloseTo(0.2 * NUDGE_STRENGTH);
   });
 });
 

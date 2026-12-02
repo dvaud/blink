@@ -4,9 +4,9 @@
 // design/reminders.html; the timings are in design.ts.
 
 import type { BreakKind } from "../lib/api";
-import { LID, TIME } from "./design";
+import { LID, NUDGE_STRENGTH, TIME } from "./design";
 import { OFF, type MaterialInputs } from "./material";
-import { clamp01, easeInOutCubic, easeOutCubic, easeOutQuart, segment } from "./timeline";
+import { clamp01, easeInOutCubic, easeOutCubic, segment } from "./timeline";
 
 /** One frame of the material. */
 export interface Frame {
@@ -23,9 +23,10 @@ export interface NudgeFrame extends Frame {
 }
 
 /**
- * The blink nudge, `ms` after it starts: light on the screen edges, and the lid dips like a
- * blink. At the designed length it blinks once. A shorter nudge plays faster; in a longer one the
- * edge light holds and the lid blinks again, as often as fits.
+ * The blink nudge, `ms` after it starts: light comes up slowly on the screen edges, and the lid
+ * dips like a blink. The whole image stays at `NUDGE_STRENGTH`. At the designed length it blinks
+ * once. A shorter nudge plays faster; in a longer one the edge light holds and the lid blinks
+ * again, as often as fits.
  */
 export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): NudgeFrame {
   const N = TIME.nudge;
@@ -33,7 +34,7 @@ export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): Nu
   const speed = Math.min(1, durationMs / N.total);
   if (reduced) {
     const fade = segment(ms, 0, R.fadeIn * speed) * (1 - segment(ms, durationMs - R.fadeOut * speed, durationMs));
-    return { u: { ...OFF, edge: 1, lid: LID.blink }, fade, still: true, label: fade };
+    return { u: { ...OFF, edge: 1, lid: LID.blink }, fade: fade * NUDGE_STRENGTH, still: true, label: fade };
   }
   const close = N.lidClose * speed;
   const dwell = N.lidDwell * speed;
@@ -49,13 +50,13 @@ export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): Nu
     easeInOutCubic(segment(ms, start, start + close)) *
     (1 - easeInOutCubic(segment(ms, start + close + dwell, start + blink)));
   const edge =
-    easeOutQuart(segment(ms, 0, N.edgeIn * speed)) *
+    easeInOutCubic(segment(ms, 0, N.edgeIn * speed)) *
     (1 - easeInOutCubic(segment(ms, durationMs - N.edgeOut * speed, durationMs)));
   // The word shows from the first time the lid is down until it opens for the last time.
   const closed = first + close;
   const lastOpens = first + (count - 1) * every + close + dwell;
   const label = segment(ms, closed - N.wordIn * speed, closed) * (1 - segment(ms, lastOpens, lastOpens + N.wordOut * speed));
-  return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: 1, still: false, label };
+  return { u: { ...OFF, edge, lid: LID.blink * lid }, fade: NUDGE_STRENGTH, still: false, label };
 }
 
 /** Where a warning is in time. */
