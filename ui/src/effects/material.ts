@@ -33,7 +33,7 @@ export interface Material {
   render(inputs: MaterialInputs, timeSec: number): void;
   /** Which light plays which role from the next frame on. */
   setRoles(roles: Roles): void;
-  /** Fits the drawing buffer to the canvas. Clears it. */
+  /** Fits the drawing buffer to the canvas. Clears it when the size changed. */
   resize(): void;
   /** True once the GPU context is gone (sleep, driver reset): create a new one on a new canvas. */
   isLost(): boolean;
@@ -212,8 +212,9 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
     const { clientWidth: width, clientHeight: height } = canvas;
     let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2) * RESOLUTION;
     scale = Math.min(scale, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)));
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    const next = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+    // Setting the size allocates a new buffer, even when it is the same size: only when it changed.
+    if (canvas.width !== next[0] || canvas.height !== next[1]) [canvas.width, canvas.height] = next;
   };
   resize();
 

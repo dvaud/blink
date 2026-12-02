@@ -27,7 +27,7 @@ export class MaterialLayer {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     window.addEventListener("resize", () => {
-      this.material?.resize(); // clears the canvas
+      this.material?.resize(); // a new size clears the canvas
       this.drawn = null;
     });
   }

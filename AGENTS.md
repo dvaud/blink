@@ -44,7 +44,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different
-  monitors stay in sync. Stop every animation loop when a window is hidden. Honour `prefers-reduced-motion`:
+  monitors stay in sync. The blink nudge is the exception: it is short, so each window plays it from its first
+  frames on screen (a hidden window takes a moment to appear), and logs how smoothly it played to `Blink.log`. Stop every animation loop when a window is hidden. Honour `prefers-reduced-motion`:
   the frame functions in `effects/frames.ts` take a `reduced` flag and return a still frame that fades, and
   new CSS motion needs a reduced-motion rule.
 - The reminders are one design: `design/reminders.html` is the mock-up it was agreed on. Colours, roles and

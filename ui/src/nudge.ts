@@ -23,8 +23,19 @@ const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#ligh
 const label = document.querySelector<HTMLElement>("#label")!;
 
 interface Nudge {
+  /** When the scheduler started it. */
   startedAt: number;
   durationMs: number;
+  /**
+   * When it began to play here. A hidden window takes a moment to appear, and a nudge is short:
+   * timed from `startedAt`, it would come up part-way through with its soft start already over.
+   * So it plays from the first frames that are on screen.
+   */
+  shownAt: number | null;
+  /** Frames on screen so far, when the last one was, and the longest wait between two. */
+  frames: number;
+  lastFrameAt: number;
+  longestGapMs: number;
 }
 interface Warning {
   kind: BreakKind;
@@ -40,8 +51,31 @@ let running = false;
 
 applyDesign(ROLES.short);
 
-/** The frame for `now`, and the start of whatever is playing. Drops what has finished. */
-function frameAt(now: number): { frame: Frame; label: number; since: number } | null {
+/** A new window's first frame may still be on its way to the screen: play from the second. */
+const FRAMES_BEFORE_PLAYING = 2;
+
+/** Counts a frame of the nudge that is on screen; returns how far into the nudge it is. */
+function nudgeTime(playing: Nudge, now: number): number {
+  playing.frames += 1;
+  if (playing.frames > 1) playing.longestGapMs = Math.max(playing.longestGapMs, now - playing.lastFrameAt);
+  playing.lastFrameAt = now;
+  if (playing.shownAt === null && playing.frames >= FRAMES_BEFORE_PLAYING) playing.shownAt = now;
+  return playing.shownAt === null ? 0 : now - playing.shownAt;
+}
+
+/** How smoothly a finished nudge played, for Blink.log. */
+function report(played: Nudge) {
+  const { frames, durationMs, longestGapMs } = played;
+  const late = (played.shownAt ?? played.lastFrameAt) - played.startedAt;
+  const fps = Math.round((frames - FRAMES_BEFORE_PLAYING) / (durationMs / 1000));
+  log.info(`nudge played ${late} ms after it was due: ${frames} frames (${fps} per second), longest gap ${longestGapMs} ms`);
+}
+
+/**
+ * The frame for `now`, and the start of whatever is playing. Drops what has finished. `onScreen`
+ * is false for the frame drawn before the window is shown.
+ */
+function frameAt(now: number, onScreen: boolean): { frame: Frame; label: number; since: number } | null {
   const reduced = prefersReducedMotion();
   let light: { frame: Frame; since: number } | null = null;
   if (warning) {
@@ -66,9 +100,11 @@ function frameAt(now: number): { frame: Frame; label: number; since: number } | 
     }
   }
   if (nudge) {
-    const ms = now - nudge.startedAt;
-    if (ms >= nudge.durationMs) nudge = null;
-    else {
+    const ms = onScreen ? nudgeTime(nudge, now) : 0;
+    if (ms >= nudge.durationMs) {
+      report(nudge);
+      nudge = null;
+    } else {
       const frame = nudgeFrame(ms, nudge.durationMs, reduced);
       // A nudge during a warning is rare (the scheduler holds nudges back before a break).
       // The two lights add up; as still images, the nudge takes over.
@@ -76,14 +112,14 @@ function frameAt(now: number): { frame: Frame; label: number; since: number } | 
         frame.u.edge = Math.max(frame.u.edge, light.frame.u.edge);
         frame.u.leak = light.frame.u.leak;
       }
-      return { frame, label: frame.label, since: light?.since ?? nudge.startedAt };
+      return { frame, label: frame.label, since: light?.since ?? now - ms };
     }
   }
   return light && { ...light, label: 0 };
 }
 
-function draw(now: number): boolean {
-  const state = frameAt(now);
+function draw(now: number, onScreen = true): boolean {
+  const state = frameAt(now, onScreen);
   const frame = state?.frame ?? { u: OFF, fade: 1, still: false };
   layer.render(frame, state ? now - state.since : 0);
   label.style.opacity = String(state?.label ?? 0);
@@ -106,9 +142,9 @@ async function play() {
     while (nudge || warning) {
       const webgl = layer.prepare(ROLES[warning?.kind ?? "short"]);
       document.body.classList.toggle("no-webgl", !webgl);
-      draw(Date.now());
+      draw(Date.now(), false);
       await api.showSurface(false);
-      await animate(draw);
+      await animate((now) => draw(now));
       await api.hideSurface();
     }
   } finally {
@@ -128,7 +164,8 @@ async function init() {
   // Listen first, then ask: this window may be created when a warning has already started.
   await onBlinkEvent((event) => {
     if (event.type === "blinkNudge") {
-      nudge = { startedAt: event.startedAt, durationMs: event.durationMs };
+      const { startedAt, durationMs } = event;
+      nudge = { startedAt, durationMs, shownAt: null, frames: 0, lastFrameAt: 0, longestGapMs: 0 };
       void play();
     }
     if (event.type === "warningStarted") startWarning(event);
