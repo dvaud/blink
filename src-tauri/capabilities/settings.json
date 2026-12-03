@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "The settings window zooms with ⌘/Ctrl + and − (zoom_hotkeys_enabled), and closes itself once a number being typed is applied (onCloseRequested).",
+  "description": "The settings window zooms itself and its window with ⌘/Ctrl + and − (ui/src/settings/zoom.ts), and closes itself once a number being typed is applied (onCloseRequested).",
   "windows": ["settings"],
-  "permissions": ["core:webview:allow-set-webview-zoom", "core:window:allow-destroy"]
+  "permissions": [
+    "core:webview:allow-set-webview-zoom",
+    "core:window:allow-set-size",
+    "core:window:allow-set-min-size",
+    "core:window:allow-set-position",
+    "core:window:allow-destroy"
+  ]
 }

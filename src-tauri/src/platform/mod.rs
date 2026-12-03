@@ -20,6 +20,8 @@ use other as imp;
 use blink_core::Signals;
 
 pub use imp::{prepare_overlay, set_above_overlays, show_without_focus};
+#[cfg(target_os = "macos")]
+pub use imp::{remember_front_app, return_to_front_app};
 
 /// Samples the signals for each scheduler tick. Idle time is cheap and read every tick; the
 /// fullscreen and microphone probes are refreshed every few ticks.

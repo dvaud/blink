@@ -123,10 +123,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// macOS: the app's main menu. Blink runs with the accessory activation policy, which AppKit
-/// documents as having no Dock icon and no menu bar, so this menu is never shown; its key
-/// equivalents still work while a Blink window has the keyboard (settings, a break): Settings (⌘,),
-/// Quit (⌘Q), the Edit keys for the settings window's fields, and ⌘W, which closes the settings
+/// macOS: the app's main menu, in the menu bar while the settings window is open (Blink is then
+/// an ordinary app, in the Dock: `surfaces::in_dock`); otherwise only its keys work, while a
+/// break screen has the keyboard. About, Settings (⌘,), Quit (⌘Q), the Edit keys for the
+/// settings window's fields, zoom (⌘+, ⌘−, ⌘0), Minimise (⌘M) and ⌘W, which closes the settings
 /// window only. It replaces Tauri's default menu, whose Hide (⌘H) and Close Window (⌘W) would
 /// put a break screen away. Its items share their ids with the tray menu's, so `on_menu` handles
 /// both.
@@ -138,6 +138,8 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "Blink",
         true,
         &[
+            &PredefinedMenuItem::about(app, Some("About Blink"), None)?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit Blink", true, Some("CmdOrCtrl+Q"))?,
@@ -158,19 +160,32 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(app, "zoom-reset", "Actual Size", true, Some("CmdOrCtrl+0"))?,
+            &MenuItem::with_id(app, "zoom-in", "Zoom In", true, Some("CmdOrCtrl+="))?,
+            &MenuItem::with_id(app, "zoom-out", "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+        ],
+    )?;
     let window = Submenu::with_items(
         app,
         "Window",
         true,
-        &[&MenuItem::with_id(
-            app,
-            "close-window",
-            "Close Settings",
-            true,
-            Some("CmdOrCtrl+W"),
-        )?],
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &MenuItem::with_id(
+                app,
+                "close-window",
+                "Close Settings",
+                true,
+                Some("CmdOrCtrl+W"),
+            )?,
+        ],
     )?;
-    Menu::with_items(app, &[&blink, &edit, &window])
+    Menu::with_items(app, &[&blink, &edit, &view, &window])
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -208,6 +223,15 @@ fn on_menu(app: &AppHandle, id: &str) {
             // the break ending, not by a key.
             "close-window" => {
                 surfaces::close_settings(&app);
+                Ok(())
+            }
+            // View menu: the settings page zooms itself and its window (`ui/src/settings/zoom.ts`).
+            "zoom-in" | "zoom-out" | "zoom-reset" => {
+                use tauri::Emitter;
+                let step = id.trim_start_matches("zoom-").to_string();
+                if let Err(err) = app.emit_to(surfaces::SETTINGS, "zoom", step) {
+                    log::warn!("could not zoom settings: {err}");
+                }
                 Ok(())
             }
             _ => Ok(()),

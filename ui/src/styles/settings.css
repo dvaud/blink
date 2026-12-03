@@ -709,3 +709,30 @@ p.hint.warn { color: var(--danger); margin-top: 8px; }
 
 .status .headline:focus { outline: none; }
 .status .headline:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+
+/* ── zoom level badge (zoom.ts) ────────────────────────── */
+
+.zoom-badge {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translate(-50%, 6px);
+  padding: 6px 14px;
+  border-radius: 99px;
+  border: 1px solid var(--edge-strong);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+  z-index: 10;
+}
+
+.zoom-badge.shown {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

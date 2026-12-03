@@ -208,6 +208,21 @@ async function strictBreak(page) {
   return description.includes("Strict mode") ? [] : ["the disabled Pause button doesn't say why"];
 }
 
+/** Zooming in scales the page and its window together, and shows the level. */
+async function zoomIn(page) {
+  const failures = [];
+  await page.keyboard.press("Control+Equal");
+  await page.waitForTimeout(300);
+  const calls = await page.evaluate(() => window.__invoked);
+  const zoom = calls.find((c) => c.cmd === "plugin:webview|set_webview_zoom");
+  const size = calls.find((c) => c.cmd === "plugin:window|set_size");
+  if (zoom?.args.value !== 1.1) failures.push(`page zoom ${JSON.stringify(zoom?.args)}`);
+  const json = JSON.stringify(size?.args.value);
+  if (!json?.includes("660") || !json.includes("858")) failures.push(`window size ${json}`);
+  if ((await page.locator(".zoom-badge").textContent()) !== "110%") failures.push("no zoom badge");
+  return failures;
+}
+
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
@@ -223,6 +238,7 @@ const states = [
   ["windows", overview({ platform: "windows" }), settings],
   ["invalid-save", overview(), settings, undefined, rejectThenSwitch],
   ["shortcut-recorded", overview(), settings, undefined, recordShortcut],
+  ["zoomed", overview(), settings, undefined, zoomIn],
   ["closed-while-typing", overview(), settings, undefined, negativeThenClose],
   ["light", overview(), settings, undefined, undefined, "light"],
   ["light-paused", overview({ status: { state: "paused", pausedUntil: null, nextBreak: null, nextBlinkInMs: null } }), settings, undefined, undefined, "light"],
@@ -283,6 +299,17 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
               saved = window.__saved = structuredClone(s);
               return structuredClone(saved);
             }
+            // The window, for zoom: 600 × 780 on a 1512 × 920 work area below the menu bar.
+            case "plugin:window|scale_factor":
+              return 1;
+            case "plugin:window|inner_size":
+              return { width: 600, height: 780 };
+            case "plugin:window|outer_size":
+              return { width: 600, height: 808 };
+            case "plugin:window|outer_position":
+              return { x: 100, y: 100 };
+            case "plugin:window|current_monitor":
+              return { name: "Built-in", scaleFactor: 1, size: { width: 1512, height: 982 }, position: { x: 0, y: 0 }, workArea: { position: { x: 0, y: 37 }, size: { width: 1512, height: 945 } } };
             case "record_shortcut":
               recording = args.active;
               return null;

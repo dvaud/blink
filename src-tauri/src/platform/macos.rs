@@ -16,8 +16,8 @@ use core_graphics::{
     },
 };
 use objc2_app_kit::{
-    NSNormalWindowLevel, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
-    NSWorkspace,
+    NSApplicationActivationOptions, NSNormalWindowLevel, NSRunningApplication,
+    NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use std::ffi::c_void;
 use tauri::WebviewWindow;
@@ -69,6 +69,34 @@ fn front_app() -> Option<i64> {
             .frontmostApplication()
             .map(|app| i64::from(app.processIdentifier()))
     })
+}
+
+/// The app that was in front when a break took the keyboard, to hand it back when the break ends.
+static BEFORE_BREAK: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
+
+/// Remembers the app in front before a break takes the keyboard (none if it is Blink itself).
+pub fn remember_front_app() {
+    let front = front_app().filter(|&pid| pid != i64::from(std::process::id()));
+    *BEFORE_BREAK.lock().unwrap_or_else(|e| e.into_inner()) = front.map(|pid| pid as i32);
+}
+
+/// Once the break screens are closed: gives the keyboard back to the app that was in front before
+/// the break (when `give_back`; not when the user has moved to the settings window). Activating
+/// Blink for the break brought all its windows forward; without this, an open settings window
+/// would stay in front of the user's work.
+pub fn return_to_front_app(app: &tauri::AppHandle, give_back: bool) {
+    let before = BEFORE_BREAK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let Some(pid) = before.filter(|_| give_back) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        if let Some(front) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            front.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    });
 }
 
 /// Every window on screen that is not Blink's own, front to back, the desktop's included.

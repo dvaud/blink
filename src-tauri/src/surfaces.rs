@@ -220,6 +220,10 @@ const CLICK_THROUGH_ON_SHOW: bool = cfg!(target_os = "linux");
 /// Shows an overlay once its page has drawn its first frame. Breaks take the keyboard focus;
 /// nudges and the toast appear without stealing it from the app in front.
 pub fn show(window: &WebviewWindow, focus: bool) {
+    #[cfg(target_os = "macos")]
+    if focus && window.label().starts_with(BREAK) {
+        platform::remember_front_app();
+    }
     if focus {
         let _ = window.show();
         let _ = window.set_focus();
@@ -342,8 +346,9 @@ pub fn ensure_breaks(app: &AppHandle) {
 
 /// Closes the break screens now: a minimal break doesn't use them.
 pub fn close_breaks(app: &AppHandle) {
+    let in_settings = settings_focused(app);
     close_all(app, BREAK);
-    settings_above_breaks(app, false);
+    after_breaks(app, in_settings);
 }
 
 /// Closes the break screens after `delay`, unless a new warning or break has started by then.
@@ -352,8 +357,9 @@ pub fn close_breaks_later(app: &AppHandle, delay: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
         if engine::lock(&app).scheduler.current().is_none() {
+            let in_settings = settings_focused(&app);
             close_all(&app, BREAK);
-            settings_above_breaks(&app, false);
+            after_breaks(&app, in_settings);
         }
     });
 }
@@ -399,6 +405,38 @@ pub fn close_toast_later(app: &AppHandle, delay: Duration) {
     });
 }
 
+/// macOS: while the settings window is open, Blink is an ordinary app, in the Dock and in ⌘Tab
+/// with its menus in the menu bar, so the window can't get lost behind other apps. Without it,
+/// Blink lives only in the menu bar.
+fn in_dock(app: &AppHandle, shown: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::ActivationPolicy::{Accessory, Regular};
+        if let Err(err) = app.set_activation_policy(if shown { Regular } else { Accessory }) {
+            log::warn!("could not change the Dock icon: {err}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, shown);
+}
+
+/// Whether the settings window has the keyboard. Asked before the break screens close: once they
+/// are gone, macOS hands the keyboard to the settings window anyway.
+fn settings_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(SETTINGS)
+        .is_some_and(|w| w.is_focused().unwrap_or(false))
+}
+
+/// Once the break screens are closed: settings becomes an ordinary window again, and on macOS the
+/// keyboard goes back to the app that had it before the break, unless the user was in settings.
+fn after_breaks(app: &AppHandle, in_settings: bool) {
+    settings_above_breaks(app, false);
+    #[cfg(target_os = "macos")]
+    platform::return_to_front_app(app, !in_settings);
+    #[cfg(not(target_os = "macos"))]
+    let _ = in_settings;
+}
+
 /// A break is on and covers the screen (not a warning, not a minimal break).
 fn break_covers_screen(app: &AppHandle) -> bool {
     engine::lock(app)
@@ -419,6 +457,7 @@ fn settings_above_breaks(app: &AppHandle, above: bool) {
 /// window from a synchronous handler on the main thread can deadlock on Windows.
 pub fn open_settings(app: &AppHandle) {
     let covered = break_covers_screen(app);
+    in_dock(app, true);
     if let Some(window) = app.get_webview_window(SETTINGS) {
         platform::set_above_overlays(&window, covered);
         let _ = window.unminimize();
@@ -431,8 +470,6 @@ pub fn open_settings(app: &AppHandle) {
         .inner_size(600.0, 780.0)
         .min_inner_size(420.0, 480.0)
         .center()
-        // ⌘/Ctrl + and − make the text larger or smaller, as in a browser.
-        .zoom_hotkeys_enabled(true)
         // Over a break it is shown only once it is above the break screens, or macOS could
         // switch away from the break's fullscreen Space to show an ordinary window.
         .visible(!covered)
@@ -444,6 +481,7 @@ pub fn open_settings(app: &AppHandle) {
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     handle.state::<Welcome>().0.store(false, Ordering::Relaxed);
+                    in_dock(&handle, false);
                     let handle = handle.clone();
                     std::thread::spawn(move || shortcuts::set_recording(&handle, false));
                 }

@@ -165,6 +165,13 @@ pub fn run() {
                 api, code: None, ..
             } => api.prevent_exit(),
             RunEvent::Exit => engine::save(app),
+            // Clicking Blink in the Dock (shown while settings is open) brings settings back,
+            // also when its window was minimised.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                let app = app.clone();
+                std::thread::spawn(move || surfaces::open_settings(&app));
+            }
             _ => {}
         });
 }

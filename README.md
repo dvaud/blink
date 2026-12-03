@@ -66,10 +66,12 @@ This is the MVP: every core function works, with a basic but animated UI to test
 - **Tray / menu bar**: time to the next break (shown next to the icon on macOS, unless turned off in
   Settings → General; the eye closes while Blink is paused); take a break now; skip or snooze the warning or
   break that is on (not during a strict break); pause for 30 min, 1 h or until tomorrow; resume; settings;
-  check for updates; quit. On macOS Blink has no Dock icon and no menu bar of its own. While a Blink window
-  has the keyboard (settings, a break), the usual Mac keys still work: ⌘, opens settings (above the break
+  check for updates; quit. On macOS Blink lives in the menu bar; while its settings window is open it is
+  also in the Dock and ⌘Tab with its own menus (View zooms, Window minimises or closes settings), so the
+  window can't get lost behind other apps. The usual Mac keys work: ⌘, opens settings (above the break
   screen during a break), ⌘W closes the settings window, ⌘Q quits, and copy and paste work in its fields;
-  ⌘H and ⌘W can't put a break screen away.
+  ⌘H and ⌘W can't put a break screen away. When a break ends, the app you were in gets the keyboard back
+  and stays in front.
 - **Global shortcuts** that work in any app, each changeable or removable in settings:
 
   | Action | Windows | macOS |
@@ -92,8 +94,8 @@ This is the MVP: every core function works, with a basic but animated UI to test
   during a break) and the live detection values (idle seconds, fullscreen, microphone), to see what smart
   pause sees. It also shows the last 7 days: screen time per day, breaks taken and skipped, blink nudges.
   On the first run it opens by itself with a short welcome (where Blink lives, what comes next, launch at
-  login). It follows the system's light or dark appearance and "Increase contrast", zooms with ⌘/Ctrl +
-  and −, and works with VoiceOver and the keyboard alone (also without macOS's "Keyboard navigation").
+  login). It follows the system's light or dark appearance and "Increase contrast", zooms with ⌘/Ctrl +,
+  − and 0 (the page and its window grow together, and the level is kept), and works with VoiceOver and the keyboard alone (also without macOS's "Keyboard navigation").
 
 ## Architecture
 
@@ -155,7 +157,8 @@ Builds are code-signed once the signing secrets are set up (see "Code signing");
 
 - **Windows**: SmartScreen warns about an unknown publisher: click **More info → Run anyway**.
 - **macOS**: drag Blink to Applications, then run `xattr -dr com.apple.quarantine /Applications/Blink.app` once
-  (or right-click the app → **Open**). Blink lives in the menu bar; there is no Dock icon.
+  (or right-click the app → **Open**). Blink lives in the menu bar; it shows in the Dock only while its
+  settings window is open.
 
 A signed Windows build shows the publisher in the installer's "Do you want to allow…" prompt and in the file's
 Properties → Digital Signatures. A signed and notarized macOS build opens without any warning;
@@ -206,7 +209,10 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     and try it (it applies at once). Backspace while recording removes it; a plain letter without Ctrl/Alt/⌘ is refused.
 15. **macOS keyboard and VoiceOver**, with System Settings → Keyboard → Keyboard navigation **off**: in
     settings, Tab reaches every switch, button and shortcut field; ⌘, opens settings and ⌘W closes it while
-    a Blink window is in front, ⌘Q quits, ⌘C/⌘V work in the number fields, ⌘+ / ⌘− zoom. On a break screen
+    a Blink window is in front, ⌘Q quits, ⌘C/⌘V work in the number fields, ⌘+ / ⌘− / ⌘0 zoom the page and
+    its window together (a badge shows the level). While settings is open Blink is in the Dock and ⌘Tab;
+    after closing it, it isn't. With settings open behind another app, a break that ends hands the
+    keyboard back to that app, and settings stays behind it. On a break screen
     Tab reaches Snooze and Skip. With VoiceOver (⌘F5): the menu bar item reads "Blink, Eye break in …"; each
     switch, number and shortcut field reads its name; a break screen reads "Eye break" when it opens.
     With Appearance → Light the settings window is light; with Accessibility → Display → Increase contrast,
