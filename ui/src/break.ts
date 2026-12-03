@@ -97,7 +97,9 @@ async function start(next: ActiveBreak) {
     );
     const calm = leavingAt === null && ms > CALM_AFTER_MS;
     if (!calm || now - drawnAt >= CALM_FRAME_MS) {
-      layer.render(frame, ms);
+      // A GPU context lost during the break: the plain night sky takes over.
+      const drawn = layer.render(frame, ms);
+      document.body.classList.toggle("no-webgl", !drawn);
       drawnAt = now;
     }
     // Without WebGL2: a plain night sky that fades like the lid closes.
@@ -113,7 +115,13 @@ async function start(next: ActiveBreak) {
 
   draw(Date.now());
   await api.showSurface(true);
-  await animate(draw);
+  try {
+    await animate(draw);
+  } catch (err) {
+    // Whatever went wrong drawing it, the screen must not stay closed: the app ends the break
+    // on time, and this window goes now.
+    log.error(`drawing the break failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   if (my === token) {
     active = null;

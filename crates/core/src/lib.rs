@@ -18,10 +18,12 @@ pub mod stats;
 pub use ipc::{AppError, ErrorCode, Overview, UpdateStatus};
 pub use layout::{Display, Rect, SurfaceInfo};
 pub use scheduler::{
-    Activity, BreakKind, CommandError, CurrentPhase, Event, Millis, Outcome, PhaseKind, Scheduler,
-    Signals, Snapshot, State, Status, TickOutput, Upcoming,
+    Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
+    Millis, Outcome, PhaseKind, Scheduler, Signals, Snapshot, State, Status, TickOutput, Upcoming,
 };
-pub use settings::{ReminderSettings, ReminderStyle, Settings, SettingsError, SmartPause};
+pub use settings::{
+    FullscreenReminders, ReminderSettings, ReminderStyle, Settings, SettingsError, SmartPause,
+};
 pub use shortcuts::{Accelerator, AcceleratorError, ShortcutAction, Shortcuts};
 pub use stats::{DayStats, HistoryDay, Stats};
 
@@ -50,6 +52,7 @@ pub fn typescript() -> String {
         // Settings
         Settings::decl(&cfg),
         ReminderStyle::decl(&cfg),
+        FullscreenReminders::decl(&cfg),
         ReminderSettings::decl(&cfg),
         SmartPause::decl(&cfg),
         Shortcuts::decl(&cfg),
@@ -60,6 +63,7 @@ pub fn typescript() -> String {
         Outcome::decl(&cfg),
         Status::decl(&cfg),
         State::decl(&cfg),
+        Hold::decl(&cfg),
         CurrentPhase::decl(&cfg),
         PhaseKind::decl(&cfg),
         Upcoming::decl(&cfg),

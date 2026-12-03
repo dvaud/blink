@@ -150,6 +150,13 @@ pub fn surface_hide(window: WebviewWindow) {
     let _ = window.hide();
 }
 
+/// Called by a light overlay's page when it has loaded and is listening, and in answer to a
+/// ping: the engine builds new overlays when one stays silent.
+#[tauri::command]
+pub fn surface_alive(app: AppHandle, window: WebviewWindow) {
+    surfaces::mark_alive(&app, window.label());
+}
+
 /// The settings window is recording a shortcut (`true`) or done (`false`). Shortcuts are off in
 /// between, so the keys reach the window.
 #[tauri::command]

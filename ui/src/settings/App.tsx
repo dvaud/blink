@@ -4,9 +4,10 @@ import {
   errorMessage,
   formatDuration,
   isAppError,
+  type FullscreenReminders,
+  type Hold,
   type Overview,
   type ReminderSettings,
-  type ReminderStyle,
   type Settings,
   type SettingsError,
   type State,
@@ -51,37 +52,35 @@ const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string; hint: string
   { key: "snoozeBreak", label: "Snooze break", hint: "Postpones it by the snooze time." },
 ];
 
+/** Whether reminders play while a fullscreen app (a film, a game, slides) is in front. */
+const FULLSCREEN: { value: FullscreenReminders; label: string }[] = [
+  { value: "never", label: "Never" },
+  { value: "minimal", label: "Only minimised" },
+  { value: "always", label: "Always" },
+];
+
+const FULLSCREEN_HINT: Record<FullscreenReminders, string> = {
+  never: "Reminders wait until the app in front is no longer fullscreen. After 2 hours of waiting they play minimised.",
+  minimal: "Over a fullscreen app, reminders are only a thin line of light on the screen edges. Nothing is covered or stopped.",
+  always: "Reminders play over a fullscreen app as they do anywhere else: a break covers it.",
+};
+
+/** Why reminders are waiting, and where that is decided. */
+const HOLD_REASON: Record<Hold, string> = {
+  fullscreen: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen” below.",
+  call: "Reminders wait while the microphone is in use. To get them anyway, turn off “Hold reminders during calls” below.",
+};
+
+/** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). */
+const OUTLASTED_REASON: Record<Hold, string> = {
+  fullscreen: "A fullscreen app has been in front for over 2 hours. Reminders play minimised until it no longer is.",
+  call: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.",
+};
+
+/** The settings kept under "Advanced" are away from their defaults. */
+const advancedInUse = (s: Settings) => s.style === "minimal" || s.strictMode;
+
 /** "Eye break interval must be between 30 s and 24 h." */
-const STYLES: { value: ReminderStyle; label: string }[] = [
-  { value: "full", label: "Full" },
-  { value: "minimal", label: "Minimal" },
-];
-
-const STYLE_HINT: Record<ReminderStyle, string> = {
-  full: "Light on the screen edges; a break covers the screen.",
-  minimal: "Only a thin line of light on the screen edges. Nothing is covered, stopped or sounded.",
-};
-
-/** What happens to reminders while a fullscreen app (a film, a game, slides) is in front. */
-type DuringFullscreen = "hold" | "minimal" | "usual";
-
-const FULLSCREEN: { value: DuringFullscreen; label: string }[] = [
-  { value: "hold", label: "Hold reminders" },
-  { value: "minimal", label: "Minimal reminders" },
-  { value: "usual", label: "Reminders as usual" },
-];
-
-const FULLSCREEN_HINT: Record<DuringFullscreen, string> = {
-  hold: "Reminders wait until the app is no longer fullscreen.",
-  minimal: "Reminders play over the app in their minimal style and stop nothing.",
-  usual: "Reminders play as they do anywhere else.",
-};
-
-function duringFullscreen({ smartPause }: Settings): DuringFullscreen {
-  if (!smartPause.fullscreenEnabled) return "usual";
-  return smartPause.fullscreenMinimal ? "minimal" : "hold";
-}
-
 function describeProblems(fields: SettingsError[]): string {
   return fields.map((f) => `${FIELD_LABEL[f.field] ?? f.field} ${f.message}.`).join(" ");
 }
@@ -95,11 +94,14 @@ export function App() {
   const [notice, setNotice] = useState<Notice>(null);
   /** Fields the last save rejected, until the draft changes. */
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
+  /** "Advanced" is closed unless something in it is in use, or the user opened it. */
+  const [advanced, setAdvanced] = useState(false);
 
   useEffect(() => {
     api.getSettings().then((s) => {
       setSaved(s);
       setDraft(s);
+      setAdvanced(advancedInUse(s));
     }, (err) => setNotice({ kind: "error", text: errorMessage(err) }));
   }, []);
 
@@ -168,7 +170,7 @@ export function App() {
         {overview && <span className={`pill state-${overview.status.state}`}>{STATE_LABEL[overview.status.state]}</span>}
       </header>
 
-      {overview && <StatusCard overview={overview} />}
+      {overview && <StatusCard overview={overview} settings={saved} />}
       {overview && <Week history={overview.history} />}
 
       <Section title="Try it">
@@ -211,19 +213,26 @@ export function App() {
               durationUnit="min"
               onChange={(longBreak) => update((s) => ({ ...s, longBreak }))}
             />
-            <Field label="Style" hint={STYLE_HINT[draft.style]}>
-              <Choice value={draft.style} options={STYLES} onChange={(style) => update((s) => ({ ...s, style }))} />
-            </Field>
+            <Segmented
+              label="Remind on fullscreen"
+              hint={
+                draft.style === "minimal" && draft.smartPause.fullscreen !== "never"
+                  ? "Reminders are always minimised (under Advanced), also over a fullscreen app."
+                  : FULLSCREEN_HINT[draft.smartPause.fullscreen]
+              }
+              value={draft.smartPause.fullscreen}
+              options={FULLSCREEN}
+              onChange={(fullscreen) => update((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreen } }))}
+            />
           </Section>
 
           <Section title="Breaks">
-            <Field label="Warning before a break" hint={draft.style === "minimal" ? "Minimal breaks start without one." : undefined}>
+            <Field label="Warning before a break" hint={draft.style === "minimal" ? "Minimised breaks start without one." : undefined}>
               <NumberInput value={draft.preBreakWarningSecs} unit="s" invalid={bad("preBreakWarningSecs")} onChange={(v) => update((s) => ({ ...s, preBreakWarningSecs: v }))} />
             </Field>
             <Field label="Snooze for">
               <NumberInput value={draft.snoozeSecs / 60} unit="min" step={0.5} invalid={bad("snoozeSecs")} onChange={(v) => update((s) => ({ ...s, snoozeSecs: Math.round(v * 60) }))} />
             </Field>
-            <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => update((s) => ({ ...s, strictMode }))} />
             <Toggle label="Chime when a break ends" hint="A soft sound, so you can keep your eyes off the screen." checked={draft.breakEndSound} onChange={(breakEndSound) => update((s) => ({ ...s, breakEndSound }))} />
           </Section>
 
@@ -238,16 +247,7 @@ export function App() {
                 onChange={(v) => update((s) => ({ ...s, smartPause: { ...s.smartPause, idleThresholdSecs: Math.round(v * 60) } }))}
               />
             </Field>
-            <Field label="During fullscreen apps" hint={FULLSCREEN_HINT[duringFullscreen(draft)]}>
-              <Choice
-                value={duringFullscreen(draft)}
-                options={FULLSCREEN}
-                onChange={(choice) =>
-                  update((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreenEnabled: choice !== "usual", fullscreenMinimal: choice === "minimal" } }))
-                }
-              />
-            </Field>
-            <Toggle label="Hold reminders during calls (microphone in use)" checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => update((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
+            <Toggle label="Hold reminders during calls (microphone in use)" hint="For 2 hours at most; after that they play minimised." checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => update((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
           </Section>
 
           <Section title="Keyboard shortcuts">
@@ -278,6 +278,20 @@ export function App() {
             />
             {overview && <UpdateRow overview={overview} act={act} />}
           </Section>
+
+          <details className="card advanced" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+            <summary>
+              <h2>Advanced</h2>
+              {advancedInUse(draft) && <small>in use</small>}
+            </summary>
+            <Toggle
+              label="Always minimised"
+              hint="Every reminder is only a thin line of light on the screen edges, in any app. Nothing is covered, stopped or sounded, and breaks start without a warning."
+              checked={draft.style === "minimal"}
+              onChange={(minimal) => update((s) => ({ ...s, style: minimal ? "minimal" : "full" }))}
+            />
+            <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => update((s) => ({ ...s, strictMode }))} />
+          </details>
         </>
       )}
 
@@ -294,8 +308,14 @@ export function App() {
   );
 }
 
-function StatusCard({ overview }: { overview: Overview }) {
+function StatusCard({ overview, settings }: { overview: Overview; settings: Settings | null }) {
   const { status, signals } = overview;
+  // Why reminders are waiting or look different, so that silence is never a mystery.
+  let note: string | null = null;
+  if (status.heldBy) note = HOLD_REASON[status.heldBy];
+  else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted];
+  else if (settings?.style === "minimal") note = "Reminders are always minimised: a thin line of light on the screen edges (under Advanced).";
+  else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = "A fullscreen app is in front: reminders are minimised.";
   let headline = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {
     headline = `${status.nextBreak.kind === "long" ? "Long break" : "Eye break"} in ${formatDuration(status.nextBreak.inMs)}`;
@@ -308,6 +328,7 @@ function StatusCard({ overview }: { overview: Overview }) {
     <section className="card status">
       <div className="headline">{headline}</div>
       {status.nextBlinkInMs !== null && <div className="sub">Next blink nudge in {formatDuration(status.nextBlinkInMs)}</div>}
+      {note && <div className={`note ${status.heldBy ? "held" : ""}`}>{note}</div>}
       <div className="signals">
         <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
         <Signal label="Fullscreen app" value={signals.fullscreen ? "yes" : "no"} on={signals.fullscreen} />
@@ -499,15 +520,23 @@ function NumberInput({ value, unit, step = 1, invalid = false, onChange }: { val
   );
 }
 
-function Choice<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+/** A choice between a few options, all in view: one of them is pressed. */
+function Segmented<T extends string>(props: { label: string; hint?: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  const { label, hint, value, options, onChange } = props;
   return (
-    <select className="choice" value={value} onChange={(e) => onChange(e.target.value as T)}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+    <div className="field segmented-field" role="group" aria-label={label}>
+      <span className="text">
+        <span>{label}</span>
+        {hint && <small aria-live="polite">{hint}</small>}
+      </span>
+      <span className="segmented">
+        {options.map((option) => (
+          <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+            {option.label}
+          </button>
+        ))}
+      </span>
+    </div>
   );
 }
 

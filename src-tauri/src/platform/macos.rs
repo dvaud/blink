@@ -1,6 +1,7 @@
 //! macOS: Quartz idle time, the on-screen window list for fullscreen apps, CoreAudio for
 //! microphone use, and AppKit window levels so overlays also cover fullscreen Spaces.
 
+use blink_core::layout::{self, Rect, ScreenWindow};
 use core_foundation::{
     base::{CFType, TCFType},
     dictionary::{CFDictionary, CFDictionaryRef},
@@ -10,11 +11,11 @@ use core_foundation::{
 use core_graphics::{
     display::CGDisplay,
     window::{
-        copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
-        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
+        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
+        kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
     },
 };
-use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
 use std::ffi::c_void;
 use tauri::WebviewWindow;
 
@@ -56,70 +57,98 @@ pub fn idle_ms() -> u64 {
     }
 }
 
-/// True when another app has an on-screen, normal-level window exactly covering a display:
-/// a native fullscreen app, or a video player in fullscreen.
-pub fn fullscreen_app_in_front() -> bool {
-    let Some(windows) = copy_window_info(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-        kCGNullWindowID,
-    ) else {
-        return false;
+/// The process id of the app in front (the one whose menus are in the menu bar).
+fn front_app() -> Option<i64> {
+    // The ticker thread has no autorelease pool of its own; without one, what AppKit hands out
+    // here would never be freed.
+    objc2::rc::autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| i64::from(app.processIdentifier()))
+    })
+}
+
+/// Every window on screen that is not Blink's own, front to back, the desktop's included.
+fn screen_windows() -> Vec<ScreenWindow> {
+    let Some(windows) = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) else {
+        return Vec::new();
     };
-    let displays: Vec<[f64; 4]> = CGDisplay::active_displays()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|id| {
-            let b = CGDisplay::new(id).bounds();
-            [b.origin.x, b.origin.y, b.size.width, b.size.height]
-        })
-        .collect();
     let own_pid = i64::from(std::process::id());
     // SAFETY: these are constant CFString keys exported by CoreGraphics.
     let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
-    let (layer_key, bounds_key, pid_key) = unsafe {
+    let (layer_key, bounds_key, pid_key, alpha_key) = unsafe {
         (
             key(kCGWindowLayer),
             key(kCGWindowBounds),
             key(kCGWindowOwnerPID),
+            key(kCGWindowAlpha),
         )
     };
-
-    windows.iter().any(|item| {
-        // SAFETY: CGWindowListCopyWindowInfo returns an array of CFDictionaries.
-        let info: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) };
-        let int = |k: &CFString| {
-            info.find(k)
-                .and_then(|v| v.downcast::<CFNumber>())
-                .and_then(|n| n.to_i64())
-        };
-        if int(&layer_key) != Some(0) || int(&pid_key) == Some(own_pid) {
-            return false;
-        }
-        let Some(bounds) = info.find(&bounds_key) else {
-            return false;
-        };
-        // SAFETY: kCGWindowBounds is a CFDictionary of CFNumbers (X, Y, Width, Height).
-        let bounds: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_get_rule(bounds.as_CFTypeRef() as CFDictionaryRef) };
-        let num = |name: &'static str| {
-            bounds
-                .find(CFString::from_static_string(name))
-                .and_then(|v| v.downcast::<CFNumber>())
-                .and_then(|n| n.to_f64())
-        };
-        let (Some(x), Some(y), Some(w), Some(h)) =
-            (num("X"), num("Y"), num("Width"), num("Height"))
-        else {
-            return false;
-        };
-        displays.iter().any(|d| {
-            (x - d[0]).abs() < 2.0
-                && (y - d[1]).abs() < 2.0
-                && (w - d[2]).abs() < 2.0
-                && (h - d[3]).abs() < 2.0
+    windows
+        .iter()
+        .filter_map(|item| {
+            // SAFETY: CGWindowListCopyWindowInfo returns an array of CFDictionaries.
+            let info: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) };
+            let number = |k: &CFString| info.find(k).and_then(|v| v.downcast::<CFNumber>());
+            let owner = number(&pid_key)?.to_i64()?;
+            if owner == own_pid {
+                return None;
+            }
+            let layer = number(&layer_key)?.to_i64()?;
+            let alpha = number(&alpha_key).and_then(|n| n.to_f64()).unwrap_or(1.0);
+            let bounds = info.find(&bounds_key)?;
+            // SAFETY: kCGWindowBounds is a CFDictionary of CFNumbers (X, Y, Width, Height).
+            let bounds: CFDictionary<CFString, CFType> = unsafe {
+                CFDictionary::wrap_under_get_rule(bounds.as_CFTypeRef() as CFDictionaryRef)
+            };
+            let side = |name: &'static str| {
+                bounds
+                    .find(CFString::from_static_string(name))
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_f64())
+            };
+            Some(ScreenWindow {
+                owner,
+                layer,
+                alpha,
+                rect: Rect {
+                    x: side("X")?,
+                    y: side("Y")?,
+                    width: side("Width")?,
+                    height: side("Height")?,
+                },
+            })
         })
-    })
+        .collect()
+}
+
+/// True while the app in front is fullscreen: in a fullscreen Space, or with a window covering a
+/// display (a film, a game, slides). What counts is decided in `blink_core::layout`, where it is
+/// tested against real window lists. Blink in front is never "a fullscreen app", and nothing is
+/// while the display sleeps.
+pub fn fullscreen_app_in_front() -> bool {
+    let own_pid = i64::from(std::process::id());
+    let Some(front) = front_app().filter(|&pid| pid > 0 && pid != own_pid) else {
+        return false;
+    };
+    if CGDisplay::main().is_asleep() {
+        return false;
+    }
+    let displays: Vec<Rect> = CGDisplay::active_displays()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| {
+            let b = CGDisplay::new(id).bounds();
+            Rect {
+                x: b.origin.x,
+                y: b.origin.y,
+                width: b.size.width,
+                height: b.size.height,
+            }
+        })
+        .collect();
+    layout::fullscreen_in_front(&displays, &screen_windows(), front)
 }
 
 const fn fourcc(code: &[u8; 4]) -> u32 {

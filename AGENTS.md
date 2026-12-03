@@ -54,8 +54,28 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `--u`) instead of adding styles, and change the mock-up along with the app.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
-- Every reminder has a minimal form (`Settings::style`, or `SmartPause::fullscreen_minimal` while a fullscreen
-  app is in front): the scheduler marks the event `minimal`, and the light overlays draw it, breaks included
+- Reminders must never go missing without the app saying why. Whatever holds them back is in
+  `Status::held_by`, shown in the tray and the settings window and logged (`engine::log_state`); a new reason
+  to hold needs all three. Nothing may hold for ever on a signal alone: a hold ends after `MAX_HOLD_MS` (the
+  reminders then play minimised, `Status::outlasted`), and a fullscreen app or an open microphone stands in
+  for the user for `MAX_UNATTENDED_MS` at most. The ticker and dispatcher loops run each step in
+  `engine::survive`, so a panic costs one tick, not every reminder after it.
+- "Remind on fullscreen" is `SmartPause::fullscreen` (`never`, `minimal` the default, `always`); the settings
+  window keeps `Settings::style` ("Always minimised") and strict mode under its closed "Advanced" section,
+  which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration
+  in `settings::migrate` (and `SETTINGS_VERSION` goes up) with a test, so a saved choice survives the update.
+- Whether the app in front is fullscreen is decided on macOS by `layout::fullscreen_in_front`, a pure function
+  tested against window lists recorded on a real Mac (`crates/core/tests/layout_and_ipc.rs`); the adapter in
+  `platform/macos.rs` only collects the windows. Change the rule there, with a listing that shows the case.
+  Only the app in front counts, and only windows a user could be looking at: a screen-dimming utility's
+  invisible window of the size of the display once counted as "a fullscreen app" and held every reminder.
+- The light overlays live as long as the app, and nothing else draws the minimal reminders. Each page reports
+  `surface_alive` when it has loaded and when pinged; `engine::watch_overlays` pings them with every reminder
+  they draw and builds new ones when one stays silent. Keep that handshake in any page that takes over
+  drawing reminders. `animate` (`effects/timeline.ts`) keeps its steps coming from a timer when a window gets
+  no animation frames, so nothing a page plays can wait for ever and play late.
+- Every reminder has a minimal form (`Settings::style`, or `SmartPause::fullscreen` on `minimal` while a
+  fullscreen app is in front): the scheduler marks the event `minimal`, and the light overlays draw it, breaks included
   (no break window, no warning, no focus, no chime). It is only a hairline on the screen edges (the shader's
   `hair` input), with one behaviour per reminder: the nudge's top and bottom lines dip once like lids
   (`squint`), the eye break's line runs out with the time from the bottom centre to the top centre (`spent`),
@@ -73,7 +93,9 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   stand-in `llvm-rc`/`cc`/`ar` tools (clippy never links). `scripts/linux-smoke.sh` builds and runs the app in a
   podman container (about 2 GB of RAM while compiling; run it alone) and leaves screenshots of each step in
   `target/linux-smoke/`: use it to check shell or page changes end to end, and look at the screenshots.
-  `scripts/linux-smoke.sh minimal` does the same with the minimal reminder style.
+  `scripts/linux-smoke.sh minimal` does the same with the minimal reminder style, and
+  `scripts/linux-smoke.sh recover` kills the pages' web processes half-way and checks that the next reminder
+  is still drawn: run it after changing how the overlays are created, checked or rebuilt.
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

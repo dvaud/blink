@@ -70,20 +70,26 @@ export class MaterialLayer {
     return this.material !== null;
   }
 
-  /** Draws `frame`; `elapsedMs` (since the reminder started) drives the drift of the light. */
-  render(frame: Frame, elapsedMs: number): void {
+  /**
+   * Draws `frame`; `elapsedMs` (since the reminder started) drives the drift of the light.
+   * Returns false when nothing can be drawn (no WebGL2, or the GPU context was lost while the
+   * reminder plays), so the page can show its CSS fallback for the rest of it.
+   */
+  render(frame: Frame, elapsedMs: number): boolean {
+    if (!this.material || this.material.isLost()) return false;
     this.canvas.style.opacity = frame.fade >= 1 ? "" : String(frame.fade);
     if (!frame.still) {
       this.drawn = null;
-      this.material?.render(frame.u, TIME_OFFSET_SEC + elapsedMs / 1000);
-      return;
+      this.material.render(frame.u, TIME_OFFSET_SEC + elapsedMs / 1000);
+      return true;
     }
     const key = JSON.stringify(frame.u);
     const now = performance.now();
     if (key !== this.drawn || now - this.drawnAt >= STILL_REDRAW_MS) {
-      this.material?.render(frame.u, TIME_OFFSET_SEC);
+      this.material.render(frame.u, TIME_OFFSET_SEC);
       this.drawn = key;
       this.drawnAt = now;
     }
+    return true;
   }
 }

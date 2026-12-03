@@ -11,7 +11,8 @@ use windows_sys::Win32::{
         SHQueryUserNotificationState,
     },
     UI::WindowsAndMessaging::{
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+        GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
     },
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
@@ -29,9 +30,21 @@ pub fn idle_ms() -> u64 {
     u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime))
 }
 
+/// Whether the window in front is one of Blink's own.
+fn blink_in_front() -> bool {
+    let mut pid = 0;
+    // SAFETY: plain calls; a null foreground window leaves `pid` at 0.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid == std::process::id()
+}
+
 /// True while a fullscreen app, a Direct3D game or presentation mode is active: the same signal
-/// Windows uses to hold back its own notifications.
+/// Windows uses to hold back its own notifications. Blink in front is never "a fullscreen app":
+/// its own break screen covers the display and has the focus.
 pub fn fullscreen_app_in_front() -> bool {
+    if blink_in_front() {
+        return false;
+    }
     let mut state = 0;
     // SAFETY: `state` is a valid out pointer.
     if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {

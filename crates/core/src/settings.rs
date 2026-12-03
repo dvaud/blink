@@ -7,14 +7,17 @@ use serde_json::Value;
 use std::fmt;
 use ts_rs::TS;
 
-/// Bumped when the settings format changes incompatibly; older files are migrated on load.
-pub const SETTINGS_VERSION: u32 = 1;
+/// Bumped when the settings format changes incompatibly; older files are migrated on load
+/// (`migrate`). Version 2 replaced the two fullscreen switches with [`FullscreenReminders`].
+pub const SETTINGS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub version: u32,
-    /// How the reminders look: in full, or as their minimal forms.
+    /// How the reminders look everywhere: in full (the default), or always as their minimal
+    /// forms. An advanced setting: what happens over a fullscreen app is
+    /// [`SmartPause::fullscreen`].
     pub style: ReminderStyle,
     /// Short, click-through nudges to blink.
     pub blink: ReminderSettings,
@@ -45,9 +48,22 @@ pub enum ReminderStyle {
     /// Light over the whole screen; a break closes the screen after a warning.
     #[default]
     Full,
-    /// A hairline of light on the screen edges and a small sign at the top. Nothing is covered
-    /// and nothing takes a click, so a break needs no warning.
+    /// Only a hairline of light on the screen edges. Nothing is covered and nothing takes a
+    /// click, so a break needs no warning.
     Minimal,
+}
+
+/// Whether reminders play while a fullscreen app (a film, a game, slides) is in front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FullscreenReminders {
+    /// They wait until the app is no longer fullscreen.
+    Never,
+    /// They play on time in their minimal form, which covers and stops nothing.
+    #[default]
+    Minimal,
+    /// They play as they do anywhere else.
+    Always,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -67,12 +83,8 @@ pub struct SmartPause {
     pub idle_enabled: bool,
     /// Seconds without input after which the user counts as away.
     pub idle_threshold_secs: u32,
-    /// Treat a fullscreen app (video, game, presentation) in front specially: hold reminders
-    /// while it is there, or show them in their minimal form (`fullscreen_minimal`).
-    pub fullscreen_enabled: bool,
-    /// While a fullscreen app is in front, show the reminders in their minimal form instead of
-    /// holding them. Has no effect unless `fullscreen_enabled` is on.
-    pub fullscreen_minimal: bool,
+    /// What reminders do while a fullscreen app (video, game, presentation) is in front.
+    pub fullscreen: FullscreenReminders,
     /// Hold reminders while the microphone is in use (calls, meetings).
     pub calls_enabled: bool,
 }
@@ -114,8 +126,7 @@ impl Default for SmartPause {
         Self {
             idle_enabled: true,
             idle_threshold_secs: 2 * 60,
-            fullscreen_enabled: true,
-            fullscreen_minimal: false,
+            fullscreen: FullscreenReminders::default(),
             calls_enabled: true,
         }
     }
@@ -272,7 +283,8 @@ impl Settings {
     /// load without losing the rest of the user's choices. Fails only when the file isn't JSON at
     /// all.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let saved: Value = serde_json::from_str(json)?;
+        let mut saved: Value = serde_json::from_str(json)?;
+        migrate(&mut saved);
         let mut merged = serde_json::to_value(Settings::default()).expect("settings serialize");
         let mut leaves = Vec::new();
         leaf_pointers(&merged, String::new(), &mut leaves);
@@ -297,6 +309,35 @@ impl Settings {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("settings serialize")
     }
+}
+
+/// Rewrites what older versions saved into today's fields, before the values are read.
+fn migrate(saved: &mut Value) {
+    // Version 1 had two switches: `fullscreenEnabled` (treat fullscreen apps specially) and
+    // `fullscreenMinimal` (minimal reminders there instead of none).
+    let Some(smart) = saved.get_mut("smartPause").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if smart.contains_key("fullscreen") {
+        return;
+    }
+    let enabled = smart.get("fullscreenEnabled").and_then(Value::as_bool);
+    let minimal = smart.get("fullscreenMinimal").and_then(Value::as_bool);
+    if enabled.is_none() && minimal.is_none() {
+        return;
+    }
+    // Holding reminders was what version 1 did unless told otherwise, so finding it in a file
+    // says nothing about what the user wanted: it becomes today's default like any other
+    // untouched setting. The two things a user had to choose are kept.
+    let choice = match (enabled.unwrap_or(true), minimal.unwrap_or(false)) {
+        (false, _) => FullscreenReminders::Always,
+        (true, true) => FullscreenReminders::Minimal,
+        (true, false) => FullscreenReminders::default(),
+    };
+    smart.insert(
+        "fullscreen".into(),
+        serde_json::to_value(choice).expect("the choice serializes"),
+    );
 }
 
 /// JSON pointers (`/blink/enabled`) to every non-object value in `value`.

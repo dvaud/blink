@@ -1,4 +1,6 @@
-use blink_core::{BreakKind, DayStats, Event, Outcome, ReminderStyle, Settings, Stats};
+use blink_core::{
+    BreakKind, DayStats, Event, FullscreenReminders, Outcome, ReminderStyle, Settings, Stats,
+};
 
 #[test]
 fn defaults_are_valid() {
@@ -49,24 +51,85 @@ fn loading_fills_missing_fields_and_clamps_bad_values() {
 }
 
 #[test]
-fn the_minimal_style_and_the_fullscreen_choice_load_and_default_to_off() {
+fn reminders_are_full_and_minimal_over_fullscreen_by_default() {
     let defaults = Settings::default();
     assert_eq!(defaults.style, ReminderStyle::Full);
-    assert!(!defaults.smart_pause.fullscreen_minimal);
-    // A file from before these settings existed keeps what it had.
-    let old = Settings::from_json(r#"{"smartPause": {"fullscreenEnabled": false}}"#).unwrap();
-    assert_eq!(old.style, ReminderStyle::Full);
-    assert!(!old.smart_pause.fullscreen_enabled);
-    assert!(!old.smart_pause.fullscreen_minimal);
-    let new =
-        Settings::from_json(r#"{"style": "minimal", "smartPause": {"fullscreenMinimal": true}}"#)
-            .unwrap();
+    assert_eq!(
+        defaults.smart_pause.fullscreen,
+        FullscreenReminders::Minimal
+    );
+    // A file that says nothing about either gets the defaults.
+    let bare = Settings::from_json(r#"{"strictMode": true}"#).unwrap();
+    assert_eq!(bare.style, ReminderStyle::Full);
+    assert_eq!(bare.smart_pause.fullscreen, FullscreenReminders::Minimal);
+    let new = Settings::from_json(r#"{"style": "minimal", "smartPause": {"fullscreen": "never"}}"#)
+        .unwrap();
     assert_eq!(new.style, ReminderStyle::Minimal);
-    assert!(new.smart_pause.fullscreen_minimal);
-    // A style this version doesn't know falls back without losing the rest.
-    let odd = Settings::from_json(r#"{"style": "tiny", "strictMode": true}"#).unwrap();
+    assert_eq!(new.smart_pause.fullscreen, FullscreenReminders::Never);
+    // A choice this version doesn't know falls back without losing the rest.
+    let odd = Settings::from_json(
+        r#"{"style": "tiny", "strictMode": true, "smartPause": {"fullscreen": "sometimes", "callsEnabled": false}}"#,
+    )
+    .unwrap();
     assert_eq!(odd.style, ReminderStyle::Full);
+    assert_eq!(odd.smart_pause.fullscreen, FullscreenReminders::Minimal);
     assert!(odd.strict_mode);
+    assert!(!odd.smart_pause.calls_enabled);
+}
+
+#[test]
+fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
+    let load = |smart: &str| {
+        Settings::from_json(&format!(r#"{{"version": 1, "smartPause": {smart}}}"#))
+            .unwrap()
+            .smart_pause
+            .fullscreen
+    };
+    // Hold reminders was the default nobody had to choose: it becomes today's default. Minimal
+    // reminders and reminders as usual were choices, and stay.
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": true, "fullscreenMinimal": false}"#),
+        FullscreenReminders::Minimal
+    );
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": true, "fullscreenMinimal": true}"#),
+        FullscreenReminders::Minimal
+    );
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": false, "fullscreenMinimal": false}"#),
+        FullscreenReminders::Always
+    );
+    // The second switch did nothing while the first was off.
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": false, "fullscreenMinimal": true}"#),
+        FullscreenReminders::Always
+    );
+    // A file from before the second switch existed.
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": true}"#),
+        FullscreenReminders::Minimal
+    );
+    assert_eq!(
+        load(r#"{"fullscreenEnabled": false}"#),
+        FullscreenReminders::Always
+    );
+    // The new field wins over leftovers of the old ones, and the rest of the group is kept.
+    let mixed = Settings::from_json(
+        r#"{"smartPause": {"fullscreen": "always", "fullscreenEnabled": true, "idleEnabled": false}}"#,
+    )
+    .unwrap();
+    assert_eq!(mixed.smart_pause.fullscreen, FullscreenReminders::Always);
+    assert!(!mixed.smart_pause.idle_enabled);
+    // What is saved is the new format only, at the new version.
+    let saved = Settings::from_json(r#"{"smartPause": {"fullscreenEnabled": false}}"#)
+        .unwrap()
+        .to_json();
+    assert!(saved.contains(r#""fullscreen": "always""#));
+    assert!(!saved.contains("fullscreenEnabled"));
+    assert_eq!(
+        Settings::from_json(&saved).unwrap().version,
+        blink_core::settings::SETTINGS_VERSION
+    );
 }
 
 #[test]

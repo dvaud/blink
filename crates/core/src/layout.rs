@@ -80,3 +80,94 @@ pub fn top_centre(display: &Display, width: f64, height: f64, top: f64) -> Rect 
         height: (height * s).round(),
     }
 }
+
+// ── is the app in front fullscreen? (macOS) ─────────────────────────────────────────────────────
+
+/// A window on screen, as macOS lists it (`CGWindowListCopyWindowInfo`), in desktop units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenWindow {
+    /// The process that owns it.
+    pub owner: i64,
+    /// Its level: [`NORMAL_LAYER`] for an app's windows; panels, the Dock and the menu bar are
+    /// above it, the desktop far below.
+    pub layer: i64,
+    /// 0 (invisible) to 1.
+    pub alpha: f64,
+    pub rect: Rect,
+}
+
+/// The level of ordinary app windows (`kCGNormalWindowLevel`).
+pub const NORMAL_LAYER: i64 = 0;
+/// The level of the desktop's icons (`kCGDesktopIconWindowLevel`): Finder keeps a window of the
+/// size of the screen there on every ordinary desktop, and none in a fullscreen Space.
+pub const DESKTOP_ICON_LAYER: i64 = -2_147_483_603;
+/// A window fainter than this is not what the user is looking at. Utilities that dim or tint the
+/// screen keep faint windows of the size of the screen open all day.
+const VISIBLE_ALPHA: f64 = 0.5;
+/// How much of the top of a screen a fullscreen window may leave free, in points: on a display
+/// with a camera notch, macOS keeps fullscreen windows below it (the height of the menu bar).
+const NOTCH_STRIP: f64 = 50.0;
+/// Windows smaller than this in either direction are helpers, not something to look at.
+const HELPER_SIZE: f64 = 64.0;
+/// Window and display edges count as the same within this many points.
+const EDGE_SLACK: f64 = 2.0;
+
+/// `window` reaches the left, right and bottom edges of `display`, and its top edge is at most
+/// `strip` below the display's.
+fn fills(window: Rect, display: Rect, strip: f64) -> bool {
+    let top = window.y - display.y;
+    (window.x - display.x).abs() < EDGE_SLACK
+        && (window.width - display.width).abs() < EDGE_SLACK
+        && (window.y + window.height - display.y - display.height).abs() < EDGE_SLACK
+        && top > -EDGE_SLACK
+        && top < strip.max(EDGE_SLACK)
+}
+
+/// The window's centre is on `display`.
+fn is_on(window: Rect, display: Rect) -> bool {
+    let (x, y) = (
+        window.x + window.width / 2.0,
+        window.y + window.height / 2.0,
+    );
+    x >= display.x
+        && x < display.x + display.width
+        && y >= display.y
+        && y < display.y + display.height
+}
+
+/// Whether the app in front (`front_app`, a process id) is fullscreen on one of `displays`:
+/// a film, a game, slides, or any app in a fullscreen Space. `windows` is everything on screen,
+/// the desktop's own windows included.
+///
+/// It is so when one of the app's ordinary, visible windows covers a display. On a display with
+/// a notch a fullscreen window stays below the notch, and then measures exactly like a window
+/// that was merely made as large as the desktop allows; what tells them apart is the Space. A
+/// fullscreen Space holds nothing but the one app: no other app's windows, and no desktop
+/// behind it.
+///
+/// Only the app in front counts. Other apps keep windows of the size of the screen open without
+/// being fullscreen in any sense the user would recognise (a dimming utility's veil did, and
+/// held every reminder back for as long as it ran).
+pub fn fullscreen_in_front(displays: &[Rect], windows: &[ScreenWindow], front_app: i64) -> bool {
+    displays.iter().any(|&display| {
+        let mut seen = windows.iter().filter(|w| {
+            w.layer == NORMAL_LAYER && w.alpha >= VISIBLE_ALPHA && is_on(w.rect, display)
+        });
+        let front = |w: &ScreenWindow| w.owner == front_app;
+        let helper = |w: &ScreenWindow| w.rect.width < HELPER_SIZE || w.rect.height < HELPER_SIZE;
+        if seen
+            .clone()
+            .any(|w| front(w) && fills(w.rect, display, 0.0))
+        {
+            return true;
+        }
+        let below_the_notch = seen
+            .clone()
+            .any(|w| front(w) && fills(w.rect, display, NOTCH_STRIP));
+        let alone = seen.all(|w| front(w) || helper(w));
+        let desktop_behind = windows
+            .iter()
+            .any(|w| w.layer == DESKTOP_ICON_LAYER && fills(w.rect, display, 0.0));
+        below_the_notch && alone && !desktop_behind
+    })
+}

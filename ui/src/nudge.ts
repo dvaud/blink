@@ -8,6 +8,10 @@
 // of this one and this light fades out under the closing lid. And the minimal reminders, breaks
 // included: a hairline on the screen edges, which covers nothing and takes no click, so they need
 // no window of their own.
+//
+// The window lives as long as the app, and the minimal reminders have nothing else to draw them.
+// So the page tells the app when it has loaded and answers its pings (`surfaceAlive`): the app
+// replaces an overlay that stays silent. And what it plays always ends, seen or not (`animate`).
 
 import { log } from "./lib/log";
 import "./styles/overlay.css";
@@ -16,10 +20,17 @@ import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } 
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
-import { api, onBlinkEvent, type BreakKind, type SurfaceInfo } from "./lib/api";
+import { api, onBlinkEvent, onPing, type BreakKind, type SurfaceInfo } from "./lib/api";
 
 /** Let go of a warning or a minimal break whose end never arrived this long after it was due. */
 const END_GRACE_MS = 3000;
+/**
+ * A nudge whose first frame comes this late is dropped: the screen was off or the window could
+ * not be seen when it was due, and a nudge out of nowhere minutes later helps nobody.
+ */
+const NUDGE_TOO_LATE_MS = 10_000;
+/** Fewer frames per second than this, and the log says the overlay was probably not on screen. */
+const FEW_FRAMES_PER_SEC = 10;
 /**
  * Once a minimal break has arrived, what moves in it moves slowly: draw it this often. It may run
  * for minutes over a film or a game, and should cost them next to nothing.
@@ -59,6 +70,8 @@ interface Rest {
   endsAt: number;
   /** When it began to leave (it ended, or was skipped or snoozed); `null` while it runs. */
   leavingAt: number | null;
+  /** Frames on screen so far, for the log. */
+  frames: number;
 }
 
 let nudge: Nudge | null = null;
@@ -91,7 +104,18 @@ function report(played: Nudge) {
   const late = (played.shownAt ?? played.lastFrameAt) - played.startedAt;
   const fps = Math.round((frames - FRAMES_BEFORE_PLAYING) / (durationMs / 1000));
   const form = played.minimal ? "minimal nudge" : "nudge";
-  log.info(`${form} played ${late} ms after it was due: ${frames} frames (${fps} per second), longest gap ${longestGapMs} ms`);
+  const line = `${form} played ${late} ms after it was due: ${frames} frames (${fps} per second), longest gap ${longestGapMs} ms`;
+  if (fps < FEW_FRAMES_PER_SEC) log.warn(`${line}; the overlay was probably not on screen`);
+  else log.info(line);
+}
+
+/** That a minimal break played, for Blink.log: nothing else says that it was on screen. */
+function reportRest(played: Rest, now: number) {
+  const secs = Math.round((now - played.startedAt) / 1000);
+  const line = `minimal ${played.kind === "long" ? "long" : "eye"} break played for ${secs} s: ${played.frames} frames`;
+  // A window that gets no animation frames is still drawn about once a second (`animate`).
+  if (played.frames < secs * FEW_FRAMES_PER_SEC) log.warn(`${line}; the overlay was probably not on screen`);
+  else log.info(line);
 }
 
 interface Shown {
@@ -122,8 +146,10 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
       rest.kind,
       reduced,
     );
-    if (frame.done) rest = null;
-    else return { frame, label: 0, since: rest.startedAt };
+    if (frame.done) {
+      reportRest(rest, now);
+      rest = null;
+    } else return { frame, label: 0, since: rest.startedAt };
   }
   let light: { frame: Frame; since: number } | null = null;
   if (warning) {
@@ -146,6 +172,10 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
       if (!info?.primary) frame.u.leak = 0;
       light = { frame, since: warning.startedAt };
     }
+  }
+  if (nudge && onScreen && nudge.shownAt === null && now - nudge.startedAt > NUDGE_TOO_LATE_MS) {
+    log.warn(`nudge dropped: its first frame came ${now - nudge.startedAt} ms after it was due`);
+    nudge = null;
   }
   if (nudge) {
     const ms = onScreen ? nudgeTime(nudge, now) : 0;
@@ -171,13 +201,17 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
 }
 
 function draw(now: number, onScreen = true): boolean {
+  if (rest && onScreen) rest.frames += 1;
   // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
   const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
   if (calm && onScreen && now - drawnAt < CALM_FRAME_MS) return true;
   drawnAt = now;
   const state = frameAt(now, onScreen);
   const frame = state?.frame ?? { u: OFF, fade: 1, still: false };
-  layer.render(frame, state ? now - state.since : 0);
+  // A GPU context lost while something plays (it happens over minutes of a minimal break): the
+  // plain glow takes over until the next reminder gets a fresh canvas.
+  const drawn = layer.render(frame, state ? now - state.since : 0);
+  if (state && onScreen) document.body.classList.toggle("no-webgl", !drawn);
   label.style.opacity = String(state?.label ?? 0);
   // Without WebGL2: a plain glow on the edges, as strong as the edge light or the hairline would be.
   const style = document.body.style;
@@ -207,8 +241,15 @@ async function play() {
       document.body.classList.toggle("no-webgl", !prepare());
       draw(Date.now(), false);
       await api.showSurface(false);
-      await animate((now) => draw(now));
-      await api.hideSurface();
+      try {
+        await animate((now) => draw(now));
+      } catch (err) {
+        // Whatever went wrong drawing it, the reminder is over: the window must not stay up.
+        log.error(`drawing a reminder failed: ${err instanceof Error ? err.message : String(err)}`);
+        nudge = warning = rest = null;
+      } finally {
+        await api.hideSurface();
+      }
     }
   } finally {
     running = false;
@@ -223,9 +264,9 @@ function startWarning(next: Omit<Warning, "ended">) {
   void play();
 }
 
-function startRest(next: Omit<Rest, "leavingAt">) {
+function startRest(next: Pick<Rest, "kind" | "startedAt" | "endsAt">) {
   if (rest?.startedAt === next.startedAt) return;
-  rest = { ...next, leavingAt: null };
+  rest = { kind: next.kind, startedAt: next.startedAt, endsAt: next.endsAt, leavingAt: null, frames: 0 };
   // The break takes the overlay over: a nudge, or the last of a withdrawn warning's light, goes.
   nudge = warning = null;
   if (running) prepare();
@@ -254,9 +295,17 @@ async function init() {
     if (event.type === "breakStarted" && event.minimal) startRest(event);
     if (event.type === "breakEnded") endRest();
   });
-  const phase = await api.currentPhase();
-  if (phase?.phase === "warning") startWarning(phase);
-  if (phase?.phase === "break" && phase.minimal) startRest(phase);
+  await onPing(() => void api.surfaceAlive().catch(() => {}));
+  try {
+    const phase = await api.currentPhase();
+    if (phase?.phase === "warning") startWarning(phase);
+    if (phase?.phase === "break" && phase.minimal) startRest(phase);
+  } catch (err) {
+    // Still listening for what comes next, so say so below all the same.
+    log.error(`could not ask what is running: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // Loaded and listening: a nudge that waited for this window plays now.
+  await api.surfaceAlive();
 }
 
 void init();

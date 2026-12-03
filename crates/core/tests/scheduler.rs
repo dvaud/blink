@@ -1,8 +1,9 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    BreakKind, CommandError, Event, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle,
-    Scheduler, Settings, Signals, Snapshot, State,
+    BreakKind, CommandError, Event, FullscreenReminders, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
+    Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler, Settings, Signals,
+    Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -268,17 +269,19 @@ fn being_busy_holds_breaks_until_free() {
     sim.run(12 * MIN, call, false);
     assert!(sim.take().is_empty());
     assert_eq!(sim.s.status().state, State::Busy);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
     sim.work(12 * MIN + SEC);
     let log = sim.take();
     assert_eq!(kinds(&log), ["warning"]);
     assert_eq!(log[0].0, 12 * MIN + TICK);
+    assert_eq!(sim.s.status().held_by, None);
 }
 
 #[test]
-fn busy_is_ignored_when_smart_pause_is_off() {
+fn a_fullscreen_app_holds_nothing_when_reminders_always_play() {
     let mut s = settings();
     s.blink.enabled = false;
-    s.smart_pause.fullscreen_enabled = false;
+    s.smart_pause.fullscreen = FullscreenReminders::Always;
     let mut sim = Sim::new(s);
     sim.run(
         10 * MIN + SEC,
@@ -888,16 +891,29 @@ fn the_wait_before_counting_as_away_is_not_screen_time() {
     assert_eq!(sim.s.status().next_break.unwrap().in_ms, 25 * MIN);
 }
 
+const IN_CALL: Signals = Signals {
+    idle_ms: 0,
+    fullscreen: false,
+    in_call: true,
+};
+
 const FULLSCREEN: Signals = Signals {
     idle_ms: 0,
     fullscreen: true,
     in_call: false,
 };
 
-/// Fullscreen apps get minimal reminders instead of none.
+/// Fullscreen apps get minimal reminders (the default).
 fn minimal_in_fullscreen() -> Settings {
     let mut s = settings();
-    s.smart_pause.fullscreen_minimal = true;
+    s.smart_pause.fullscreen = FullscreenReminders::Minimal;
+    s
+}
+
+/// Reminders never play over a fullscreen app: they wait.
+fn never_in_fullscreen() -> Settings {
+    let mut s = settings();
+    s.smart_pause.fullscreen = FullscreenReminders::Never;
     s
 }
 
@@ -948,8 +964,9 @@ fn the_full_style_is_not_minimal() {
 }
 
 #[test]
-fn a_fullscreen_app_gets_minimal_reminders_when_asked() {
-    let mut sim = Sim::new(minimal_in_fullscreen());
+fn a_fullscreen_app_gets_minimal_reminders_by_default() {
+    assert_eq!(minimal_in_fullscreen(), settings());
+    let mut sim = Sim::new(settings());
     sim.run(10 * MIN + SEC, FULLSCREEN, false);
     let log = sim.take();
     assert_eq!(kinds(&log[..9]), ["blink"; 9]);
@@ -976,13 +993,266 @@ fn without_a_fullscreen_app_the_same_settings_give_full_reminders() {
 }
 
 #[test]
-fn a_fullscreen_app_still_holds_reminders_by_default() {
-    let mut s = settings();
+fn a_fullscreen_app_holds_reminders_when_they_never_play_over_one() {
+    let mut s = never_in_fullscreen();
     s.blink.enabled = false;
     let mut sim = Sim::new(s);
     sim.run(12 * MIN, FULLSCREEN, false);
     assert!(sim.take().is_empty());
     assert_eq!(sim.s.status().state, State::Busy);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // Out of fullscreen, the overdue break is warned about at once.
+    sim.work(12 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    assert_eq!(sim.s.status().held_by, None);
+}
+
+#[test]
+fn no_hold_lasts_for_ever_reminders_come_minimised_after_two_hours() {
+    // Something keeps the microphone open all day (a headset, a dictation tool) while the user
+    // works: it is not a call, and must not silence every reminder for good.
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.long_break.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(MAX_HOLD_MS, IN_CALL, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    assert_eq!(sim.s.status().outlasted, None);
+    // Two hours on, the break that was held comes: in its minimal form, without a warning,
+    // because this may be a call after all.
+    sim.run(MAX_HOLD_MS + SEC, IN_CALL, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["break"]);
+    assert!(matches!(
+        log[0].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Call));
+    // And so do the ones after it, on time, for as long as the microphone stays open.
+    sim.run(MAX_HOLD_MS + 10 * MIN + 30 * SEC, IN_CALL, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["break-end", "break"]);
+    assert!(matches!(
+        log[1].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+    assert_eq!(sim.s.status().state, State::OnBreak);
+    // The microphone closes: reminders are full again, and a new call is held like the first.
+    sim.work(MAX_HOLD_MS + 21 * MIN);
+    let log = sim.take();
+    assert_eq!(
+        kinds(&log),
+        ["break-end", "warning", "warning-end", "break"]
+    );
+    assert!(matches!(
+        log[3].1,
+        Event::BreakStarted { minimal: false, .. }
+    ));
+    assert_eq!(sim.s.status().outlasted, None);
+    sim.work(MAX_HOLD_MS + 23 * MIN);
+    sim.take();
+    sim.run(MAX_HOLD_MS + 40 * MIN, IN_CALL, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+}
+
+#[test]
+fn a_call_that_ends_in_front_of_a_fullscreen_app_starts_that_apps_own_hold() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let both = Signals {
+        in_call: true,
+        ..FULLSCREEN
+    };
+    // A call shared from a fullscreen app, almost as long as a hold may last.
+    sim.run(MAX_HOLD_MS - MIN, both, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    // The call ends, the app stays: reminders wait for it as asked, from now.
+    sim.run(MAX_HOLD_MS + 30 * MIN, FULLSCREEN, false);
+    assert!(sim.take().is_empty());
+    let status = sim.s.status();
+    assert_eq!(
+        (status.held_by, status.outlasted),
+        (Some(Hold::Fullscreen), None)
+    );
+}
+
+#[test]
+fn a_fullscreen_app_holds_reminders_for_two_hours_at_most_too() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(MAX_HOLD_MS, FULLSCREEN, true);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    sim.run(MAX_HOLD_MS + SEC, FULLSCREEN, true);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["break"]);
+    assert!(matches!(
+        log[0].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Fullscreen));
+}
+
+#[test]
+fn time_asleep_is_no_part_of_a_hold() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(90 * MIN, IN_CALL, false);
+    // The lid closes for an hour with the call's app still open, and the call goes on after.
+    sim.now += 60 * MIN;
+    sim.run(sim.now + 60 * MIN, IN_CALL, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+}
+
+#[test]
+fn a_fullscreen_app_gets_full_reminders_when_they_always_play() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.smart_pause.fullscreen = FullscreenReminders::Always;
+    let mut sim = Sim::new(s);
+    // A film without touching anything is still screen time, so the break is due on time.
+    sim.run(10 * MIN + 11 * SEC, FULLSCREEN, true);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning", "warning-end", "break"]);
+    assert_eq!(log[0].0, 10 * MIN);
+    assert!(matches!(
+        log[2].1,
+        Event::BreakStarted { minimal: false, .. }
+    ));
+}
+
+#[test]
+fn watching_fullscreen_without_input_is_never_time_away_while_reminders_wait() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(12 * MIN, FULLSCREEN, true);
+    assert_eq!(sim.s.status().state, State::Busy);
+    // The film ends: the break that became due during it comes now.
+    sim.work(12 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+/// Ticks from `sim.now` to `until` with `signals` and no input since `since`; returns the
+/// screen time counted, less what was taken back.
+fn unattended(sim: &mut Sim, since: Millis, until: Millis, signals: Signals) -> Millis {
+    let mut screen: Millis = 0;
+    while sim.now < until {
+        sim.now += TICK;
+        let out = sim.s.tick(
+            sim.now,
+            Signals {
+                idle_ms: sim.now - since,
+                ..signals
+            },
+        );
+        screen = screen + out.active_ms - out.retracted_ms;
+        sim.log.extend(out.events.into_iter().map(|e| (sim.now, e)));
+    }
+    screen
+}
+
+#[test]
+fn an_app_left_fullscreen_stands_in_for_the_user_only_for_some_hours() {
+    for choice in [
+        FullscreenReminders::Never,
+        FullscreenReminders::Minimal,
+        FullscreenReminders::Always,
+    ] {
+        let mut s = settings();
+        s.blink.enabled = false;
+        s.smart_pause.fullscreen = choice;
+        let mut sim = Sim::new(s);
+        // Left in front all night, nothing touched.
+        let screen = unattended(&mut sim, 0, 12 * 60 * MIN, FULLSCREEN);
+        assert_eq!(sim.s.status().state, State::Idle, "{choice:?}");
+        assert_eq!(sim.s.status().held_by, None, "{choice:?}");
+        // Screen time stops with the reminders: a break (during which nothing is counted) may
+        // push the end out a little, never past the limit by more than a break.
+        assert!(
+            screen <= MAX_UNATTENDED_MS && screen > MAX_UNATTENDED_MS - 60 * MIN,
+            "{choice:?}: {screen}"
+        );
+        // Nothing plays to an empty room after it: no held break, no nudge.
+        let last = sim.take().last().map_or(0, |(at, _)| *at);
+        assert!(last < MAX_UNATTENDED_MS, "{choice:?}: {last}");
+        // Back at the keyboard, the app still fullscreen: it counts again, with fresh timers.
+        sim.run(sim.now + SEC, FULLSCREEN, false);
+        let status = sim.s.status();
+        if choice == FullscreenReminders::Never {
+            assert_eq!(status.held_by, Some(Hold::Fullscreen));
+        } else {
+            assert_eq!(status.state, State::Working, "{choice:?}");
+            assert_eq!(status.next_break.unwrap().in_ms, 10 * MIN - SEC);
+        }
+    }
+}
+
+#[test]
+fn with_pause_while_away_off_a_fullscreen_app_stands_in_for_as_long_as_it_is_there() {
+    // Who is never counted as away keeps minimal reminders over a stream however long it runs:
+    // without the fullscreen app they would become breaks that cover it.
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.smart_pause.idle_enabled = false;
+    let mut sim = Sim::new(s);
+    unattended(&mut sim, 0, MAX_UNATTENDED_MS + 30 * MIN, FULLSCREEN);
+    let log = sim.take();
+    assert!(log.iter().any(|(at, _)| *at > MAX_UNATTENDED_MS));
+    assert!(log.iter().all(|(_, e)| matches!(
+        e,
+        Event::BreakStarted { minimal: true, .. } | Event::BreakEnded { .. }
+    )));
+}
+
+#[test]
+fn a_clock_set_back_after_a_call_does_not_switch_off_being_away() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(5 * MIN, IN_CALL, true);
+    // The call is over and the clock goes back three minutes (a correction), with nobody at
+    // the keyboard. The end of the call must not stay in the future, where no time away would
+    // be counted until the clock caught up: the user is away after the usual minute.
+    sim.now -= 3 * MIN;
+    let until = sim.now + 2 * MIN;
+    unattended(&mut sim, 0, until, Signals::default());
+    assert_eq!(sim.s.status().state, State::Idle);
+}
+
+#[test]
+fn a_microphone_left_open_stands_in_for_the_user_only_for_some_hours() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    // Listening without touching anything is screen time, and reminders wait...
+    let screen = unattended(&mut sim, 0, MAX_HOLD_MS - MIN, IN_CALL);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    assert_eq!(screen, MAX_HOLD_MS - MIN);
+    assert!(sim.take().is_empty());
+    // ...for two hours; then they play minimised, as long as somebody may be there.
+    unattended(&mut sim, 0, MAX_UNATTENDED_MS - MIN, IN_CALL);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Call));
+    let log = sim.take();
+    assert!(!log.is_empty());
+    assert!(log.iter().all(|(_, e)| matches!(
+        e,
+        Event::BreakStarted { minimal: true, .. } | Event::BreakEnded { .. }
+    )));
+    // After four hours without any input nobody is: away, and nothing plays to the empty room.
+    unattended(&mut sim, 0, MAX_UNATTENDED_MS + MIN, IN_CALL);
+    sim.take();
+    unattended(&mut sim, 0, 12 * 60 * MIN, IN_CALL);
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Idle);
+    assert_eq!((status.held_by, status.outlasted), (None, None));
+    assert!(sim.take().is_empty());
 }
 
 #[test]
@@ -1088,4 +1358,131 @@ fn a_minimal_break_can_be_skipped_and_snoozed_unless_strict() {
     let mut sim = Sim::new(s);
     sim.work(10 * MIN + SEC);
     assert_eq!(sim.s.skip(sim.now), Err(CommandError::Strict));
+}
+
+#[test]
+fn sleeping_through_a_break_also_rests_the_timers_it_does_not_cover() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.pre_break_warning_secs = 0;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    // The lid is closed during the eye break and opened the next morning.
+    sim.now += 8 * 60 * MIN;
+    let events = sim.s.tick(sim.now, Signals::default()).events;
+    assert_eq!(
+        events,
+        [Event::BreakEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Completed
+        }]
+    );
+    // The long break's timer starts over too: it is a full interval away again.
+    sim.s.set_settings({
+        let mut s = sim.s.settings().clone();
+        s.short_break.enabled = false;
+        s
+    });
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, 30 * MIN);
+}
+
+#[test]
+fn a_clock_set_back_ends_the_running_break_instead_of_stretching_it() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.pre_break_warning_secs = 0;
+    let mut sim = Sim::new(s);
+    let start = 100 * 60 * MIN;
+    sim.now = start;
+    sim.s = Scheduler::new(sim.s.settings().clone());
+    sim.s.tick(start, Signals::default());
+    sim.work(start + 10 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    // An hour back: the break would otherwise stay up for an hour and twenty seconds.
+    sim.now -= 60 * MIN;
+    let events = sim.s.tick(sim.now, Signals::default()).events;
+    assert_eq!(
+        events,
+        [Event::BreakEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Completed
+        }]
+    );
+    assert_eq!(sim.s.status().state, State::Working);
+    // Time goes on from the new clock.
+    sim.work(sim.now + 10 * MIN);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+}
+
+#[test]
+fn a_clock_set_back_restarts_the_warning_with_fresh_times() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    let start = 100 * 60 * MIN;
+    sim.now = start;
+    sim.s = Scheduler::new(s);
+    sim.s.tick(start, Signals::default());
+    sim.work(start + 10 * MIN + 2 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    sim.now -= 60 * MIN;
+    let back = sim.now;
+    sim.work(back + SEC);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end", "warning"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }
+    ));
+    assert!(
+        matches!(log[1].1, Event::WarningStarted { started_at, ends_at, .. } if started_at == back + 2 * TICK && ends_at == started_at + 10 * SEC)
+    );
+}
+
+#[test]
+fn a_break_taken_by_hand_starts_a_running_minimal_break_over() {
+    let mut s = settings();
+    s.style = ReminderStyle::Minimal;
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    sim.work(10 * MIN + 5 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    let events = ok(sim.s.take_break(BreakKind::Long, sim.now));
+    assert_eq!(
+        events[0],
+        Event::BreakEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Cancelled
+        }
+    );
+    assert!(
+        matches!(events[1], Event::BreakStarted { kind: BreakKind::Long, started_at, minimal: true, .. } if started_at == sim.now)
+    );
+    assert_eq!(events.len(), 2);
+    // An eye break asked for during a minimal long break ends the long break for good: it must
+    // not start again the moment the eye break is over.
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    sim.take();
+    let until = sim.now + 5 * MIN;
+    sim.work(until);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert_eq!(sim.s.status().state, State::Working);
+    // A break that covers the screen, or a strict one, is left alone.
+    let mut sim = Sim::new(settings());
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    assert_eq!(
+        sim.s.take_break(BreakKind::Short, sim.now),
+        Err(CommandError::AlreadyOnBreak)
+    );
+    s.strict_mode = true;
+    let mut sim = Sim::new(s);
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    assert_eq!(
+        sim.s.take_break(BreakKind::Long, sim.now),
+        Err(CommandError::AlreadyOnBreak)
+    );
 }

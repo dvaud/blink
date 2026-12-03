@@ -3,7 +3,9 @@
 
 export type Settings = { version: number, 
 /**
- * How the reminders look: in full, or as their minimal forms.
+ * How the reminders look everywhere: in full (the default), or always as their minimal
+ * forms. An advanced setting: what happens over a fullscreen app is
+ * [`SmartPause::fullscreen`].
  */
 style: ReminderStyle, 
 /**
@@ -45,6 +47,8 @@ autoUpdate: boolean, };
 
 export type ReminderStyle = "full" | "minimal";
 
+export type FullscreenReminders = "never" | "minimal" | "always";
+
 export type ReminderSettings = { enabled: boolean, 
 /**
  * Seconds of active use between reminders.
@@ -65,15 +69,9 @@ idleEnabled: boolean,
  */
 idleThresholdSecs: number, 
 /**
- * Treat a fullscreen app (video, game, presentation) in front specially: hold reminders
- * while it is there, or show them in their minimal form (`fullscreen_minimal`).
+ * What reminders do while a fullscreen app (video, game, presentation) is in front.
  */
-fullscreenEnabled: boolean, 
-/**
- * While a fullscreen app is in front, show the reminders in their minimal form instead of
- * holding them. Has no effect unless `fullscreen_enabled` is on.
- */
-fullscreenMinimal: boolean, 
+fullscreen: FullscreenReminders, 
 /**
  * Hold reminders while the microphone is in use (calls, meetings).
  */
@@ -124,11 +122,22 @@ export type Outcome = "completed" | "started" | "skipped" | "snoozed" | "cancell
 
 export type Status = { state: State, 
 /**
+ * What holds the reminders back; set while the state is `busy`.
+ */
+heldBy: Hold | null, 
+/**
+ * What held the reminders back for so long ([`MAX_HOLD_MS`]) that they now play anyway, in
+ * their minimal form, until it is gone.
+ */
+outlasted: Hold | null, 
+/**
  * Set while paused; `None` with state `paused` means paused until resumed.
  */
 pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | null, nextBlinkInMs: number | null, };
 
 export type State = "working" | "idle" | "busy" | "paused" | "warning" | "onBreak";
+
+export type Hold = "fullscreen" | "call";
 
 export type CurrentPhase = { phase: PhaseKind, kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, 
 /**

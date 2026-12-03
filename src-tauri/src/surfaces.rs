@@ -11,6 +11,11 @@
 //!
 //! Every overlay learns about its monitor through `surface_info`. The geometry itself is computed
 //! in `blink_core::layout`.
+//!
+//! The nudge overlays live for as long as the app does, hidden most of the time, and the minimal
+//! reminders are drawn by nothing else. So they are checked whenever they have something to
+//! draw (`engine::watch_overlays`): each page says when it has loaded and answers a ping
+//! (`surface_alive`), and overlays that stay silent are built again.
 
 use crate::{engine, platform, shortcuts};
 use blink_core::PhaseKind;
@@ -18,8 +23,10 @@ use blink_core::layout::{self, Display, Rect, SurfaceInfo};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
-use tauri::{AppHandle, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::time::{Duration, Instant};
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 #[derive(Default)]
 pub struct Surfaces {
@@ -27,13 +34,24 @@ pub struct Surfaces {
     /// The displays the nudge overlays were built for.
     nudge_layout: Mutex<Vec<Display>>,
     generation: AtomicU32,
+    /// When each nudge overlay's page last said it is loaded and listening.
+    alive: Mutex<HashMap<String, Instant>>,
+    /// Held while the overlays are being checked, so two checks don't both rebuild them.
+    checking: Mutex<()>,
 }
 
 impl Surfaces {
     fn info(&self) -> MutexGuard<'_, HashMap<String, SurfaceInfo>> {
         self.info.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    fn alive(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+        self.alive.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
+
+/// The event the nudge overlays answer with `surface_alive`.
+const PING: &str = "blink://ping";
 
 const NUDGE: &str = "nudge-";
 const BREAK: &str = "break-";
@@ -139,7 +157,10 @@ fn close_all(app: &AppHandle, prefix: &str) {
     let surfaces = app.state::<Surfaces>();
     for window in windows_with(app, prefix) {
         surfaces.info().remove(window.label());
-        if let Err(err) = window.close() {
+        surfaces.alive().remove(window.label());
+        // Not `close`: that asks the page first, and a page that hangs (the reason overlays
+        // are replaced) would keep its window, and its place in the list, for good.
+        if let Err(err) = window.destroy() {
             log::warn!("could not close {}: {err}", window.label());
         }
     }
@@ -206,16 +227,33 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     }
 }
 
-/// Makes sure there is a hidden nudge overlay on every display. Returns true when the overlays
-/// had to be (re)created, i.e. their pages are still loading.
+/// Makes sure there is a hidden nudge overlay on every display. Returns true when their pages
+/// may not be listening yet: the overlays had to be (re)created, or one made earlier (at startup,
+/// say, a moment before a nudge that was already due) has not said that it has loaded.
 pub fn ensure_nudges(app: &AppHandle) -> bool {
+    if build_nudges(app, false) {
+        return true;
+    }
+    let surfaces = app.state::<Surfaces>();
+    let alive = surfaces.alive();
+    windows_with(app, NUDGE)
+        .iter()
+        .any(|w| !alive.contains_key(w.label()))
+}
+
+/// Replaces the nudge overlays with new ones: their pages stopped answering.
+pub fn rebuild_nudges(app: &AppHandle) {
+    build_nudges(app, true);
+}
+
+fn build_nudges(app: &AppHandle, anyway: bool) -> bool {
     let displays = displays(app);
     let surfaces = app.state::<Surfaces>();
     let mut layout = surfaces
         .nudge_layout
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if *layout == displays && windows_with(app, NUDGE).len() == displays.len() {
+    if !anyway && *layout == displays && windows_with(app, NUDGE).len() == displays.len() {
         return false;
     }
     log::info!("building nudge overlays for {} display(s)", displays.len());
@@ -223,6 +261,62 @@ pub fn ensure_nudges(app: &AppHandle) -> bool {
     create_overlays(app, NUDGE, "nudge.html", true, &displays);
     *layout = displays;
     true
+}
+
+/// A nudge overlay's page is loaded and listening (it says so when it starts, and when pinged).
+pub fn mark_alive(app: &AppHandle, label: &str) {
+    if label.starts_with(NUDGE) {
+        let surfaces = app.state::<Surfaces>();
+        surfaces.alive().insert(label.to_owned(), Instant::now());
+    }
+}
+
+/// Asks every nudge overlay to say that it is listening.
+pub fn ping_nudges(app: &AppHandle) {
+    if let Err(err) = app.emit(PING, ()) {
+        log::warn!("could not ping the overlays: {err}");
+    }
+}
+
+/// Waits up to `patience` for every nudge overlay to have said it is alive since `since`.
+/// False when one stayed silent, or when a display has no overlay at all (its window could not
+/// be created): nothing would draw the reminder there. With no display there is nothing to wait
+/// for.
+pub fn nudges_alive(app: &AppHandle, since: Instant, patience: Duration) -> bool {
+    let surfaces = app.state::<Surfaces>();
+    let deadline = Instant::now() + patience;
+    loop {
+        let wanted = surfaces
+            .nudge_layout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        let overlays = windows_with(app, NUDGE);
+        let missing = wanted.saturating_sub(overlays.len());
+        let silent = {
+            let alive = surfaces.alive();
+            overlays
+                .iter()
+                .filter(|w| alive.get(w.label()).is_none_or(|at| *at < since))
+                .count()
+        };
+        if silent + missing == 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            log::warn!("{silent} light overlay(s) did not answer, {missing} missing");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Runs `check` with no other overlay check running: a second one waits for the first, and then
+/// finds the overlays already mended.
+pub fn checking<T>(app: &AppHandle, check: impl FnOnce() -> T) -> T {
+    let surfaces = app.state::<Surfaces>();
+    let _guard = surfaces.checking.lock().unwrap_or_else(|e| e.into_inner());
+    check()
 }
 
 /// Creates the break screens (hidden) unless they already exist.

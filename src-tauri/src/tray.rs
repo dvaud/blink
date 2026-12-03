@@ -2,7 +2,7 @@
 //! also shown as text next to the icon.
 
 use crate::{engine, surfaces, updater};
-use blink_core::{BreakKind, Millis, State, Status, UpdateStatus};
+use blink_core::{BreakKind, Hold, Millis, State, Status, UpdateStatus};
 use std::sync::Mutex;
 use tauri::{
     AppHandle, Manager, Wry,
@@ -175,9 +175,15 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
             None => ("Breaks are off".into(), String::new()),
         },
         State::Idle => ("Paused while you're away".into(), String::new()),
+        // Say what holds them: reminders that silently never come look like a broken app.
         State::Busy => (
-            "Holding reminders (fullscreen or call)".into(),
-            String::new(),
+            match status.held_by {
+                Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is in front",
+                Some(Hold::Call) => "Holding reminders: the microphone is in use",
+                None => "Holding reminders",
+            }
+            .into(),
+            "On hold".into(),
         ),
         State::Paused => match status.paused_until {
             Some(until) => (

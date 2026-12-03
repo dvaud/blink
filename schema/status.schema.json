@@ -13,6 +13,17 @@
         }
       ]
     },
+    "heldBy": {
+      "description": "What holds the reminders back; set while the state is `busy`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Hold"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "nextBlinkInMs": {
       "type": [
         "integer",
@@ -25,6 +36,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/Upcoming"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outlasted": {
+      "description": "What held the reminders back for so long ([`MAX_HOLD_MS`]) that they now play anyway, in\ntheir minimal form, until it is gone.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Hold"
         },
         {
           "type": "null"
@@ -90,6 +112,21 @@
         "endsAt",
         "strict",
         "minimal"
+      ]
+    },
+    "Hold": {
+      "description": "Why reminders are being held back.",
+      "oneOf": [
+        {
+          "description": "A fullscreen app is in front, and reminders never play over one.",
+          "type": "string",
+          "const": "fullscreen"
+        },
+        {
+          "description": "The microphone is in use.",
+          "type": "string",
+          "const": "call"
+        }
       ]
     },
     "PhaseKind": {

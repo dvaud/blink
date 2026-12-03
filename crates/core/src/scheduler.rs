@@ -15,15 +15,19 @@
 //! (a warning already showing is withdrawn) and fire once the user is free again. A busy user is
 //! never counted as away: watching a video or listening in a call without touching the keyboard is
 //! still screen time, and time away counts from the last input or the end of the call, whichever
-//! is later. The wait before the user counts as away (the idle threshold) is screen time only
-//! until then: once the user turns out to be away, it is taken back from the timers and the stats.
+//! is later. That holds for a few hours at most ([`MAX_UNATTENDED_MS`]): an app left fullscreen
+//! overnight, or a microphone that never closes, is not a person at the screen. The wait before
+//! the user counts as away (the idle threshold) is screen time only until then: once the user
+//! turns out to be away, it is taken back from the timers and the stats.
 //!
-//! Reminders also have a minimal form, which covers nothing and takes no click: a nudge or break
-//! is marked `minimal` when the user chose that style, or when a fullscreen app is in front and
-//! the user chose minimal reminders over holding them there. A minimal break starts without a
-//! warning, because it closes nothing.
+//! What a fullscreen app does to reminders is the user's choice
+//! ([`FullscreenReminders`]): they wait, they play in their minimal form (the default), or they
+//! play as anywhere else. The minimal form covers nothing and takes no click: a nudge or break is
+//! marked `minimal` when a fullscreen app is in front and gets minimal reminders, or when the
+//! user chose that style for everything. A minimal break starts without a warning, because it
+//! closes nothing.
 
-use crate::settings::{ReminderSettings, ReminderStyle, Settings};
+use crate::settings::{FullscreenReminders, ReminderSettings, ReminderStyle, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -36,6 +40,19 @@ pub type Millis = u64;
 /// A jump between ticks larger than this means the computer slept or the process was suspended.
 /// The gap is treated as time away instead of active time.
 pub const MAX_TICK_GAP_MS: Millis = 15_000;
+
+/// A fullscreen app or a call stands in for input (the user is watching or talking) for at most
+/// this long without any. Longer than a film; after it the user counts as away like anyone who
+/// touches nothing, so a forgotten fullscreen app or an open microphone can't keep the timers and
+/// the screen-time stats running all night.
+pub const MAX_UNATTENDED_MS: Millis = 4 * 60 * 60 * 1000;
+
+/// Reminders are held for at most this long at a stretch. A call or a film is over by then; what
+/// still holds them is more likely something that only looks like one (an app that never closes
+/// the microphone, a window mistaken for a fullscreen app), and it must not silence Blink for
+/// good. From then on reminders play in their minimal form, which disturbs neither, until what
+/// held them is gone.
+pub const MAX_HOLD_MS: Millis = 2 * 60 * 60 * 1000;
 
 /// Blink nudges are held back when a break is due within this margin, so the two don't collide.
 const BLINK_BREAK_MARGIN_MS: Millis = 30_000;
@@ -140,6 +157,16 @@ pub enum State {
     OnBreak,
 }
 
+/// Why reminders are being held back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Hold {
+    /// A fullscreen app is in front, and reminders never play over one.
+    Fullscreen,
+    /// The microphone is in use.
+    Call,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PhaseKind {
@@ -172,6 +199,11 @@ pub struct Upcoming {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: State,
+    /// What holds the reminders back; set while the state is `busy`.
+    pub held_by: Option<Hold>,
+    /// What held the reminders back for so long ([`MAX_HOLD_MS`]) that they now play anyway, in
+    /// their minimal form, until it is gone.
+    pub outlasted: Option<Hold>,
     /// Set while paused; `None` with state `paused` means paused until resumed.
     pub paused_until: Option<Millis>,
     pub current: Option<CurrentPhase>,
@@ -268,8 +300,16 @@ pub struct Scheduler {
     /// Active time counted since the user last showed up (input, or being busy). It is taken
     /// back if they turn out to be away.
     unconfirmed: Millis,
-    /// A fullscreen app was in front on the last tick.
+    /// A fullscreen app was in front on the last tick (and the user still counted as there).
     fullscreen: bool,
+    /// What held the reminders back on the last tick, if anything.
+    held_by: Option<Hold>,
+    /// What would hold the reminders back, had it not done so for [`MAX_HOLD_MS`] already.
+    outlasted: Option<Hold>,
+    /// Since when reminders have had that one reason to wait, without a break in it.
+    held_since: Option<Millis>,
+    /// The reason reminders had to wait on the last tick, held or outlasted.
+    hold_reason: Option<Hold>,
 }
 
 impl Scheduler {
@@ -284,6 +324,10 @@ impl Scheduler {
             busy_at: None,
             unconfirmed: 0,
             fullscreen: false,
+            held_by: None,
+            outlasted: None,
+            held_since: None,
+            hold_reason: None,
         }
     }
 
@@ -339,6 +383,11 @@ impl Scheduler {
     pub fn tick(&mut self, now: Millis, signals: Signals) -> TickOutput {
         let mut out = TickOutput::default();
         let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
+        // The clock was set back: the end of a running warning or break is now further away
+        // than it was meant to be, so it is let go like after a gap.
+        let set_back = self
+            .last_tick
+            .is_some_and(|last| last.saturating_sub(now) > MAX_TICK_GAP_MS);
         self.last_tick = Some(now);
         let (mut dt, away) = if gap > MAX_TICK_GAP_MS {
             (0, gap)
@@ -354,29 +403,66 @@ impl Scheduler {
             dt = 0; // the time since the last tick was paused time
         }
 
-        self.fullscreen = signals.fullscreen;
-        // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is
-        // also so while a fullscreen app gets minimal reminders instead of none.
-        let busy = self.is_held(signals);
-        let engaged = busy || self.is_engaged(signals);
+        let smart = self.settings.smart_pause;
+        // A fullscreen app or a call says the user is there without input, but not for ever.
+        // Who switched "pause while I'm away" off is never away, though: for them it does.
+        let attended = !smart.idle_enabled || signals.idle_ms < MAX_UNATTENDED_MS;
+        let in_call = smart.calls_enabled && signals.in_call && attended;
+        self.fullscreen = signals.fullscreen && attended;
+        // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
+        // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
+        let reason = if in_call {
+            Some(Hold::Call)
+        } else if self.fullscreen && smart.fullscreen == FullscreenReminders::Never {
+            Some(Hold::Fullscreen)
+        } else {
+            None
+        };
+        // No hold lasts for ever. Time asleep is no part of it, and neither is a pause; a call
+        // that ends in front of a fullscreen app starts that app's hold, not the call's again.
+        if reason.is_none() {
+            self.held_since = None;
+        } else if reason != self.hold_reason || away > 0 || set_back || self.paused.is_some() {
+            self.held_since = Some(now);
+        }
+        self.hold_reason = reason;
+        let outlasted = self
+            .held_since
+            .is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD_MS);
+        (self.held_by, self.outlasted) = if outlasted {
+            (None, reason)
+        } else {
+            (reason, None)
+        };
+        let busy = self.held_by.is_some();
+        let engaged = self.fullscreen || in_call;
         if engaged {
             self.busy_at = Some(now);
+        } else if let Some(at) = &mut self.busy_at {
+            // A clock set back must not leave the end of the call in the future, where no time
+            // away would ever be counted until the clock caught up.
+            *at = (*at).min(now);
         }
-        // Time away counts from the last input or the end of a call, whichever is later.
-        let away_for = self.busy_at.map_or(signals.idle_ms, |at| {
-            signals.idle_ms.min(now.saturating_sub(at))
-        });
+        // Time away counts from the last input or the end of a call, whichever is later. Not so
+        // once a call or fullscreen app has stood in for the user for too long: then nobody was
+        // there, and the time away is all of the time without input.
+        let away_for = match self.busy_at {
+            Some(at) if attended => signals.idle_ms.min(now.saturating_sub(at)),
+            _ => signals.idle_ms,
+        };
 
         match self.phase {
             Phase::Break { kind, ends_at, .. } => {
                 // Being away during a break (laptop closed) still counts as resting.
-                if away > 0 || now >= ends_at {
+                if away > 0 || set_back || now >= ends_at {
                     self.finish_break(kind, Outcome::Completed, &mut out.events);
+                    // A night asleep is also time away for the timers this break doesn't cover.
+                    self.natural_break(away);
                 }
                 return out;
             }
             Phase::Warning { kind, ends_at, .. } => {
-                if away > 0 {
+                if away > 0 || set_back {
                     self.phase = Phase::Working;
                     out.events.push(Event::WarningEnded {
                         kind,
@@ -416,7 +502,6 @@ impl Scheduler {
             self.natural_break(away);
         }
 
-        let smart = self.settings.smart_pause;
         // No input during a call or a fullscreen video doesn't mean the user is away.
         let idle = !engaged && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
         self.unconfirmed = self.unconfirmed.min(away_for);
@@ -467,10 +552,26 @@ impl Scheduler {
         out
     }
 
-    /// Starts a break right away (from the tray or the warning toast).
+    /// Starts a break right away (from the tray, a shortcut or the warning toast). A minimal
+    /// break that is running starts over as the break asked for: it is only a line on the screen
+    /// edges, and whoever asks for a break by hand has probably not seen it.
     pub fn take_break(&mut self, kind: BreakKind, now: Millis) -> Result<Vec<Event>, CommandError> {
         let mut events = Vec::new();
         match self.phase {
+            Phase::Break {
+                kind: running,
+                minimal: true,
+                strict: false,
+                ..
+            } => {
+                // Like a break that is skipped, it is over: a long one must not come straight
+                // back when the eye break asked for ends.
+                self.reset_for(running);
+                events.push(Event::BreakEnded {
+                    kind: running,
+                    outcome: Outcome::Cancelled,
+                });
+            }
             Phase::Break { .. } => return Err(CommandError::AlreadyOnBreak),
             Phase::Warning { kind: warned, .. } => {
                 let outcome = if warned == kind {
@@ -641,6 +742,8 @@ impl Scheduler {
         let blink = self.settings.blink;
         Status {
             state,
+            held_by: self.held_by.filter(|_| state == State::Busy),
+            outlasted: self.outlasted,
             paused_until: self.paused.flatten(),
             current: self.current(),
             next_break: if working { self.next_break() } else { None },
@@ -651,26 +754,14 @@ impl Scheduler {
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
 
-    /// Reminders are held: a call, or a fullscreen app that doesn't get minimal reminders, for
-    /// the checks that are on.
-    fn is_held(&self, signals: Signals) -> bool {
-        let smart = self.settings.smart_pause;
-        (smart.fullscreen_enabled && !smart.fullscreen_minimal && signals.fullscreen)
-            || (smart.calls_enabled && signals.in_call)
-    }
-
-    /// A fullscreen app or a call has the user's attention, held or not: they are at the screen.
-    fn is_engaged(&self, signals: Signals) -> bool {
-        let smart = self.settings.smart_pause;
-        (smart.fullscreen_enabled && signals.fullscreen) || (smart.calls_enabled && signals.in_call)
-    }
-
-    /// Reminders that start now take their minimal form: the user's style, or a fullscreen app
-    /// in front that gets minimal reminders.
+    /// Reminders that start now take their minimal form: the user's style, a fullscreen app in
+    /// front that gets minimal reminders, or a call or fullscreen app that held them for too
+    /// long.
     fn minimal_now(&self) -> bool {
-        let smart = self.settings.smart_pause;
         self.settings.style == ReminderStyle::Minimal
-            || (smart.fullscreen_enabled && smart.fullscreen_minimal && self.fullscreen)
+            || self.outlasted.is_some()
+            || (self.settings.smart_pause.fullscreen == FullscreenReminders::Minimal
+                && self.fullscreen)
     }
 
     fn reminder(&self, kind: BreakKind) -> ReminderSettings {

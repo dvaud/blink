@@ -15,13 +15,59 @@ export const easeInOutCubic = (t: number) => {
 /** Maps `t` from the `[from, to]` window onto 0..1. */
 export const segment = (t: number, from: number, to: number) => clamp01((t - from) / (to - from));
 
-/** Runs `frame` on every animation frame until it returns false. Nothing runs while idle. */
-export function animate(frame: (now: number) => boolean): Promise<void> {
-  return new Promise((resolve) => {
+/**
+ * A page gets no animation frames while its window is not on screen (the display is asleep, the
+ * window is covered or was never shown). An animation must still come to its end then: a
+ * reminder that waits for its next frame would otherwise play whenever the window is seen
+ * again, minutes late, and block every reminder after it until then. So a frame that takes this
+ * long is run by a timer instead.
+ */
+export const STALLED_FRAME_MS = 1000;
+
+/** What `animate` needs from the page; tests pass their own. */
+export interface FrameClock {
+  now(): number;
+  requestFrame(run: () => void): number;
+  cancelFrame(id: number): void;
+  setTimer(run: () => void, ms: number): number;
+  clearTimer(id: number): void;
+}
+
+const pageClock = (): FrameClock => ({
+  now: () => Date.now(),
+  requestFrame: (run) => requestAnimationFrame(run),
+  cancelFrame: (id) => cancelAnimationFrame(id),
+  setTimer: (run, ms) => window.setTimeout(run, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
+
+/**
+ * Runs `frame` on every animation frame until it returns false; nothing runs while idle. Frames
+ * that don't come are run by a timer (`STALLED_FRAME_MS`), so it always ends. Rejects if `frame`
+ * throws.
+ */
+export function animate(frame: (now: number) => boolean, clock: FrameClock = pageClock()): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let requested = 0;
+    let timer = 0;
     const step = () => {
-      if (frame(Date.now())) requestAnimationFrame(step);
-      else resolve();
+      clock.cancelFrame(requested);
+      clock.clearTimer(timer);
+      let more: boolean;
+      try {
+        more = frame(clock.now());
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      if (!more) {
+        resolve();
+        return;
+      }
+      requested = clock.requestFrame(step);
+      timer = clock.setTimer(step, STALLED_FRAME_MS);
     };
-    requestAnimationFrame(step);
+    requested = clock.requestFrame(step);
+    timer = clock.setTimer(step, STALLED_FRAME_MS);
   });
 }

@@ -1,9 +1,9 @@
 # Blink
 
 A desktop app for Windows and macOS that reminds you to blink and rest your eyes: soft blink nudges, 20-20-20 eye
-breaks and longer breaks, which pause by themselves while you're away, in a call or watching something fullscreen.
-For those who want less, every reminder has a minimal form: only a thin line of light on the screen edges, which
-covers and stops nothing and can also play over fullscreen apps.
+breaks and longer breaks, which pause by themselves while you're away or in a call. Every reminder also has a
+minimal form: only a thin line of light on the screen edges, which covers and stops nothing. That is how
+reminders play over a fullscreen app (a film, a game, slides), and for those who want less, everywhere.
 
 This is the MVP: every core function works, with a basic but animated UI to test it.
 
@@ -19,7 +19,8 @@ This is the MVP: every core function works, with a basic but animated UI to test
   pace (4 s in, 6 s out). At the end the sky brightens for a moment and lifts.
   The break screen suggests something to do, a different tip from break to break. A break that ran its full
   length ends with a soft chime, so you can keep your eyes off the screen.
-- **Minimal reminders** (Settings → Reminders → Style, or only during fullscreen apps: see Smart pause): the
+- **Minimal reminders** (over fullscreen apps unless you choose otherwise, see "Remind on fullscreen" below;
+  everywhere with Settings → Advanced → Always minimised): the
   same reminders as nothing but a hairline of the edge light round every monitor. There is no box, word, count
   or sound: the light arrives and leaves slowly, so you can notice it and can just as well ignore it. Nothing
   is covered, nothing takes a click or the keyboard focus, and whatever is playing goes on. Each reminder
@@ -42,14 +43,24 @@ This is the MVP: every core function works, with a basic but animated UI to test
   - Timers stop while you're away (no input for 2 min). Being away longer than a break counts as that break.
     The 2 minutes of waiting don't count as screen time once you turn out to be away, so the stats and
     timers only include time you were actually there.
-  - Reminders wait while a fullscreen app is in front or the microphone is in use (calls); a warning already
-    showing is withdrawn. That time still counts as screen time, even without keyboard or mouse input, so a
-    break that came due during a call follows right after it, also when the call ends without you touching
-    anything (time away counts from the end of the call).
-  - **During fullscreen apps** you choose what happens: *Hold reminders* (the default), *Minimal reminders*
-    (they play over the film, game or slides in their minimal form, on time, and stop nothing) or *Reminders
-    as usual*. With minimal reminders, a warning that is showing when the fullscreen app comes to the front
-    turns into the minimal break, and a break keeps the form it started in. Calls still hold everything.
+  - Reminders wait while the microphone is in use (calls); a warning already showing is withdrawn. That time
+    still counts as screen time, even without keyboard or mouse input, so a break that came due during a call
+    follows right after it, also when the call ends without you touching anything (time away counts from the
+    end of the call). Can be switched off.
+  - **Remind on fullscreen** (Settings → Reminders) says what happens while the app in front is fullscreen:
+    *Never* (reminders wait until it no longer is, like in a call), *Only minimised* (the default: they play
+    over the film, game or slides in their minimal form, on time, and stop nothing) or *Always* (they play as
+    anywhere else: a break covers the film). With *Only minimised*, a warning that is showing when the
+    fullscreen app comes to the front turns into the minimal break, and a break keeps the form it started
+    in. Watching something fullscreen counts as screen time in all three, without any input.
+  - No hold lasts for ever: after 2 hours of waiting at a stretch, reminders play anyway, in their minimal
+    form, until the call or the fullscreen app is over. A call or a film has ended by then; what still holds
+    them is more likely an app that never closes the microphone, or a window mistaken for a fullscreen app,
+    and that must not silence Blink for good.
+  - A fullscreen app or an open microphone stands in for you for at most 4 hours without any input. After
+    that you count as away: a film left running overnight can't keep the timers going till morning.
+  - Whenever reminders are waiting, the tray menu and the settings window say why ("a fullscreen app is in
+    front", "the microphone is in use") and which setting decides it, and `Blink.log` records it.
   - A sleeping computer counts as time away, and so does time with Blink closed: quitting and reopening
     continues the timers and a pause where they were, and a night off starts fresh intervals.
 - **Tray / menu bar**: time to the next break (shown next to the icon on macOS); take a break now; pause for
@@ -67,8 +78,10 @@ This is the MVP: every core function works, with a basic but animated UI to test
 - **Updates**: installed copies check for a new release a minute after start and every 6 hours, download it in
   the background and verify its signature. It installs when you choose **Restart to update** (tray or settings),
   never by itself in the middle of your work. Can be switched off.
-- **Settings window**: intervals and durations, the reminder style, warning and snooze length, strict mode (no skip, snooze or pause
-  during a break), the end-of-break chime, smart pause options, shortcuts, launch at login, updates. It also shows
+- **Settings window**: intervals and durations, reminders over fullscreen apps, warning and snooze length, the
+  end-of-break chime, smart pause options, shortcuts, launch at login, updates. Under **Advanced** (closed
+  until you open it, or until one of them is on): *Always minimised* (every reminder in its minimal form, in
+  any app) and *Strict mode* (no skip, snooze or pause during a break). It also shows
   live detection values (idle seconds, fullscreen, microphone), to make testing easy, and the last 7 days: screen
   time per day, breaks taken and skipped, blink nudges.
 
@@ -155,10 +168,15 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
    "Microphone in use" turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
-7. **Fullscreen**: play a video fullscreen. "Fullscreen app" turns yes.
+7. **Fullscreen**: play a video fullscreen. "Fullscreen app" turns yes, and the status card says that
+   reminders are minimised. Leave fullscreen: it turns no within 2 s. It must stay no for a window that is
+   merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
+   a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
+   Space), also on a MacBook with a notch, and a video player's own fullscreen.
 8. macOS only: with an app in native fullscreen, trigger a nudge from the menu bar. The overlay must appear over
    the fullscreen app.
-9. Tray: pause 30 min shows "Paused for 30 min"; Resume works. Strict mode hides Skip/Snooze on the break screen.
+9. Tray: pause 30 min shows "Paused for 30 min"; Resume works. Strict mode (Settings → Advanced) hides
+   Skip/Snooze on the break screen.
 10. Launch at login: toggle on, save, log out and in.
 11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
     break continues where it was, and a pause is still on.
@@ -175,17 +193,24 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 16. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor as a still
     image; the warning pill appears without sliding; the break screen fades in with a still sky. Switched off
     again, the light moves as before.
-17. **Minimal style** (Settings → Reminders → Style: Minimal, save). Blink nudge: a thin line of light fades
+17. **Always minimised** (Settings → Advanced → Always minimised, save). Blink nudge: a thin line of light fades
     in round every monitor, its top line bows down and its bottom line rises once, and it fades; no word, no
     box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
     the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
     sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
-    break. Each should be easy to notice and easy to ignore.
-18. **Minimal reminders over fullscreen** (Style back on Full; Settings → Smart pause → During fullscreen
-    apps: Minimal reminders; eye breaks every 0.5 min). Play a video fullscreen: the breaks and nudges appear
-    over it in their minimal form, the video keeps playing and keeps the keyboard focus (space still pauses
-    it). Leave fullscreen: the next break has its warning and closes the screen again. Try a game too, in
-    borderless and in exclusive fullscreen.
+    break. Each should be easy to notice and easy to ignore. "Take an eye break" from the tray while a
+    minimal break runs starts the break over.
+18. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
+    (the default), play a video fullscreen: the breaks and nudges appear over it in their minimal form, the
+    video keeps playing and keeps the keyboard focus (space still pauses it). Leave fullscreen: the next
+    break has its warning and closes the screen again. Try a game too, in borderless and in exclusive
+    fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
+    app is in front", and the held break comes when you leave fullscreen. With *Always*: the warning and
+    the break screen come over the video.
+19. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
+    `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
+    on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
+    choice, so it becomes the new default. *Never* shows only for a file that says `"fullscreen": "never"`.
 
 ### Logs
 
@@ -194,14 +219,29 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 - **Windows**: `%LOCALAPPDATA%\com.blinkreminder.desktop\logs\Blink.log`
 - **macOS**: `~/Library/Logs/com.blinkreminder.desktop/Blink.log`
 
+When a reminder didn't come, the log says why. At the start it has the settings that decide it
+(`reminders: style …, over fullscreen apps …`). Every change of state is a line (`state: active`, `state: away,
+timers stopped`, `state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line,
+and the light overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a
+warning when it was probably not on screen. An overlay that stops answering is replaced (`a light overlay is
+not responding; building new ones`), and a panic is logged without ending the timers.
+
 ### Known limitations (MVP)
 
 - Focus behaviour of nudges and the warning pill, and macOS fullscreen-Space coverage, are implemented but have
   not been verified on real hardware yet.
-- The minimal reminders have been run in the Linux test container only, not yet over a real fullscreen video or
-  game on Windows or macOS. They use the same always-on-top, click-through windows as the blink nudge, so they
-  should appear over fullscreen video and borderless games; a game in exclusive fullscreen on Windows may not
-  show them at all.
+- The minimal reminders have played on a MacBook (its log shows them at 60 frames per second) and in the Linux
+  test container, but not yet over a real fullscreen video or game. They use the same always-on-top,
+  click-through windows as the blink nudge, so they should appear over fullscreen video and borderless games;
+  a game in exclusive fullscreen on Windows may not show them at all.
+- macOS fullscreen detection reads the window list: the app in front is fullscreen when one of its windows
+  covers a display, or covers all of it below the notch in a Space with no other app's windows and no desktop
+  behind it. The rule is tested against window lists recorded on a MacBook with a notch (a fullscreen Space,
+  maximised windows, a screen-dimming utility's veil), but has not yet run on a Mac itself; unusual setups
+  (Stage Manager, several fullscreen tiles) may be read as not fullscreen, and then reminders simply play in
+  full. Two apps side by side in one fullscreen Space are not fullscreen. The other way round: on a Mac
+  with a notch whose desktop is switched off altogether (Finder's `CreateDesktop` setting), one maximised
+  window alone on a desktop looks like a fullscreen Space, and reminders are minimised over it.
 - macOS microphone detection watches the default input device. A headset used for both input and output may count
   as "in use" while audio plays.
 - The end-of-break chime has not been heard on real hardware yet (the Linux test container has no sound
@@ -255,7 +295,9 @@ virtual display: the settings window (opened by a second launch, with a week of 
 warning and a break, then a restart that must pick up the saved timers. It checks the log for those events and
 for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
 `target/linux-smoke/`. `scripts/linux-smoke.sh minimal` plays the same session with the minimal reminder style
-(no warning, the break drawn by the light overlay) into `target/linux-smoke-minimal/`. The windows, pages, commands and events are the same code as on Windows and macOS, so it
+(no warning, the break drawn by the light overlay) into `target/linux-smoke-minimal/`.
+`scripts/linux-smoke.sh recover` is the minimal session with the pages' web processes killed after the nudge:
+the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`). The windows, pages, commands and events are the same code as on Windows and macOS, so it
 is a quick end-to-end check after changing the shell or the pages. The first run builds the image and the app
 (a few minutes); later runs take about two.
 

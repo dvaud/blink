@@ -65,8 +65,7 @@
       "$ref": "#/$defs/SmartPause",
       "default": {
         "callsEnabled": true,
-        "fullscreenEnabled": true,
-        "fullscreenMinimal": false,
+        "fullscreen": "minimal",
         "idleEnabled": true,
         "idleThresholdSecs": 120
       }
@@ -84,18 +83,38 @@
       "default": false
     },
     "style": {
-      "description": "How the reminders look: in full, or as their minimal forms.",
+      "description": "How the reminders look everywhere: in full (the default), or always as their minimal\nforms. An advanced setting: what happens over a fullscreen app is\n[`SmartPause::fullscreen`].",
       "$ref": "#/$defs/ReminderStyle",
       "default": "full"
     },
     "version": {
       "type": "integer",
       "format": "uint32",
-      "default": 1,
+      "default": 2,
       "minimum": 0
     }
   },
   "$defs": {
+    "FullscreenReminders": {
+      "description": "Whether reminders play while a fullscreen app (a film, a game, slides) is in front.",
+      "oneOf": [
+        {
+          "description": "They wait until the app is no longer fullscreen.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "They play on time in their minimal form, which covers and stops nothing.",
+          "type": "string",
+          "const": "minimal"
+        },
+        {
+          "description": "They play as they do anywhere else.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
+    },
     "ReminderSettings": {
       "type": "object",
       "properties": {
@@ -130,7 +149,7 @@
           "const": "full"
         },
         {
-          "description": "A hairline of light on the screen edges and a small sign at the top. Nothing is covered\nand nothing takes a click, so a break needs no warning.",
+          "description": "Only a hairline of light on the screen edges. Nothing is covered and nothing takes a\nclick, so a break needs no warning.",
           "type": "string",
           "const": "minimal"
         }
@@ -182,15 +201,10 @@
           "type": "boolean",
           "default": true
         },
-        "fullscreenEnabled": {
-          "description": "Treat a fullscreen app (video, game, presentation) in front specially: hold reminders\nwhile it is there, or show them in their minimal form (`fullscreen_minimal`).",
-          "type": "boolean",
-          "default": true
-        },
-        "fullscreenMinimal": {
-          "description": "While a fullscreen app is in front, show the reminders in their minimal form instead of\nholding them. Has no effect unless `fullscreen_enabled` is on.",
-          "type": "boolean",
-          "default": false
+        "fullscreen": {
+          "description": "What reminders do while a fullscreen app (video, game, presentation) is in front.",
+          "$ref": "#/$defs/FullscreenReminders",
+          "default": "minimal"
         },
         "idleEnabled": {
           "description": "Stop the timers while the user is away from the keyboard and mouse.",

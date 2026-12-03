@@ -9,7 +9,8 @@
 
 use crate::{persist, platform, surfaces, tray};
 use blink_core::{
-    AppError, CommandError, Event, Millis, Outcome, Scheduler, Signals, Stats, TickOutput,
+    AppError, CommandError, Event, Hold, Millis, Outcome, Scheduler, Signals, State, Stats, Status,
+    TickOutput,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
@@ -22,8 +23,11 @@ const TICK: Duration = Duration::from_millis(500);
 /// How often stats and timers are written to disk. A crash loses at most this much.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
 const STATS_DAYS_KEPT: usize = 400;
-/// Time for freshly created nudge overlays to load before they are told to play.
-const NUDGE_LOAD_DELAY: Duration = Duration::from_millis(1500);
+/// How long a nudge overlay may take to answer a ping. Its page only has to call back, so one
+/// that takes this long is dead or stuck.
+const OVERLAY_ANSWER: Duration = Duration::from_secs(4);
+/// How long freshly created nudge overlays may take to load.
+const OVERLAY_LOAD: Duration = Duration::from_secs(15);
 /// How long the break screens stay after a break, so their fade-out can finish.
 const BREAK_OUTRO: Duration = Duration::from_millis(1500);
 const TOAST_OUTRO: Duration = Duration::from_millis(400);
@@ -131,34 +135,85 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         .unwrap_or_else(|err| panic!("failed to start the {name} thread: {err}"));
 }
 
+/// What the log last said about the scheduler: its state, what holds the reminders back, and
+/// what held them for too long.
+type Logged = Option<(State, Option<Hold>, Option<Hold>)>;
+
+/// Writes the scheduler's state to the log when it changes. Why no reminder came is the first
+/// thing to find out from a tester's Blink.log, and "reminders were held because a fullscreen
+/// app was in front" is the usual answer.
+fn log_state(logged: &mut Logged, status: &Status) {
+    let (state, held_by, outlasted) = (status.state, status.held_by, status.outlasted);
+    if *logged == Some((state, held_by, outlasted)) {
+        return;
+    }
+    let before = logged.replace((state, held_by, outlasted));
+    if outlasted.is_some() && before.is_none_or(|(_, _, already)| already != outlasted) {
+        log::warn!(
+            "reminders were held for two hours ({}); they play minimised until that ends",
+            match outlasted {
+                Some(Hold::Call) => "the microphone is in use",
+                _ => "a fullscreen app is in front",
+            }
+        );
+    }
+    if before.is_some_and(|(s, h, _)| (s, h) == (state, held_by)) {
+        return;
+    }
+    match (state, held_by) {
+        (State::Busy, Some(Hold::Fullscreen)) => {
+            log::info!("state: holding reminders, a fullscreen app is in front");
+        }
+        (State::Busy, Some(Hold::Call)) => {
+            log::info!("state: holding reminders, the microphone is in use");
+        }
+        (State::Idle, _) => log::info!("state: away, timers stopped"),
+        (State::Working, _) => log::info!("state: active"),
+        (state, _) => log::info!("state: {state:?}"),
+    }
+}
+
+/// Runs one step of a loop that must outlive anything going wrong in it. A panic (it is logged,
+/// see `lib::log_panics`) ends this step only: without this, one bad tick would end the thread,
+/// and Blink would sit in the tray for good without ever reminding again.
+fn survive(step: impl FnOnce()) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(step));
+}
+
 fn run_ticker(app: &AppHandle) {
     let mut sampler = platform::Sampler::default();
     let mut last_save = Instant::now();
+    let mut logged: Logged = None;
     loop {
         std::thread::sleep(TICK);
-        let signals = sampler.sample();
-        {
-            let mut engine = lock(app);
-            let out = engine.scheduler.tick(now_ms(), signals);
-            engine.signals = signals;
-            engine.absorb(out);
-        }
-        // Countdowns in the tray change without events.
-        tray::refresh(app);
-        if last_save.elapsed() >= SAVE_EVERY {
-            save(app);
-            last_save = Instant::now();
-        }
+        survive(|| {
+            let signals = sampler.sample();
+            let status = {
+                let mut engine = lock(app);
+                let out = engine.scheduler.tick(now_ms(), signals);
+                engine.signals = signals;
+                engine.absorb(out);
+                engine.scheduler.status()
+            };
+            log_state(&mut logged, &status);
+            // Countdowns in the tray change without events.
+            tray::refresh(app);
+            if last_save.elapsed() >= SAVE_EVERY {
+                // Before the save: one that keeps failing is tried again in a minute, not now.
+                last_save = Instant::now();
+                save(app);
+            }
+        });
     }
 }
 
 fn run_dispatcher(app: &AppHandle, inbox: Receiver<Event>) {
     while let Ok(event) = inbox.recv() {
-        dispatch(app, event);
+        survive(|| dispatch(app, event));
         while let Ok(event) = inbox.try_recv() {
-            dispatch(app, event);
+            survive(|| dispatch(app, event));
         }
-        tray::refresh(app);
+        survive(|| tray::refresh(app));
     }
 }
 
@@ -179,34 +234,23 @@ pub fn command(
 
 /// Opens and closes windows for one event and forwards it to the pages.
 fn dispatch(app: &AppHandle, event: Event) {
-    log::debug!("event: {event:?}");
+    log::info!("event: {event:?}");
+    // The overlays count as built from here, so one that loads at once is not missed.
+    let asked = Instant::now();
     match &event {
-        Event::BlinkNudge {
-            duration_ms,
-            minimal,
-            ..
-        } => {
-            if surfaces::ensure_nudges(app) {
-                // New overlays are still loading: replay the nudge once they can hear it.
-                let (app, duration_ms, minimal) = (app.clone(), *duration_ms, *minimal);
-                std::thread::spawn(move || {
-                    std::thread::sleep(NUDGE_LOAD_DELAY);
-                    emit(
-                        &app,
-                        &Event::BlinkNudge {
-                            started_at: now_ms(),
-                            duration_ms,
-                            minimal,
-                        },
-                    );
-                });
+        Event::BlinkNudge { .. } => {
+            let loading = surfaces::ensure_nudges(app);
+            watch_overlays(app, asked, loading, Some(event.clone()));
+            if loading {
+                // The overlays are still loading: the nudge plays once they can hear it.
                 return;
             }
         }
         Event::WarningStarted { .. } => {
             // The nudge overlays draw the warning's light. Ones created here ask for the
             // running warning as soon as they have loaded.
-            surfaces::ensure_nudges(app);
+            let loading = surfaces::ensure_nudges(app);
+            watch_overlays(app, asked, loading, None);
             surfaces::open_toast(app);
             // Build the break screens now, hidden behind the warning, so the break starts
             // without a loading flash.
@@ -223,7 +267,8 @@ fn dispatch(app: &AppHandle, event: Event) {
             // break screens. Break screens built for a warning that was withdrawn go now.
             // Overlays created here ask for the running break as soon as they have loaded.
             surfaces::close_breaks(app);
-            surfaces::ensure_nudges(app);
+            let loading = surfaces::ensure_nudges(app);
+            watch_overlays(app, asked, loading, None);
         }
         Event::BreakStarted { .. } => surfaces::ensure_breaks(app),
         Event::BreakEnded { .. } => surfaces::close_breaks_later(app, BREAK_OUTRO),
@@ -231,6 +276,61 @@ fn dispatch(app: &AppHandle, event: Event) {
         Event::Paused { .. } | Event::Resumed => save_state(app),
     }
     emit(app, &event);
+}
+
+/// Makes sure the nudge overlays take up the reminder they were just sent, on a thread of its
+/// own. `loading`: their pages may not be listening yet (they were created for this reminder,
+/// since `asked`, or a moment before it), so they are given time to load. Otherwise they are
+/// pinged. Overlays that stay silent either way are built again: a page whose web process died,
+/// or that hangs, would otherwise show nothing until Blink restarts, and the minimal reminders
+/// are drawn by nothing else. Pages that load ask for a running warning or break themselves;
+/// `nudge`, which they could not hear, is played to them then.
+fn watch_overlays(app: &AppHandle, asked: Instant, loading: bool, nudge: Option<Event>) {
+    let app = app.clone();
+    let watch = move || {
+        surfaces::checking(&app, || {
+            let listening = if loading {
+                surfaces::nudges_alive(&app, asked, OVERLAY_LOAD)
+            } else {
+                let pinged = Instant::now();
+                surfaces::ping_nudges(&app);
+                surfaces::nudges_alive(&app, pinged, OVERLAY_ANSWER)
+            };
+            if listening && !loading {
+                return; // they heard the reminder when it was sent
+            }
+            if !listening {
+                log::error!("a light overlay is not responding; building new ones");
+                let rebuilt = Instant::now();
+                surfaces::rebuild_nudges(&app);
+                if !surfaces::nudges_alive(&app, rebuilt, OVERLAY_LOAD) {
+                    log::error!("the new light overlays did not load; this reminder is not shown");
+                    return;
+                }
+            }
+            if let Some(Event::BlinkNudge {
+                duration_ms,
+                minimal,
+                ..
+            }) = nudge
+            {
+                emit(
+                    &app,
+                    &Event::BlinkNudge {
+                        started_at: now_ms(),
+                        duration_ms,
+                        minimal,
+                    },
+                );
+            }
+        });
+    };
+    if let Err(err) = std::thread::Builder::new()
+        .name("blink-overlays".into())
+        .spawn(watch)
+    {
+        log::error!("could not start the overlay check: {err}");
+    }
 }
 
 fn emit(app: &AppHandle, event: &Event) {

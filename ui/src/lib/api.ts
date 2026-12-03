@@ -20,6 +20,8 @@ export type * from "./bindings";
 
 /** The Tauri event every Blink window listens on (`engine::EVENT` in Rust). */
 const EVENT = "blink://event";
+/** `surfaces::PING` in Rust. */
+const PING = "blink://ping";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -39,6 +41,8 @@ export const api = {
   /** Overlay windows only: show once the first frame is drawn. */
   showSurface: (focus: boolean) => invoke<void>("surface_show", { focus }),
   hideSurface: () => invoke<void>("surface_hide"),
+  /** Light overlays only: this page is loaded and listening (see {@link onPing}). */
+  surfaceAlive: () => invoke<void>("surface_alive"),
   /** Settings window: turns global shortcuts off while one is being recorded, and back on. */
   recordShortcut: (active: boolean) => invoke<void>("record_shortcut", { active }),
   /** Checks for an update now and downloads it; resolves with the new state. */
@@ -53,6 +57,15 @@ export const api = {
  */
 export function onBlinkEvent(handler: (event: BlinkEvent) => void): Promise<UnlistenFn> {
   return listen<BlinkEvent>(EVENT, (e) => handler(e.payload));
+}
+
+/**
+ * Light overlays only: the app asks whether this page is still listening, whenever it has
+ * something for it to draw. Answer with `api.surfaceAlive()`; overlays that stay silent are
+ * replaced.
+ */
+export function onPing(handler: () => void): Promise<UnlistenFn> {
+  return listen(PING, handler);
 }
 
 export function isAppError(err: unknown): err is AppError {
