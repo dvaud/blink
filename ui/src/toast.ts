@@ -22,7 +22,7 @@ const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>
 const pill = $("#pill");
 const name = $("#name");
 const secs = $("#secs");
-const line = $("#line");
+const ring = $<HTMLElement>("#ring");
 const error = $("#error");
 let shown: Warning | null = null;
 
@@ -38,7 +38,8 @@ function draw(warning: Warning, now: number): boolean {
   );
   pill.style.opacity = String(frame.opacity);
   pill.style.transform = `translate(-50%, ${frame.slide * -80}%)`;
-  line.style.transform = `scaleX(${frame.remaining})`;
+  // The ring's light is as long as the time left (its path is 100 long).
+  ring.style.strokeDashoffset = String(100 - 100 * frame.remaining);
   const count = String(frame.secs);
   if (secs.textContent !== count) secs.textContent = count;
   return !frame.done;
