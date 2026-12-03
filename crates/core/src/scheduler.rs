@@ -211,6 +211,23 @@ pub struct Status {
     pub next_blink_in_ms: Option<Millis>,
 }
 
+impl Status {
+    /// Whether the warning or break on now can be skipped or snoozed: there is one, and it is not
+    /// a break in strict mode (a warning can always be).
+    pub fn can_end(&self) -> bool {
+        self.current.is_some_and(|c| !Self::strict_break(c))
+    }
+
+    /// Whether a pause would be accepted: not paused already, and no break in strict mode on.
+    pub fn can_pause(&self) -> bool {
+        self.state != State::Paused && !self.current.is_some_and(Self::strict_break)
+    }
+
+    fn strict_break(current: CurrentPhase) -> bool {
+        current.strict && current.phase == PhaseKind::Break
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TickOutput {
     pub events: Vec<Event>,

@@ -7,8 +7,10 @@
 #   scripts/linux-smoke.sh minimal      # the same session with the minimal reminder style
 #   scripts/linux-smoke.sh recover      # the minimal session with the pages' web processes killed
 #                                       # half-way: the next reminder must be shown all the same
+#   scripts/linux-smoke.sh first-run    # two launches from no settings file: the first writes it
+#                                       # and opens settings, the second opens nothing
 #
-# Results go to target/linux-smoke/ (target/linux-smoke-minimal/, target/linux-smoke-recover/): a
+# Results go to target/linux-smoke/ (target/linux-smoke-minimal/, -recover/, -first-run/): a
 # screenshot and window list per step, Blink.log, stdout.
 # Linux has no idle/fullscreen/call detection, but windows, pages, commands and events are the
 # same code as on Windows and macOS. Transparent windows show black (Xvfb has no compositor).
@@ -21,8 +23,9 @@ case "$style" in
   full) out="$PWD/target/linux-smoke" ;;
   minimal) out="$PWD/target/linux-smoke-minimal" ;;
   recover) out="$PWD/target/linux-smoke-recover" ;;
+  first-run) out="$PWD/target/linux-smoke-first-run" ;;
   *)
-    echo "usage: scripts/linux-smoke.sh [minimal|recover]" >&2
+    echo "usage: scripts/linux-smoke.sh [minimal|recover|first-run]" >&2
     exit 2
     ;;
 esac

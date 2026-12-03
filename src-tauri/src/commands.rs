@@ -7,7 +7,7 @@ use crate::{engine, persist, shortcuts, surfaces, tray, updater};
 use blink_core::{
     AppError, BreakKind, CurrentPhase, Overview, Settings, SurfaceInfo, UpdateStatus,
 };
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 type CmdResult<T = ()> = Result<T, AppError>;
 
@@ -27,6 +27,9 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Sett
 
     let shortcuts_changed = settings.shortcuts != previous.shortcuts;
     if shortcuts_changed {
+        // A new shortcut ends its recording. While recording none are registered, so trying the
+        // new ones then would accept a shortcut another app holds.
+        shortcuts::set_recording(&app, false);
         let problems = shortcuts::apply(&app, &settings.shortcuts);
         if !problems.is_empty() {
             shortcuts::apply(&app, &previous.shortcuts);
@@ -92,6 +95,7 @@ pub fn get_overview(app: AppHandle) -> Overview {
         version: app.package_info().version.to_string(),
         shortcut_problems: shortcuts::problems(&app),
         update: updater::status(&app),
+        welcome: app.state::<surfaces::Welcome>().get(),
     }
 }
 

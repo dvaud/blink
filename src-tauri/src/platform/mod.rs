@@ -19,7 +19,7 @@ use other as imp;
 
 use blink_core::Signals;
 
-pub use imp::{prepare_overlay, show_without_focus};
+pub use imp::{prepare_overlay, set_above_overlays, show_without_focus};
 
 /// Samples the signals for each scheduler tick. Idle time is cheap and read every tick; the
 /// fullscreen and microphone probes are refreshed every few ticks.

@@ -3,6 +3,8 @@
 # runs one short session under Xvfb, restarts it once, and checks the log. SMOKE_STYLE is the
 # reminder style to run it with: full (the default) or minimal. "recover" is the minimal session
 # with the pages' web processes killed after the nudge: the break must be drawn all the same.
+# "first-run" starts without a settings file instead: the first launch writes it and opens the
+# settings window (the welcome), the second launch does neither.
 set -uo pipefail
 out=/out
 mode="${SMOKE_STYLE:-full}"
@@ -21,6 +23,46 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 R
 config="$XDG_CONFIG_HOME/com.blinkreminder.desktop"
 data="$XDG_DATA_HOME/com.blinkreminder.desktop"
 mkdir -p "$config" "$data"
+
+if [ "$mode" = first-run ]; then
+  Xvfb :99 -screen 0 1600x1000x24 > "$out/xvfb.log" 2>&1 &
+  export DISPLAY=:99
+  sleep 1
+  eval "$(dbus-launch --sh-syntax)"
+  launch() {
+    "$app" > "$out/stdout-$1.log" 2>&1 &
+    local pid=$!
+    sleep 8
+    import -window root "$out/$1.png" 2> /dev/null
+    xwininfo -root -tree > "$out/$1.windows.txt"
+    kill "$pid" 2> /dev/null
+    wait "$pid" 2> /dev/null
+  }
+  echo "==> first launch, no settings file"
+  launch 1-first-launch
+  cp "$config/settings.json" "$out/" 2> /dev/null
+  echo "==> second launch"
+  launch 2-second-launch
+  kill %1 2> /dev/null
+  cp "$data/logs/Blink.log" "$out/" 2> /dev/null
+  echo "==> checking"
+  failed=0
+  expect() {
+    local name="$1"
+    shift
+    if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; failed=1; fi
+  }
+  # shellcheck disable=SC2329 # called through expect
+  not() { ! "$@"; }
+  # The checks below that something is absent mean nothing without the files they look in.
+  expect "both launches logged" test -s "$out/Blink.log" -a -s "$out/stdout-1-first-launch.log" -a -s "$out/stdout-2-second-launch.log"
+  expect "no panic" not grep -q "panicked" "$out/stdout-1-first-launch.log" "$out/stdout-2-second-launch.log"
+  expect "no errors logged" not grep -q "\]\[ERROR\]" "$out/Blink.log"
+  expect "the first launch writes the settings" grep -q '"shortBreak"' "$out/settings.json"
+  expect "the first launch opens settings" grep -q '"Blink Settings"' "$out/1-first-launch.windows.txt"
+  expect "the second launch doesn't" not grep -q '"Blink Settings"' "$out/2-second-launch.windows.txt"
+  exit "$failed"
+fi
 # Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it. The minimal style
 # has no warning: its break starts at 90 s.
 cat > "$config/settings.json" <<JSON
@@ -120,6 +162,8 @@ expect() {
 # shellcheck disable=SC2329 # called through expect
 not() { ! "$@"; }
 expect "second launch exits cleanly" test "$second" -eq 0
+# The checks below that something is absent mean nothing without the files they look in.
+expect "the session and the restart logged" test -s "$log" -a -s "$out/stdout.log" -a -s "$out/stdout-restart.log"
 expect "no panic" not grep -q "panicked" "$out/stdout.log" "$out/stdout-restart.log"
 # shellcheck disable=SC2329 # called through expect
 other_errors() { grep "\]\[ERROR\]" "$log" | grep -qv "a light overlay is not responding"; }

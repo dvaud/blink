@@ -133,6 +133,22 @@ fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
 }
 
 #[test]
+fn the_menu_bar_timer_is_on_unless_turned_off() {
+    assert!(Settings::default().menu_bar_timer);
+    // Files from before the setting existed show the timer, as Blink always did.
+    assert!(
+        Settings::from_json(r#"{"strictMode": true}"#)
+            .unwrap()
+            .menu_bar_timer
+    );
+    let mut s = Settings::default();
+    s.menu_bar_timer = false;
+    let json = s.to_json();
+    assert!(json.contains("\"menuBarTimer\": false"));
+    assert_eq!(Settings::from_json(&json).unwrap(), s);
+}
+
+#[test]
 fn loading_rejects_garbage() {
     assert!(Settings::from_json("not json").is_err());
 }

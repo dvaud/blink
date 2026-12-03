@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAccelerator, keyName, recordKey, type KeyPress } from "./shortcut";
+import { formatAccelerator, keyName, recordKey, speakAccelerator, type KeyPress } from "./shortcut";
 
 const press = (code: string, mods: Partial<KeyPress> = {}, key = code): KeyPress => ({
   code,
@@ -74,5 +74,16 @@ describe("formatAccelerator", () => {
     expect(formatAccelerator("Super+Period", "windows")).toBe("Win+.");
     expect(formatAccelerator("CmdOrCtrl+Shift", "linux")).toBe("Ctrl+Shift");
     expect(formatAccelerator("", "windows")).toBe("");
+  });
+});
+
+describe("speakAccelerator", () => {
+  it("names the keys in the order they are shown", () => {
+    expect(speakAccelerator("CmdOrCtrl+Alt+Shift+B", "macos")).toBe("Option Shift Command B");
+    expect(speakAccelerator("Ctrl+CmdOrCtrl+Up", "macos")).toBe("Control Command Up Arrow");
+    expect(speakAccelerator("Super+Alt+Comma", "macos")).toBe("Option Command Comma");
+    // Shown in words already elsewhere, and read as shown.
+    expect(speakAccelerator("CmdOrCtrl+Alt+Shift+B", "windows")).toBe("Ctrl+Alt+Shift+B");
+    expect(speakAccelerator("F5", "macos")).toBe("F5");
   });
 });

@@ -43,7 +43,12 @@ shortcuts: Shortcuts,
 /**
  * Check for updates in the background and download them, ready to install on a restart.
  */
-autoUpdate: boolean, };
+autoUpdate: boolean, 
+/**
+ * macOS: show the time to the next break next to the menu bar icon. Without it the icon
+ * alone is shown, and it closes its eye while Blink is paused.
+ */
+menuBarTimer: boolean, };
 
 export type ReminderStyle = "full" | "minimal";
 
@@ -200,7 +205,12 @@ version: string,
  * Shortcuts that are set but couldn't be registered, usually because another app holds
  * them. Fields are named as in [`SettingsError`] (`shortcuts.takeBreak`).
  */
-shortcutProblems: Array<SettingsError>, update: UpdateStatus, };
+shortcutProblems: Array<SettingsError>, update: UpdateStatus, 
+/**
+ * Blink is running for the first time: the settings window, opened by itself, welcomes
+ * the user and says where Blink lives.
+ */
+welcome: boolean, };
 
 export type UpdateStatus = { "state": "unavailable" } | { "state": "idle" } | { "state": "checking" } | { "state": "upToDate", checkedAt: number, } | { "state": "downloading", version: string, 
 /**

@@ -37,11 +37,14 @@ const localDate = (date: string) => new Date(`${date}T12:00:00`);
 
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
 const FULL_DAY = new Intl.DateTimeFormat("en", { weekday: "long", day: "numeric", month: "long" });
+const DAY_OF_MONTH = new Intl.DateTimeFormat("en", { day: "numeric", month: "long" });
 
 /** `Mon`, `Tue`, … */
 export const weekday = (date: string) => WEEKDAY.format(localDate(date));
 /** `Tuesday, December 1` */
 export const fullDay = (date: string) => FULL_DAY.format(localDate(date));
+/** `December 1` */
+export const dayOfMonth = (date: string) => DAY_OF_MONTH.format(localDate(date));
 
 /** `1 break`, `3 breaks`. */
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

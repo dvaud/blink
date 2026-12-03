@@ -28,7 +28,8 @@ pub fn run() {
     log_panics();
     let builder = tauri::Builder::default();
     // macOS may end a page's web process (memory pressure, a crash). Nothing loads it again by
-    // itself, and a hidden overlay would then stay blank for good: reload it.
+    // itself, and a hidden overlay would then stay blank for good: reload it. (A reloaded
+    // settings page ends any shortcut recording it left on: `ui/src/settings/main.tsx`.)
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         log::error!("the web process of {} ended; reloading", webview.label());
@@ -36,6 +37,11 @@ pub fn run() {
             log::error!("could not reload {}: {err}", webview.label());
         }
     });
+    // The keys of a Mac app's menu while a Blink window has the keyboard: Settings (⌘,), Quit
+    // (⌘Q), Edit for the settings window's fields, and no Hide or Close Window that would reach a
+    // break screen (`tray::app_menu`).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(tray::app_menu);
     builder
         // A second launch just opens the settings of the running instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -102,6 +108,13 @@ pub fn run() {
                 std::env::consts::OS
             );
             let (settings, first_run) = persist::load_settings(&handle);
+            if first_run {
+                // Written now, so the welcome is shown once even if nothing is changed: without a
+                // file, every start would count as the first.
+                if let Err(err) = persist::save_settings(&handle, &settings) {
+                    log::warn!("could not write the first settings file: {err}");
+                }
+            }
             // What a tester's log needs first: which reminders this run can show, and when.
             log::info!(
                 "reminders: style {:?}, over fullscreen apps {:?}, held during calls {}",
@@ -124,6 +137,7 @@ pub fn run() {
             };
             let shortcuts = scheduler.settings().shortcuts.clone();
             app.manage(surfaces::Surfaces::default());
+            app.manage(surfaces::Welcome::new(first_run));
             app.manage(shortcuts::Registered::default());
             engine::start(&handle, scheduler, stats);
             updater::start(&handle);
@@ -138,7 +152,8 @@ pub fn run() {
             tray::create(&handle)?;
             surfaces::ensure_nudges(&handle);
             if first_run {
-                surfaces::open_settings(&handle);
+                let handle = handle.clone();
+                std::thread::spawn(move || surfaces::open_settings(&handle));
             }
             Ok(())
         })

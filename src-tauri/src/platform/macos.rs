@@ -15,7 +15,10 @@ use core_graphics::{
         kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
     },
 };
-use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
+use objc2_app_kit::{
+    NSNormalWindowLevel, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSWorkspace,
+};
 use std::ffi::c_void;
 use tauri::WebviewWindow;
 
@@ -213,6 +216,25 @@ pub fn prepare_overlay(window: &WebviewWindow) {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         ns.setHidesOnDeactivate(false);
+    });
+}
+
+/// Puts an ordinary window (settings) above the break screens, on the Space they cover, or back
+/// to an ordinary window. The break screens sit at the screen saver level, far above what
+/// "always on top" (the floating level) reaches.
+pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
+    with_ns_window(window, move |ns| {
+        if above {
+            ns.setLevel(NSScreenSaverWindowLevel + 1);
+            ns.setCollectionBehavior(
+                NSWindowCollectionBehavior::MoveToActiveSpace
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            );
+            ns.orderFrontRegardless();
+        } else {
+            ns.setLevel(NSNormalWindowLevel);
+            ns.setCollectionBehavior(NSWindowCollectionBehavior::Default);
+        }
     });
 }
 

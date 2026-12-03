@@ -12,14 +12,14 @@
         <h1 class="title" id="title">Eye break</h1>
         <p class="tip" id="message"></p>
       </div>
-      <div class="count" id="countdown">0:20</div>
+      <div class="count" id="countdown" role="timer">0:20</div>
       <div class="line"><i id="line"></i></div>
       <div class="actions" id="actions">
-        <button id="snooze" type="button">Snooze</button>
-        <button id="skip" type="button">Skip</button>
+        <button id="snooze" type="button" tabindex="0">Snooze</button>
+        <button id="skip" type="button" tabindex="0">Skip</button>
         <div class="cue breath" id="breath" hidden></div>
       </div>
-      <div class="error" id="error"></div>
+      <div class="error" id="error" role="alert"></div>
     </main>
     <script type="module" src="/src/break.ts"></script>
   </body>

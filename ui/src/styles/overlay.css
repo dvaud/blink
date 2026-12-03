@@ -281,3 +281,12 @@ body.break.no-webgl::before {
   background: var(--night);
   opacity: var(--light, 0);
 }
+
+/* With "Increase contrast" (macOS) or a high-contrast setting: the softer text is full strength,
+   and the glass and buttons get firmer edges. */
+@media (prefers-contrast: more) {
+  .break .tip,
+  .break .breath { opacity: 1; }
+  .glass,
+  button { border-color: rgb(255 255 255 / 0.5); }
+}

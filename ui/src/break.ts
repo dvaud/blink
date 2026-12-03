@@ -4,6 +4,8 @@
 // A break that ran its full length ends with a chime (if the setting is on), played by the
 // primary monitor's window only.
 // The suggestion under the title changes from break to break (lib/tips.ts).
+// The buttons carry an explicit tabindex: macOS's WebKit leaves buttons out of the Tab order
+// unless "Keyboard navigation" is on in System Settings, and a break screen takes the keyboard.
 
 import { log } from "./lib/log";
 import "./styles/overlay.css";
@@ -12,6 +14,7 @@ import { ROLES, TIME, applyDesign } from "./effects/design";
 import { breakFrame } from "./effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, formatDuration, onBlinkEvent, type BreakKind } from "./lib/api";
 import { tipFor } from "./lib/tips";
 
@@ -76,6 +79,13 @@ async function start(next: ActiveBreak) {
 
   document.body.dataset.kind = next.kind;
   ui.title.textContent = TITLES[next.kind];
+  // The window's title is what VoiceOver says when the break takes the focus, so it is set
+  // before the window is shown.
+  document.title = TITLES[next.kind];
+  await getCurrentWindow()
+    .setTitle(TITLES[next.kind])
+    .catch((err) => log.warn(`window title: ${errorMessage(err)}`));
+  if (my !== token) return;
   ui.message.textContent = tipFor(next.kind, next.startedAt);
   ui.actions.classList.toggle("strict", next.strict);
   ui.breath.hidden = next.kind !== "long";
@@ -114,7 +124,9 @@ async function start(next: ActiveBreak) {
   };
 
   draw(Date.now());
-  await api.showSurface(true);
+  // Only the primary display's screen takes the keyboard: with several, they would take it from
+  // one another, and Tab and VoiceOver would land on whichever came last.
+  await api.showSurface(info.primary);
   try {
     await animate(draw);
   } catch (err) {

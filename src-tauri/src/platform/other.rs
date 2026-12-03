@@ -16,6 +16,10 @@ pub fn microphone_in_use() -> bool {
 
 pub fn prepare_overlay(_window: &WebviewWindow) {}
 
+pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
+    let _ = window.set_always_on_top(above);
+}
+
 pub fn show_without_focus(window: &WebviewWindow) {
     let _ = window.show();
 }

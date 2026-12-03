@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "break",
+  "description": "A break screen names its window after the break, which is what VoiceOver reads when it takes the focus.",
+  "windows": ["break-*"],
+  "permissions": ["core:window:allow-set-title"]
+}

@@ -334,6 +334,44 @@ fn strict_mode_blocks_leaving_a_break_but_not_a_warning() {
     assert_eq!(sim.s.current().unwrap().phase, PhaseKind::Break);
 }
 
+/// The tray offers Skip, Snooze and Pause by `Status::can_end` and `can_pause`: exactly when the
+/// scheduler would accept them.
+#[test]
+fn status_says_when_a_break_can_be_ended_or_paused() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.strict_mode = true;
+    let mut sim = Sim::new(s);
+    let status = sim.s.status();
+    assert!(!status.can_end(), "nothing to end while working");
+    assert!(status.can_pause());
+
+    // A warning in strict mode can still be skipped, snoozed and paused.
+    sim.work(10 * MIN + 5 * SEC);
+    assert_eq!(sim.s.current().unwrap().phase, PhaseKind::Warning);
+    let status = sim.s.status();
+    assert!(status.can_end() && status.can_pause());
+
+    // The strict break itself can't.
+    let now = sim.now;
+    ok(sim.s.take_break(BreakKind::Short, now));
+    let status = sim.s.status();
+    assert!(!status.can_end() && !status.can_pause());
+
+    // Without strict mode it can.
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    ok(sim.s.take_break(BreakKind::Short, 0));
+    let status = sim.s.status();
+    assert!(status.can_end() && status.can_pause());
+
+    // Paused: no second pause.
+    ok(sim.s.skip(0));
+    ok(sim.s.pause(0, None));
+    assert!(!sim.s.status().can_pause());
+}
+
 #[test]
 fn skip_ends_a_break_and_restarts_its_timer() {
     let mut s = settings();

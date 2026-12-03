@@ -139,3 +139,40 @@ export function formatAccelerator(accelerator: string, platform: Platform): stri
   const names = modifiers.map((m) => (m === "CmdOrCtrl" ? "Ctrl" : m === "Super" ? (platform === "windows" ? "Win" : "Super") : m));
   return [...new Set(names)].concat(keyLabel ? [keyLabel] : []).join("+");
 }
+
+const MAC_NAMES: Record<string, string> = { CmdOrCtrl: "Command", Super: "Command", Ctrl: "Control", Alt: "Option", Shift: "Shift" };
+const KEY_NAMES: Record<string, string> = {
+  Up: "Up Arrow",
+  Down: "Down Arrow",
+  Left: "Left Arrow",
+  Right: "Right Arrow",
+  Minus: "Minus",
+  Equal: "Equals",
+  BracketLeft: "Left Bracket",
+  BracketRight: "Right Bracket",
+  Backslash: "Backslash",
+  Semicolon: "Semicolon",
+  Quote: "Quote",
+  Backquote: "Backtick",
+  Comma: "Comma",
+  Period: "Period",
+  Slash: "Slash",
+  Escape: "Escape",
+};
+
+/**
+ * A shortcut in words for screen readers, which read `⌥⇧⌘B` poorly: "Option Shift Command B" on
+ * macOS, in the order the symbols are shown. Elsewhere the shortcut is shown in words already
+ * (`Ctrl+Alt+Shift+B`), and that is what is read.
+ */
+export function speakAccelerator(accelerator: string, platform: Platform): string {
+  if (platform !== "macos") return formatAccelerator(accelerator, platform);
+  const parts = accelerator.split("+").filter((p) => p !== "");
+  const isModifier = (p: string) => (MODIFIERS as readonly string[]).includes(p);
+  const last = parts[parts.length - 1];
+  const key = last === undefined || isModifier(last) ? null : last;
+  const modifiers = [...new Set(parts.filter((p) => p !== key))];
+  modifiers.sort((a, b) => MAC_ORDER.indexOf(a) - MAC_ORDER.indexOf(b));
+  const keyName = key === null ? [] : [KEY_NAMES[key] ?? key];
+  return [...new Set(modifiers.map((m) => MAC_NAMES[m] ?? m)), ...keyName].join(" ");
+}

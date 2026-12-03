@@ -80,6 +80,11 @@ fn any_app_using(key: &RegKey, depth: u8) -> bool {
 /// Overlays are made topmost and click-through by Tauri; nothing extra is needed on Windows.
 pub fn prepare_overlay(_window: &WebviewWindow) {}
 
+/// Puts an ordinary window (settings) above the topmost break screens, or back.
+pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
+    let _ = window.set_always_on_top(above);
+}
+
 /// Shows a window on top without taking keyboard focus from the app the user is typing in.
 pub fn show_without_focus(window: &WebviewWindow) {
     match window.hwnd() {

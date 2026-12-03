@@ -63,8 +63,13 @@ This is the MVP: every core function works, with a basic but animated UI to test
     front", "the microphone is in use") and which setting decides it, and `Blink.log` records it.
   - A sleeping computer counts as time away, and so does time with Blink closed: quitting and reopening
     continues the timers and a pause where they were, and a night off starts fresh intervals.
-- **Tray / menu bar**: time to the next break (shown next to the icon on macOS); take a break now; pause for
-  30 min, 1 h or until tomorrow; resume; settings; check for updates; quit. No Dock icon on macOS.
+- **Tray / menu bar**: time to the next break (shown next to the icon on macOS, unless turned off in
+  Settings → General; the eye closes while Blink is paused); take a break now; skip or snooze the warning or
+  break that is on (not during a strict break); pause for 30 min, 1 h or until tomorrow; resume; settings;
+  check for updates; quit. On macOS Blink has no Dock icon and no menu bar of its own. While a Blink window
+  has the keyboard (settings, a break), the usual Mac keys still work: ⌘, opens settings (above the break
+  screen during a break), ⌘W closes the settings window, ⌘Q quits, and copy and paste work in its fields;
+  ⌘H and ⌘W can't put a break screen away.
 - **Global shortcuts** that work in any app, each changeable or removable in settings:
 
   | Action | Windows | macOS |
@@ -79,11 +84,16 @@ This is the MVP: every core function works, with a basic but animated UI to test
   the background and verify its signature. It installs when you choose **Restart to update** (tray or settings),
   never by itself in the middle of your work. Can be switched off.
 - **Settings window**: intervals and durations, reminders over fullscreen apps, warning and snooze length, the
-  end-of-break chime, smart pause options, shortcuts, launch at login, updates. Under **Advanced** (closed
-  until you open it, or until one of them is on): *Always minimised* (every reminder in its minimal form, in
-  any app) and *Strict mode* (no skip, snooze or pause during a break). It also shows
-  live detection values (idle seconds, fullscreen, microphone), to make testing easy, and the last 7 days: screen
-  time per day, breaks taken and skipped, blink nudges.
+  end-of-break chime, smart pause options, shortcuts, launch at login, the menu bar timer (macOS), updates.
+  Changes apply as they are made, as in macOS's own settings: a switch or a choice at once, a number when
+  it is entered (Return, Tab or clicking elsewhere); a value the app can't accept is put back and the
+  reason shown. Under **Advanced** (closed until you open it, or until one of them is on): *Always
+  minimised* (every reminder in its minimal form, in any app), *Strict mode* (no skip, snooze or pause
+  during a break) and the live detection values (idle seconds, fullscreen, microphone), to see what smart
+  pause sees. It also shows the last 7 days: screen time per day, breaks taken and skipped, blink nudges.
+  On the first run it opens by itself with a short welcome (where Blink lives, what comes next, launch at
+  login). It follows the system's light or dark appearance and "Increase contrast", zooms with ⌘/Ctrl +
+  and −, and works with VoiceOver and the keyboard alone (also without macOS's "Keyboard navigation").
 
 ## Architecture
 
@@ -114,6 +124,8 @@ design        reminders.html: the mock-up the reminders' look and motion were ag
 schema        JSON Schemas generated from the core types shared with the frontend
 scripts       check-targets.sh: lint the shell for Windows and macOS from Linux
               linux-smoke.sh: run the real app in a container and check a short session
+              settings-preview.mjs: the settings window in Chromium with a stand-in backend:
+                screenshots of its states and an accessibility audit (axe-core)
               set-version.sh, check-version.sh, ci-signing.sh: releases (see "Releases")
 ```
 
@@ -164,50 +176,62 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
    and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
    Skip. When the break starts, the edge light fades under the closing sky without a flash.
-5. **Idle**: stop touching the keyboard and mouse. The idle counter in settings climbs, and after 2 min the state
+5. **Idle**: stop touching the keyboard and mouse. The idle counter (Settings → Advanced → Detection right
+   now) climbs, and after 2 min the state
    becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
-   "Microphone in use" turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
-7. **Fullscreen**: play a video fullscreen. "Fullscreen app" turns yes, and the status card says that
+   "Microphone in use" (under Advanced) turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
+7. **Fullscreen**: play a video fullscreen. "Fullscreen app" (under Advanced) turns yes, and the status card says that
    reminders are minimised. Leave fullscreen: it turns no within 2 s. It must stay no for a window that is
    merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
    a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
    Space), also on a MacBook with a notch, and a video player's own fullscreen.
 8. macOS only: with an app in native fullscreen, trigger a nudge from the menu bar. The overlay must appear over
    the fullscreen app.
-9. Tray: pause 30 min shows "Paused for 30 min"; Resume works. Strict mode (Settings → Advanced) hides
-   Skip/Snooze on the break screen.
-10. Launch at login: toggle on, save, log out and in.
+9. Tray: pause 30 min shows "Paused for 30 min" (macOS: the menu bar eye closes); Resume works. During a
+   warning or break the menu offers "Skip this break" and "Snooze this break" under the status line. Strict
+   mode (Settings → Advanced) hides Skip/Snooze on the break screen and in the menu, and greys out the pause
+   items during a break. macOS: Settings → General → turn off the menu bar time: only the eye is left.
+10. Launch at login: switch it on (it applies at once), log out and in.
 11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
     break continues where it was, and a pause is still on.
 12. Settings: "Last 7 days" shows today's bar growing; pointing at a day shows its numbers under the chart.
-    Saving an out-of-range value (an eye break every 0.1 min) marks the field and says what is allowed.
+    Entering an out-of-range value (an eye break every 0.1 min) puts back the value in effect, marks the field
+    and says what is allowed; a switch flipped right after it still applies. A number typed and then left
+    with ⌘W (or the close button) without Return is applied before the window closes.
 13. **Shortcuts**, while another app is in front: Ctrl+Alt+Shift+B (⌥⇧⌘B) starts an eye break; during a warning
     it starts the announced break. Ctrl+Alt+Shift+P pauses ("Paused" in the tray), pressing it again resumes.
     During a break, …+S skips and …+N snoozes it (not with strict mode on).
 14. Settings → Keyboard shortcuts: click one and press new keys (the old shortcut must not fire while you do),
-    save, and try it. Backspace while recording removes it; a plain letter without Ctrl/Alt/⌘ is refused.
-15. **Updates** (needs two published releases, see "Releases"): install the older one, wait a minute or click
+    and try it (it applies at once). Backspace while recording removes it; a plain letter without Ctrl/Alt/⌘ is refused.
+15. **macOS keyboard and VoiceOver**, with System Settings → Keyboard → Keyboard navigation **off**: in
+    settings, Tab reaches every switch, button and shortcut field; ⌘, opens settings and ⌘W closes it while
+    a Blink window is in front, ⌘Q quits, ⌘C/⌘V work in the number fields, ⌘+ / ⌘− zoom. On a break screen
+    Tab reaches Snooze and Skip. With VoiceOver (⌘F5): the menu bar item reads "Blink, Eye break in …"; each
+    switch, number and shortcut field reads its name; a break screen reads "Eye break" when it opens.
+    With Appearance → Light the settings window is light; with Accessibility → Display → Increase contrast,
+    its softer text turns full strength.
+16. **Updates** (needs two published releases, see "Releases"): install the older one, wait a minute or click
     **Check now** in settings. It shows "Blink x.y.z is ready" and the tray offers **Restart to update**; after
     the restart, settings shows the new version, and the timers and stats are kept.
-16. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor as a still
+17. **Reduce motion** on (see "What it does"): a blink nudge fades in and out over every monitor as a still
     image; the warning pill appears without sliding; the break screen fades in with a still sky. Switched off
     again, the light moves as before.
-17. **Always minimised** (Settings → Advanced → Always minimised, save). Blink nudge: a thin line of light fades
+18. **Always minimised** (Settings → Advanced → Always minimised). Blink nudge: a thin line of light fades
     in round every monitor, its top line bows down and its bottom line rises once, and it fades; no word, no
     box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
     the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
     sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
     break. Each should be easy to notice and easy to ignore. "Take an eye break" from the tray while a
     minimal break runs starts the break over.
-18. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
+19. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
     (the default), play a video fullscreen: the breaks and nudges appear over it in their minimal form, the
     video keeps playing and keeps the keyboard focus (space still pauses it). Leave fullscreen: the next
     break has its warning and closes the screen again. Try a game too, in borderless and in exclusive
     fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
     app is in front", and the held break comes when you leave fullscreen. With *Always*: the warning and
     the break screen come over the video.
-19. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
+20. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
     `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
     on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
     choice, so it becomes the new default. *Never* shows only for a file that says `"fullscreen": "never"`.
@@ -297,7 +321,9 @@ for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
 `target/linux-smoke/`. `scripts/linux-smoke.sh minimal` plays the same session with the minimal reminder style
 (no warning, the break drawn by the light overlay) into `target/linux-smoke-minimal/`.
 `scripts/linux-smoke.sh recover` is the minimal session with the pages' web processes killed after the nudge:
-the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`). The windows, pages, commands and events are the same code as on Windows and macOS, so it
+the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`).
+`scripts/linux-smoke.sh first-run` launches twice from no settings file: the first launch must write it and
+open the settings window, the second neither (`target/linux-smoke-first-run/`). The windows, pages, commands and events are the same code as on Windows and macOS, so it
 is a quick end-to-end check after changing the shell or the pages. The first run builds the image and the app
 (a few minutes); later runs take about two.
 

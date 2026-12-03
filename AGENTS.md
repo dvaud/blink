@@ -26,6 +26,7 @@ npm run tauri dev                                         # run the app (needs W
 cargo fmt --all && cargo clippy -p blink-core --all-targets
 CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
 scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks
+npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
 scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
 ```
@@ -86,6 +87,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   away from the edges, so a break that plays for minutes over a film or a game costs next to nothing; keep it
   that way. The user chose this look knowing that strangers shown only the picture don't name the reminder
   from it (the chip version did pass that test).
+- The settings window applies each change as it is made (`useSettings` in `ui/src/settings/App.tsx`); there is
+  no Save button. It follows the system's light/dark appearance and contrast setting through the tokens at
+  the top of `settings.css`. Give new controls an accessible name, and new buttons, switches and other
+  controls an explicit `tabIndex={0}`: macOS's WebKit leaves them out of the Tab order otherwise (unless
+  "Keyboard navigation" is on). After changing the window, run `scripts/settings-preview.mjs`: it must
+  report no axe violations, and look at its screenshots (dark, light, narrow, first run).
 - A still frame is drawn again a few times a second (`MaterialLayer`), never just once: WebKit drops what a
   page drew while its window was hidden.
 - This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run
@@ -96,6 +103,7 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `scripts/linux-smoke.sh minimal` does the same with the minimal reminder style, and
   `scripts/linux-smoke.sh recover` kills the pages' web processes half-way and checks that the next reminder
   is still drawn: run it after changing how the overlays are created, checked or rebuilt.
+  `scripts/linux-smoke.sh first-run` launches twice from no settings file: run it after changing startup.
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

@@ -1,19 +1,76 @@
 :root {
+  /* Dark, like the reminders' night sky; light when the system is (below). */
   --bg: #0d0b1d;
-  --bg-2: #15122b;
+  --glow-1: rgb(139 92 246 / 0.22);
+  --glow-2: rgb(34 211 238 / 0.14);
   --card: rgb(255 255 255 / 0.045);
   --edge: rgb(255 255 255 / 0.09);
+  --edge-strong: rgb(255 255 255 / 0.2);
   --ink: #f2f0ff;
   --ink-soft: rgb(242 240 255 / 0.62);
   --accent: #a78bfa;
   --accent-2: #22d3ee;
+  --on-accent: #120b2e;
   --danger: #fda4af;
   --ok: #86efac;
-  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --warn: #fde047;
+  --warn-bg: rgb(253 224 71 / 0.12);
+  --ok-bg: rgb(134 239 172 / 0.14);
+  --accent-bg: rgb(167 139 250 / 0.18);
+  /* Accent-coloured text on --accent-bg. */
+  --accent-text: #c4b5fd;
+  /* Raised and sunken parts: tiles, buttons, fields. */
+  --surface: rgb(255 255 255 / 0.04);
+  --control: rgb(255 255 255 / 0.06);
+  --control-hover: rgb(255 255 255 / 0.12);
+  --sunken: rgb(0 0 0 / 0.25);
+  --pressed: rgb(167 139 250 / 0.28);
+  --switch-off: rgb(255 255 255 / 0.14);
+  --bar-bg: rgb(13 11 29 / 0.88);
+  font-family: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
   font-size: 14px;
   color: var(--ink);
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f4fb;
+    --glow-1: rgb(139 92 246 / 0.16);
+    --glow-2: rgb(34 211 238 / 0.12);
+    --card: rgb(255 255 255 / 0.72);
+    --edge: rgb(30 20 70 / 0.1);
+    --edge-strong: rgb(30 20 70 / 0.24);
+    --ink: #1b1530;
+    --ink-soft: rgb(27 21 48 / 0.64);
+    --accent: #6d28d9;
+    --accent-2: #0e7490;
+    --on-accent: #ffffff;
+    --danger: #be123c;
+    --ok: #166534;
+    --warn: #854d0e;
+    --warn-bg: rgb(234 179 8 / 0.16);
+    --ok-bg: rgb(34 197 94 / 0.14);
+    --accent-bg: rgb(124 58 237 / 0.12);
+    --accent-text: var(--accent);
+    --surface: rgb(30 20 70 / 0.035);
+    --control: rgb(255 255 255 / 0.9);
+    --control-hover: rgb(240 238 250 / 1);
+    --sunken: rgb(30 20 70 / 0.05);
+    --pressed: rgb(124 58 237 / 0.16);
+    --switch-off: rgb(30 20 70 / 0.16);
+    --bar-bg: rgb(245 244 251 / 0.9);
+    color-scheme: light;
+  }
+}
+
+/* "Increase contrast" (macOS) or a high-contrast setting: firmer edges and full-strength text. */
+@media (prefers-contrast: more) {
+  :root {
+    --ink-soft: var(--ink);
+    --edge: var(--edge-strong);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -22,15 +79,21 @@ body {
   margin: 0;
   min-height: 100vh;
   background:
-    radial-gradient(900px 500px at 10% -10%, rgb(139 92 246 / 0.22), transparent 60%),
-    radial-gradient(700px 400px at 110% 10%, rgb(34 211 238 / 0.14), transparent 60%),
+    radial-gradient(900px 500px at 10% -10%, var(--glow-1), transparent 60%),
+    radial-gradient(700px 400px at 110% 10%, var(--glow-2), transparent 60%),
     var(--bg);
+  background-attachment: fixed;
 }
 
 .app {
   max-width: 640px;
   margin: 0 auto;
   padding: 20px 16px 96px;
+  display: grid;
+  gap: 14px;
+}
+
+main {
   display: grid;
   gap: 14px;
 }
@@ -75,15 +138,15 @@ h2 {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  background: rgb(134 239 172 / 0.14);
+  background: var(--ok-bg);
   color: var(--ok);
 }
 
 .pill.state-paused,
 .pill.state-idle,
-.pill.state-busy { background: rgb(253 224 71 / 0.12); color: #fde047; }
+.pill.state-busy { background: var(--warn-bg); color: var(--warn); }
 .pill.state-warning,
-.pill.state-onBreak { background: rgb(167 139 250 / 0.18); color: var(--accent); }
+.pill.state-onBreak { background: var(--accent-bg); color: var(--accent-text); }
 
 .card {
   padding: 16px;
@@ -112,7 +175,7 @@ h2 {
   font-size: 12.5px;
 }
 
-.status .note.held { color: #fde047; }
+.status .note.held { color: var(--warn); }
 
 .signals {
   display: grid;
@@ -126,7 +189,7 @@ h2 {
   gap: 2px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface);
   font-size: 12px;
   color: var(--ink-soft);
 }
@@ -137,7 +200,7 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.signal.on b { color: #fde047; }
+.signal.on b { color: var(--warn); }
 
 /* ── last 7 days ───────────────────────────────────────── */
 
@@ -145,7 +208,11 @@ h2 {
   /* Chart inks, checked against this surface for contrast and colour-blind separation. */
   --bar: #6a5cb6;
   --bar-today: #9d82f4;
-  --grid: rgb(255 255 255 / 0.08);
+  --grid: var(--edge);
+}
+
+@media (prefers-color-scheme: light) {
+  .week { --bar: #8467d8; --bar-today: #5b21b6; }
 }
 
 .tiles {
@@ -160,7 +227,7 @@ h2 {
   align-content: start;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface);
   font-size: 12px;
   color: var(--ink-soft);
 }
@@ -273,17 +340,21 @@ button {
   padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--edge);
-  background: rgb(255 255 255 / 0.06);
+  background: var(--control);
   cursor: pointer;
   transition: background 140ms ease, transform 140ms ease;
 }
 
-button:hover { background: rgb(255 255 255 / 0.12); }
+button:hover { background: var(--control-hover); }
 button:active { transform: scale(0.97); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: default; }
+button:disabled:hover { background: var(--control); }
+button:disabled:active { transform: none; }
 button.primary {
   border-color: transparent;
   background: linear-gradient(135deg, var(--accent-2), var(--accent));
-  color: #120b2e;
+  color: var(--on-accent);
 }
 
 .reminder {
@@ -296,7 +367,6 @@ button.primary {
 }
 
 .reminder:first-of-type { border-top: 0; padding-top: 0; }
-.reminder.off .reminder-fields { opacity: 0.4; }
 
 .reminder-fields {
   display: flex;
@@ -320,9 +390,11 @@ button.primary {
   gap: 4px;
   padding: 0 8px 0 2px;
   border-radius: 8px;
-  background: rgb(0 0 0 / 0.25);
+  background: var(--sunken);
   border: 1px solid var(--edge);
 }
+
+.number:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
 
 .number.invalid { border-color: var(--danger); }
 
@@ -338,7 +410,7 @@ button.primary {
   padding: 2px;
   gap: 2px;
   border-radius: 10px;
-  background: rgb(0 0 0 / 0.25);
+  background: var(--sunken);
   border: 1px solid var(--edge);
 }
 
@@ -352,11 +424,11 @@ button.primary {
   white-space: nowrap;
 }
 
-.segmented button:hover { background: rgb(255 255 255 / 0.07); color: var(--ink); }
+.segmented button:hover { background: var(--control-hover); color: var(--ink); }
 .segmented button:active { transform: none; }
 .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .segmented button[aria-pressed="true"] {
-  background: rgb(167 139 250 / 0.28);
+  background: var(--pressed);
   color: var(--ink);
   font-weight: 600;
 }
@@ -385,7 +457,13 @@ button.primary {
 
 .advanced[open] summary::before { transform: rotate(45deg); }
 .advanced summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-.advanced summary h2 { margin: 0; }
+.advanced summary .heading {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
 .advanced summary small { color: var(--accent); font-size: 12px; }
 .advanced[open] summary { margin-bottom: 8px; }
 
@@ -408,7 +486,8 @@ button.primary {
 
 .toggle {
   display: flex;
-  align-items: center;
+  /* The switch sits level with the first line of its label, also when the label wraps. */
+  align-items: flex-start;
   gap: 10px;
   padding: 8px 0;
   cursor: pointer;
@@ -422,7 +501,7 @@ button.primary {
   width: 34px;
   height: 20px;
   border-radius: 99px;
-  background: rgb(255 255 255 / 0.14);
+  background: var(--switch-off);
   transition: background 180ms ease;
 }
 
@@ -435,6 +514,7 @@ button.primary {
   height: 16px;
   border-radius: 50%;
   background: white;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
   transition: transform 220ms cubic-bezier(0.3, 1.4, 0.5, 1);
 }
 
@@ -462,7 +542,7 @@ footer {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  background: rgb(13 11 29 / 0.88);
+  background: var(--bar-bg);
   border-top: 1px solid var(--edge);
   backdrop-filter: blur(16px);
   transform: translateY(100%);
@@ -470,10 +550,9 @@ footer {
 }
 
 footer.show { transform: none; }
-footer .buttons { margin-left: auto; flex-wrap: nowrap; flex-shrink: 0; }
+footer button { flex-shrink: 0; }
 
-.notice.ok { color: var(--ok); }
-.notice.error { color: var(--danger); }
+.notice { color: var(--danger); }
 
 @media (max-width: 520px) {
   .reminder { flex-direction: column; align-items: flex-start; }
@@ -516,7 +595,7 @@ p.hint.warn { color: var(--danger); margin-top: 8px; }
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--edge);
-  background: rgb(0 0 0 / 0.25);
+  background: var(--sunken);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   text-align: center;
@@ -525,17 +604,17 @@ p.hint.warn { color: var(--danger); margin-top: 8px; }
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.shortcut:hover { border-color: rgb(255 255 255 / 0.2); }
+.shortcut:hover { border-color: var(--edge-strong); }
 .shortcut:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shortcut.empty { color: var(--ink-soft); }
 .shortcut.recording {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgb(167 139 250 / 0.2);
+  box-shadow: 0 0 0 3px var(--accent-bg);
   color: var(--accent);
 }
 .shortcut.invalid { border-color: var(--danger); }
 
-.shortcut-problem {
+.field small.shortcut-problem {
   max-width: 220px;
   color: var(--danger);
   font-size: 11.5px;
@@ -565,3 +644,68 @@ p.hint.warn { color: var(--danger); margin-top: 8px; }
   }
   button:active { transform: none; }
 }
+
+/* ── first run ─────────────────────────────────────────── */
+
+.welcome {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent-2) 10%, transparent), color-mix(in srgb, var(--accent) 14%, transparent)),
+    var(--card);
+}
+
+.welcome h2 {
+  color: var(--ink);
+  font-size: 17px;
+  text-transform: none;
+  letter-spacing: -0.01em;
+}
+
+.welcome p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+
+.welcome-end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ── detection (under Advanced) ────────────────────────── */
+
+.detection {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--edge);
+}
+
+.detection .text { display: grid; gap: 1px; }
+.detection small { color: var(--ink-soft); font-size: 12px; }
+.detection .signals { margin-top: 0; }
+
+.week .empty {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+/* Read by screen readers, not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.status .headline:focus { outline: none; }
+.status .headline:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }

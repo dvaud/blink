@@ -25,6 +25,9 @@ pub struct Overview {
     /// them. Fields are named as in [`SettingsError`] (`shortcuts.takeBreak`).
     pub shortcut_problems: Vec<SettingsError>,
     pub update: UpdateStatus,
+    /// Blink is running for the first time: the settings window, opened by itself, welcomes
+    /// the user and says where Blink lives.
+    pub welcome: bool,
 }
 
 /// Where the app's self-update stands.

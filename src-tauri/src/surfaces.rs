@@ -21,7 +21,7 @@ use crate::{engine, platform, shortcuts};
 use blink_core::PhaseKind;
 use blink_core::layout::{self, Display, Rect, SurfaceInfo};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{
@@ -47,6 +47,20 @@ impl Surfaces {
 
     fn alive(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
         self.alive.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Whether the settings window should welcome the user: true on the first run, until the
+/// settings window it opened by itself is closed.
+pub struct Welcome(AtomicBool);
+
+impl Welcome {
+    pub fn new(first_run: bool) -> Self {
+        Self(AtomicBool::new(first_run))
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -329,6 +343,7 @@ pub fn ensure_breaks(app: &AppHandle) {
 /// Closes the break screens now: a minimal break doesn't use them.
 pub fn close_breaks(app: &AppHandle) {
     close_all(app, BREAK);
+    settings_above_breaks(app, false);
 }
 
 /// Closes the break screens after `delay`, unless a new warning or break has started by then.
@@ -338,6 +353,7 @@ pub fn close_breaks_later(app: &AppHandle, delay: Duration) {
         std::thread::sleep(delay);
         if engine::lock(&app).scheduler.current().is_none() {
             close_all(&app, BREAK);
+            settings_above_breaks(&app, false);
         }
     });
 }
@@ -383,20 +399,43 @@ pub fn close_toast_later(app: &AppHandle, delay: Duration) {
     });
 }
 
+/// A break is on and covers the screen (not a warning, not a minimal break).
+fn break_covers_screen(app: &AppHandle) -> bool {
+    engine::lock(app)
+        .scheduler
+        .current()
+        .is_some_and(|c| c.phase == PhaseKind::Break && !c.minimal)
+}
+
+/// Settings opened during a break that covers the screen (⌘, or the menu) shows above the break
+/// screens, and goes back to an ordinary window when they close.
+fn settings_above_breaks(app: &AppHandle, above: bool) {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        platform::set_above_overlays(&window, above);
+    }
+}
+
 /// Shows the settings window, creating it if needed. Call it off the main thread: creating a
 /// window from a synchronous handler on the main thread can deadlock on Windows.
 pub fn open_settings(app: &AppHandle) {
+    let covered = break_covers_screen(app);
     if let Some(window) = app.get_webview_window(SETTINGS) {
+        platform::set_above_overlays(&window, covered);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return;
     }
     let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("settings.html".into()))
-        .title("Blink")
+        .title("Blink Settings")
         .inner_size(600.0, 780.0)
         .min_inner_size(420.0, 480.0)
         .center()
+        // ⌘/Ctrl + and − make the text larger or smaller, as in a browser.
+        .zoom_hotkeys_enabled(true)
+        // Over a break it is shown only once it is above the break screens, or macOS could
+        // switch away from the break's fullscreen Space to show an ordinary window.
+        .visible(!covered)
         .build();
     match built {
         Ok(window) => {
@@ -404,13 +443,30 @@ pub fn open_settings(app: &AppHandle) {
             let handle = app.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
+                    handle.state::<Welcome>().0.store(false, Ordering::Relaxed);
                     let handle = handle.clone();
                     std::thread::spawn(move || shortcuts::set_recording(&handle, false));
                 }
             });
+            if covered {
+                // The break may have ended while the window was being built: then the break
+                // screens are gone, and closing them has put back no window.
+                platform::set_above_overlays(&window, break_covers_screen(app));
+                let _ = window.show();
+            }
             let _ = window.set_focus();
         }
         Err(err) => log::error!("could not open settings: {err}"),
+    }
+}
+
+/// Asks the settings window to close. Its page first applies a number still being typed, then
+/// closes the window (`onCloseRequested` in `ui/src/settings/main.tsx`).
+pub fn close_settings(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(SETTINGS)
+        && let Err(err) = window.close()
+    {
+        log::warn!("could not close settings: {err}");
     }
 }
 
