@@ -141,8 +141,10 @@ fn the_menu_bar_timer_is_on_unless_turned_off() {
             .unwrap()
             .menu_bar_timer
     );
-    let mut s = Settings::default();
-    s.menu_bar_timer = false;
+    let s = Settings {
+        menu_bar_timer: false,
+        ..Settings::default()
+    };
     let json = s.to_json();
     assert!(json.contains("\"menuBarTimer\": false"));
     assert_eq!(Settings::from_json(&json).unwrap(), s);
