@@ -71,12 +71,12 @@ const NUDGE: &str = "nudge-";
 const BREAK: &str = "break-";
 pub const TOAST: &str = "toast";
 pub const SETTINGS: &str = "settings";
-/// The warning pill's window, in design units (`layout::unit`): the pill with room for its
-/// shadow. The page derives the unit from the window's width (`--u` for `.toast` in
-/// `overlay.css`), so keep the width in step with it.
-const TOAST_SIZE: (f64, f64) = (58.0, 11.0);
-/// The window's distance from the top of the screen, in design units. The pill sits 1.5 units
-/// below the window's top, 2.6 units from the top of the screen as in the design.
+/// The warning pill's window, in points: the pill with room for its shadow. The pill has a fixed
+/// size in points like the system's own banners (`.toast` in `overlay.css`), not one that grows
+/// with the screen.
+const TOAST_SIZE: (f64, f64) = (420.0, 76.0);
+/// The window's distance from the top of the screen, in design units. The pill sits 12 points
+/// below the window's top.
 const TOAST_TOP: f64 = 1.1;
 /// The least distance from the top of the screen, in points: the menu bar on macOS, which the
 /// window would otherwise cover and make unclickable.
@@ -376,7 +376,7 @@ pub fn open_toast(app: &AppHandle) {
     let unit = layout::unit(primary);
     let (width, height) = TOAST_SIZE;
     let top = (TOAST_TOP * unit).max(TOAST_TOP_MIN);
-    let rect = layout::top_centre(primary, width * unit, height * unit, top);
+    let rect = layout::top_centre(primary, width, height, top);
     let built = overlay_builder(app, TOAST, "toast.html", primary, rect)
         .focusable(false)
         .build()
