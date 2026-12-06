@@ -292,6 +292,7 @@ Requirements: Rust (stable), Node 22.
 ```bash
 npm ci
 cargo test -p blink-core                      # core tests
+PROPTEST_CASES=20000 cargo test -p blink-core --test scheduler_props   # a deeper search with the scheduler's property tests
 cargo run -p blink-core --example simulate    # print a simulated 2-hour session
 npm run build                                 # type-check + build the frontend
 npm test                                      # frontend unit tests (vitest)
@@ -332,6 +333,8 @@ the break must be drawn all the same, by overlays built anew (`target/linux-smok
 open the settings window, the second neither (`target/linux-smoke-first-run/`). The windows, pages, commands and events are the same code as on Windows and macOS, so it
 is a quick end-to-end check after changing the shell or the pages. The first run builds the image and the app
 (a few minutes); later runs take about two.
+CI runs all four sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each one's
+screenshots, `Blink.log`, stdout and console output as an artifact, also when it fails.
 
 ## Releases
 

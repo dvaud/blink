@@ -40,6 +40,97 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # The real app on Linux: scripts/linux-smoke.sh builds it in a podman container (WebKitGTK) and
+  # plays a short session on a virtual display. The only end-to-end test of the shell.
+  linux-smoke:
+    name: Linux smoke (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            out: target/linux-smoke
+          - variant: minimal
+            out: target/linux-smoke-minimal
+          - variant: recover
+            out: target/linux-smoke-recover
+          - variant: first-run
+            out: target/linux-smoke-first-run
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Mounted into the container by the script (CARGO_HOME, RUSTUP_HOME).
+      - uses: dtolnay/rust-toolchain@stable
+      # The app is built inside the container into target/linux-smoke-build, against the
+      # image's libraries: one cache for the four variants, saved by one of them.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # (rust-cache ignores `key` when `shared-key` is set, so the image's hash goes here.)
+          shared-key: linux-smoke-${{ hashFiles('scripts/linux-smoke/Containerfile') }}
+          workspaces: ". -> target/linux-smoke-build"
+          save-if: ${{ matrix.variant == 'full' }}
+      # The image (2.4 GB) as a `podman save` tar, saved by one variant when it was missing.
+      - name: Restore the container image
+        id: image-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/linux-smoke-image.tar
+          key: linux-smoke-image-${{ hashFiles('scripts/linux-smoke/Containerfile') }}
+      - name: Load or build the container image
+        env:
+          SAVE: ${{ matrix.variant == 'full' && steps.image-cache.outputs.cache-hit != 'true' }}
+        run: |
+          # Ubuntu may forbid user namespaces to unconfined programs; rootless podman and
+          # WebKit's sandbox in the container need them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          image="$RUNNER_TEMP/linux-smoke-image.tar"
+          # A cached tar that doesn't load is rebuilt rather than failing every run.
+          if [ -f "$image" ] && podman load -i "$image"; then
+            rm -f "$image"
+          else
+            rm -f "$image"
+            podman build -t localhost/blink-linux-smoke scripts/linux-smoke
+            if [ "$SAVE" = true ]; then
+              podman save -o "$image" localhost/blink-linux-smoke
+            fi
+          fi
+      - name: Save the container image
+        if: matrix.variant == 'full' && steps.image-cache.outputs.cache-hit != 'true'
+        continue-on-error: true # only an optimisation
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/linux-smoke-image.tar
+          key: linux-smoke-image-${{ hashFiles('scripts/linux-smoke/Containerfile') }}
+      - name: Free the disk the saved image took
+        if: matrix.variant == 'full' && steps.image-cache.outputs.cache-hit != 'true'
+        run: rm -f "$RUNNER_TEMP/linux-smoke-image.tar"
+      - run: npm ci
+      - name: Run the session
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+          CARGO_JOBS: "" # no limit: the runner has the machine to itself
+        run: scripts/linux-smoke.sh "$VARIANT" 2>&1 | tee "$RUNNER_TEMP/console.txt"
+      - name: Keep the console output with the results
+        if: always()
+        env:
+          OUT: ${{ matrix.out }}
+        run: mkdir -p "$OUT" && cp "$RUNNER_TEMP/console.txt" "$OUT/console.txt" || true
+      # Screenshots and window lists of each step, Blink.log, the app's stdout, the build log.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-smoke-${{ matrix.variant }}
+          path: |
+            ${{ matrix.out }}
+            !${{ matrix.out }}/home/**
+          if-no-files-found: warn
+
   app:
     name: App (${{ matrix.name }})
     strategy:
