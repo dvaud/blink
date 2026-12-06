@@ -454,7 +454,9 @@ impl Scheduler {
         // Outside the user's hours: nothing starts by itself.
         let off = self.off_hours();
         // The hours began since the last tick: the time before them doesn't count.
-        let begun = std::mem::replace(&mut self.was_off, off) && !off;
+        // Hours switched off are not hours that began.
+        let begun =
+            std::mem::replace(&mut self.was_off, off) && !off && self.settings.work_hours.enabled;
         let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
         // The clock was set back: the end of a running warning or break is now further away
         // than it was meant to be, so it is let go like after a gap.
@@ -536,8 +538,7 @@ impl Scheduler {
             // paused too), so every interval starts fresh when the hours begin.
             self.elapsed = Elapsed::default();
         }
-        // Not when the user switched the hours off: then they did not begin.
-        out.hours_began = begun && self.settings.work_hours.enabled;
+        out.hours_began = begun;
 
         match &mut self.phase {
             Phase::Break {

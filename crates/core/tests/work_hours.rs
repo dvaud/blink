@@ -659,8 +659,8 @@ fn a_pause_across_the_end_of_the_hours_ends_in_quiet_and_the_next_hours_start_fr
 
 #[test]
 fn timers_are_zero_on_the_tick_that_ends_a_warning_or_a_break_outside_the_hours() {
-    // The warning withdrawn at 18:00 leaves no due timer behind: hours that begin again on the
-    // next tick (switched off and on) start fresh.
+    // The warning withdrawn at 18:00 leaves no due timer behind: with the hours switched off
+    // before the next tick, nothing is due at once.
     let mut s = settings(weekdays());
     s.pre_break_warning_secs = 60;
     let mut sim = Sim::new(s, at(0, 17, 49) + 30 * SEC);

@@ -309,8 +309,13 @@ fn since_starts(h: &WorkHours, local: LocalMillis) -> impl Iterator<Item = i64> 
 
 /// Reminders keep quiet at `local`: the hours are on, and `local` is outside them.
 fn model_quiet(h: &WorkHours, local: LocalMillis) -> bool {
+    h.enabled && !model_in_hours(h, local)
+}
+
+/// Whether `local` falls in the hours, on or off.
+fn model_in_hours(h: &WorkHours, local: LocalMillis) -> bool {
     let length = (i64::from(h.end_minute) - i64::from(h.start_minute)).rem_euclid(24 * 60);
-    h.enabled && !since_starts(h, local).any(|since| since < length)
+    since_starts(h, local).any(|since| since < length)
 }
 
 /// When the hours begin next after `local`, as the status says it.
@@ -570,10 +575,13 @@ impl Harness {
             .is_some_and(|last| last.saturating_sub(now) > MAX_TICK_GAP_MS);
         let out = self.s.tick_local(now, self.offset, sig);
         self.last_tick = Some(now);
-        // Outside the hours, by the settings the tick ran with; the first tick back in them.
+        // Outside the hours, by the settings the tick ran with; the first tick back in hours that
+        // are on (switching them off is not their start).
         let local = now as LocalMillis + self.offset;
         let off = model_quiet(&settings.work_hours, local);
-        let begun = std::mem::replace(&mut self.was_off, off) && !off;
+        let was_off = std::mem::replace(&mut self.was_off, off);
+        let begun =
+            was_off && settings.work_hours.enabled && model_in_hours(&settings.work_hours, local);
         self.forward += gap;
         let after = self.s.status();
         let after_snap = self.s.snapshot(now);
@@ -841,11 +849,7 @@ impl Harness {
             );
             self.since = [0; 3];
         }
-        assert_eq!(
-            out.hours_began,
-            begun && settings.work_hours.enabled,
-            "the hours began at {local} local"
-        );
+        assert_eq!(out.hours_began, begun, "the hours began at {local} local");
         // The timers lose what is taken back, and held reminders don't pile up: a timer stops
         // at its interval while held, so each reminder fires once when the user is free.
         let interval = [
