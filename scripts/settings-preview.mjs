@@ -54,6 +54,7 @@ const settings = {
   strictMode: false,
   breakEndSound: true,
   smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
+  workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
   shortcuts: {
     takeBreak: "CmdOrCtrl+Alt+Shift+B",
@@ -98,6 +99,7 @@ function overview(patch = {}) {
       current: null,
       nextBreak: { kind: "short", inMs: 754_000 },
       nextBlinkInMs: 132_000,
+      hoursBegin: null,
       ...patch.status,
     },
     signals: { idleMs: 2_000, fullscreen: false, inCall: false, ...patch.signals },
@@ -277,6 +279,67 @@ async function earlierWeeks(page) {
   return failures;
 }
 
+/** Outside the work hours: the status card says when reminders are back, and why they don't come. */
+async function hoursOn(page) {
+  const failures = [];
+  const headline = await page.locator(".status .headline").textContent();
+  if (!/^Back Mon \d/.test(headline ?? "")) failures.push(`the headline outside the hours is "${headline}"`);
+  if (!(await page.locator(".status .note").textContent())?.includes("work hours")) failures.push("the status card doesn't say why reminders don't come");
+  if ((await page.locator("header .pill").textContent()) !== "Outside your hours") failures.push("the pill doesn't say outside the hours");
+  return failures;
+}
+
+/**
+ * Turns the work hours on and takes away every day: the last one is refused, stays pressed and
+ * the reason is shown. Then hours that end when they start are refused and put back, with the
+ * fields marked (and only them: the days don't take the reason of the times).
+ */
+async function refuseHours(page) {
+  const failures = [];
+  const alert = () => page.locator("footer [role=alert]").textContent();
+  await page.getByRole("switch", { name: "Remind me only during my work hours" }).focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(200);
+  for (const name of ["Tuesday", "Wednesday", "Thursday", "Friday", "Monday"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.waitForTimeout(150);
+  }
+  const saved = await page.evaluate(() => window.__saved.workHours);
+  if (!saved.enabled) failures.push("the switch didn't turn the work hours on");
+  if (saved.days.join() !== "mon") failures.push(`after taking away every day, the days saved are ${saved.days.join()}`);
+  if ((await page.getByRole("button", { name: "Monday", exact: true }).getAttribute("aria-pressed")) !== "true") failures.push("the refused day was not put back");
+  if (!(await alert())?.includes("Work days must include at least one day")) failures.push(`refusing the last day said "${await alert()}"`);
+  const daysReason = await page.getByRole("group", { name: "Days" }).evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent);
+  if (!daysReason?.includes("at least one day")) failures.push(`the days row doesn't say why: "${daysReason}"`);
+  const to = page.getByLabel("Work hours to");
+  await to.fill("09:00");
+  await to.press("Enter");
+  await page.waitForTimeout(300);
+  if ((await page.evaluate(() => window.__saved.workHours.endMinute)) !== 1080) failures.push("hours that end when they start were saved");
+  if ((await to.inputValue()) !== "18:00") failures.push(`the refused end time shows ${await to.inputValue()}`);
+  if ((await to.getAttribute("aria-invalid")) !== "true") failures.push("the refused end time isn't marked");
+  if (!(await alert())?.includes("Work hours must end at another time")) failures.push(`refusing the times said "${await alert()}"`);
+  if (await page.getByRole("group", { name: "Days" }).getAttribute("aria-describedby")) failures.push("the days show the times' reason");
+  // A time that can be used applies when entered.
+  const from = page.getByLabel("Work hours from");
+  await from.fill("22:00");
+  await from.press("Tab");
+  await to.fill("06:00");
+  await to.press("Enter");
+  await page.waitForTimeout(300);
+  const night = await page.evaluate(() => window.__saved.workHours);
+  if (night.startMinute !== 1320 || night.endMinute !== 360) failures.push(`night hours saved as ${night.startMinute}–${night.endMinute}`);
+  // Back to the refusal, for the screenshot.
+  await to.fill("22:00");
+  await to.press("Enter");
+  await page.waitForTimeout(300);
+  return failures;
+}
+
+const offHours = { state: "offHours", heldBy: "offHours", nextBreak: null, nextBlinkInMs: null, hoursBegin: { day: "mon", minute: 540, inDays: 3 } };
+const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled: true } };
+const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
+
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
@@ -303,6 +366,12 @@ const states = [
   ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, undefined, "light"],
   ["light-invalid-save", overview(), settings, undefined, rejectThenSwitch, "light"],
   ["light-earlier-week", overview(), settings, undefined, earlierWeeks, "light"],
+  // Work hours: off is the default (above); on and outside them, across midnight, refused.
+  ["hours-on", overview({ status: offHours }), hoursSettings, undefined, hoursOn],
+  ["hours-night-narrow", overview({ status: { ...offHours, hoursBegin: { day: "sun", minute: 1320, inDays: 0 } } }), nightSettings, { width: 420, height: 900 }],
+  ["hours-invalid", overview(), settings, undefined, refuseHours],
+  ["light-hours-on", overview({ status: offHours }), hoursSettings, undefined, hoursOn, "light"],
+  ["light-hours-invalid", overview(), settings, undefined, refuseHours, "light"],
   // macOS "Increase contrast" and "Reduce motion", in both appearances.
   ["more-contrast", overview(), settings, undefined, contrastAndMotion, "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["light-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, contrastAndMotion, "light", { contrast: "more", reducedMotion: "reduce" }],
@@ -352,6 +421,8 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
                 if (s[key].intervalSecs < 30) fields.push({ field: `${key}.intervalSecs`, message: "must be between 30 s and 24 h" });
               }
               if (s.preBreakWarningSecs > 120) fields.push({ field: "preBreakWarningSecs", message: "must be between 0 s and 2 min" });
+              if (s.workHours.startMinute === s.workHours.endMinute) fields.push({ field: "workHours", message: "must end at another time than they start" });
+              if (s.workHours.days.length === 0) fields.push({ field: "workHours.days", message: "must include at least one day" });
               if (fields.length) throw { code: "invalidSettings", message: "Some settings are out of range.", fields };
               // The app tries no shortcut while one is being recorded.
               if (recording) throw { code: "system", message: "saved while a shortcut was being recorded", fields: [] };

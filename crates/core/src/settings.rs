@@ -1,5 +1,6 @@
 //! User settings: defaults, validation for user input, and lenient loading from disk.
 
+use crate::hours::{MINUTES_PER_DAY, WorkHours};
 use crate::shortcuts::Shortcuts;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,8 @@ pub struct Settings {
     /// Play a soft chime when a break has run its full length: eyes are off the screen then.
     pub break_end_sound: bool,
     pub smart_pause: SmartPause,
+    /// The days and hours in which reminders come by themselves; off by default.
+    pub work_hours: WorkHours,
     pub launch_at_login: bool,
     /// Global keyboard shortcuts; each works in any app.
     pub shortcuts: Shortcuts,
@@ -117,6 +120,7 @@ impl Default for Settings {
             strict_mode: false,
             break_end_sound: true,
             smart_pause: SmartPause::default(),
+            work_hours: WorkHours::default(),
             launch_at_login: false,
             shortcuts: Shortcuts::default(),
             auto_update: true,
@@ -244,6 +248,30 @@ impl Settings {
                 });
             }
         }
+        let hours = &self.work_hours;
+        for (field, minute) in [
+            ("workHours.startMinute", hours.start_minute),
+            ("workHours.endMinute", hours.end_minute),
+        ] {
+            if minute >= MINUTES_PER_DAY {
+                errors.push(SettingsError {
+                    field,
+                    message: "must be between 00:00 and 23:59".into(),
+                });
+            }
+        }
+        if hours.start_minute == hours.end_minute {
+            errors.push(SettingsError {
+                field: "workHours",
+                message: "must end at another time than they start".into(),
+            });
+        }
+        if hours.days.is_empty() {
+            errors.push(SettingsError {
+                field: "workHours.days",
+                message: "must include at least one day".into(),
+            });
+        }
         for (field, message) in self.shortcuts.problems() {
             errors.push(SettingsError { field, message });
         }
@@ -278,6 +306,7 @@ impl Settings {
             limits::IDLE_THRESHOLD,
         );
         self.shortcuts = self.shortcuts.sanitized();
+        self.work_hours = self.work_hours.sanitized();
         self
     }
 

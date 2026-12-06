@@ -35,7 +35,11 @@ strictMode: boolean,
 /**
  * Play a soft chime when a break has run its full length: eyes are off the screen then.
  */
-breakEndSound: boolean, smartPause: SmartPause, launchAtLogin: boolean, 
+breakEndSound: boolean, smartPause: SmartPause, 
+/**
+ * The days and hours in which reminders come by themselves; off by default.
+ */
+workHours: WorkHours, launchAtLogin: boolean, 
 /**
  * Global keyboard shortcuts; each works in any app.
  */
@@ -82,6 +86,27 @@ fullscreen: FullscreenReminders,
  */
 callsEnabled: boolean, };
 
+export type WorkHours = { 
+/**
+ * Off by default: reminders come whenever the user is at the screen.
+ */
+enabled: boolean, 
+/**
+ * The days on which the hours begin.
+ */
+days: Array<Weekday>, 
+/**
+ * When the hours begin, in minutes after local midnight (540 is 09:00).
+ */
+startMinute: number, 
+/**
+ * When they end, in minutes after local midnight. Earlier than the start means the next
+ * day: 22:00 to 06:00 is a night that belongs to the day it starts on.
+ */
+endMinute: number, };
+
+export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
 export type Shortcuts = { 
 /**
  * Start an eye break now, or the break a warning announces.
@@ -127,7 +152,7 @@ export type Outcome = "completed" | "workedThrough" | "started" | "skipped" | "s
 
 export type Status = { state: State, 
 /**
- * What holds the reminders back; set while the state is `busy`.
+ * What holds the reminders back; set while the state is `busy` or `offHours`.
  */
 heldBy: Hold | null, 
 /**
@@ -138,11 +163,25 @@ outlasted: Hold | null,
 /**
  * Set while paused; `None` with state `paused` means paused until resumed.
  */
-pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | null, nextBlinkInMs: number | null, };
+pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | null, nextBlinkInMs: number | null, 
+/**
+ * When the work hours begin again; set while the state is `offHours`.
+ */
+hoursBegin: HoursStart | null, };
 
-export type State = "working" | "idle" | "busy" | "paused" | "warning" | "onBreak";
+export type State = "working" | "idle" | "busy" | "paused" | "offHours" | "warning" | "onBreak";
 
-export type Hold = "fullscreen" | "call";
+export type Hold = "fullscreen" | "call" | "offHours";
+
+export type HoursStart = { day: Weekday, 
+/**
+ * Minutes after local midnight.
+ */
+minute: number, 
+/**
+ * Days from today: 0 is later today, 1 tomorrow.
+ */
+inDays: number, };
 
 export type CurrentPhase = { phase: PhaseKind, kind: BreakKind, startedAt: number, endsAt: number, strict: boolean, 
 /**

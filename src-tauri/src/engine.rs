@@ -58,6 +58,7 @@ impl Engine {
             events,
             active_ms,
             retracted_ms,
+            ..
         } = out;
         if events.is_empty() && active_ms == 0 && retracted_ms == 0 {
             return;
@@ -135,20 +136,37 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         .unwrap_or_else(|err| panic!("failed to start the {name} thread: {err}"));
 }
 
-/// What the log last said about the scheduler: its state, what holds the reminders back, and
-/// what held them for too long.
-type Logged = Option<(State, Option<Hold>, Option<Hold>)>;
+/// The offset of local time from `now` (Unix milliseconds), as the OS has it at that moment:
+/// asked on every tick, so the work hours follow daylight saving and a new time zone.
+/// `None` if the OS can't say.
+pub fn utc_offset_ms(now: Millis) -> Option<i64> {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_millis_opt(now as i64)
+        .single()
+        .map(|t| i64::from(t.offset().local_minus_utc()) * 1000)
+}
+
+/// What the log last said about the scheduler: its state, what holds the reminders back, what
+/// held them for too long, and when the work hours begin again.
+type Logged = Option<(State, Option<Hold>, Option<Hold>, Option<String>)>;
 
 /// Writes the scheduler's state to the log when it changes. Why no reminder came is the first
 /// thing to find out from a tester's Blink.log, and "reminders were held because a fullscreen
 /// app was in front" is the usual answer.
 fn log_state(logged: &mut Logged, status: &Status) {
     let (state, held_by, outlasted) = (status.state, status.held_by, status.outlasted);
-    if *logged == Some((state, held_by, outlasted)) {
+    // "Mon 09:00": changes with the settings, not with the days going by.
+    let begin = status.hours_begin.map(|b| b.day_and_time());
+    if logged.as_ref() == Some(&(state, held_by, outlasted, begin.clone())) {
         return;
     }
-    let before = logged.replace((state, held_by, outlasted));
-    if outlasted.is_some() && before.is_none_or(|(_, _, already)| already != outlasted) {
+    let before = logged.replace((state, held_by, outlasted, begin.clone()));
+    if outlasted.is_some()
+        && before
+            .as_ref()
+            .is_none_or(|(_, _, already, _)| *already != outlasted)
+    {
         log::warn!(
             "reminders were held for two hours ({}); they play minimised until that ends",
             match outlasted {
@@ -157,10 +175,17 @@ fn log_state(logged: &mut Logged, status: &Status) {
             }
         );
     }
-    if before.is_some_and(|(s, h, _)| (s, h) == (state, held_by)) {
+    if before
+        .as_ref()
+        .is_some_and(|(s, h, _, b)| (*s, *h, b) == (state, held_by, &begin))
+    {
         return;
     }
     match (state, held_by) {
+        (State::OffHours, _) => log::info!(
+            "state: outside your hours, reminders back {}",
+            begin.as_deref().unwrap_or("when the hours begin")
+        ),
         (State::Busy, Some(Hold::Fullscreen)) => {
             log::info!("state: holding reminders, a fullscreen app is in front");
         }
@@ -184,13 +209,29 @@ fn run_ticker(app: &AppHandle) {
     let mut sampler = platform::Sampler::default();
     let mut last_save = Instant::now();
     let mut logged: Logged = None;
+    // The last offset the OS gave, kept if it can't give one: a wrong one would shift the hours.
+    let mut offset: Option<i64> = None;
     loop {
         std::thread::sleep(TICK);
         survive(|| {
             let signals = sampler.sample();
             let status = {
                 let mut engine = lock(app);
-                let out = engine.scheduler.tick(now_ms(), signals);
+                let now = now_ms();
+                match utc_offset_ms(now) {
+                    Some(o) => offset = Some(o),
+                    None if offset.is_none() => {
+                        log::warn!("the local time zone can't be read; using UTC for work hours");
+                        offset = Some(0);
+                    }
+                    None => {}
+                }
+                let out = engine
+                    .scheduler
+                    .tick_local(now, offset.unwrap_or(0), signals);
+                if out.hours_began {
+                    log::info!("your work hours have begun");
+                }
                 engine.signals = signals;
                 engine.absorb(out);
                 engine.scheduler.status()

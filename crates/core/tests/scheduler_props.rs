@@ -7,20 +7,26 @@
 //! away, what holds the reminders and since when, what the events so far add up to) and checks
 //! the scheduler against it after every step. `PROPTEST_CASES=20000 cargo test -p blink-core
 //! --test scheduler_props` runs a deeper search.
+//!
+//! Sessions run at a random offset from UTC that can change on the way (travel, daylight
+//! saving), with random work hours, often placed so the session crosses their start or end. The
+//! harness decides "inside the hours" with its own arithmetic (minutes into the week), not with
+//! `WorkHours`.
 
 #![allow(clippy::field_reassign_with_default)] // the strategies tweak a few fields of the defaults
 
 use blink_core::scheduler::MAX_TICK_GAP_MS;
 use blink_core::{
-    BreakKind, CommandError, Event, FullscreenReminders, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
-    Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler, Settings, Signals,
-    Snapshot, State, Status,
+    BreakKind, CommandError, Event, FullscreenReminders, Hold, HoursStart, LocalMillis,
+    MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle,
+    Scheduler, Settings, Signals, Snapshot, State, Status, Weekday, WorkHours,
 };
 use proptest::prelude::*;
 
 const SEC: Millis = 1000;
 const MIN: Millis = 60 * SEC;
 const HOUR: Millis = 60 * MIN;
+const DAY: LocalMillis = 24 * HOUR as LocalMillis;
 /// Wall-clock start, so a clock set back never goes below zero.
 const EPOCH: Millis = 1_700_000_000_000;
 /// The blink nudge's margin before a break (`BLINK_BREAK_MARGIN_MS`, private to the module).
@@ -51,6 +57,28 @@ fn arb_reminder(
     })
 }
 
+/// Work hours on some days (as a bit set, Monday first), at any time and of any length; on or
+/// off.
+fn arb_work_hours() -> impl Strategy<Value = WorkHours> {
+    (
+        any::<bool>(),
+        1u8..128,
+        0u32..24 * 60,
+        prop_oneof![3 => 1u32..12 * 60, 1 => 1u32..24 * 60],
+    )
+        .prop_map(|(enabled, days, start, length)| WorkHours {
+            enabled,
+            days: Weekday::ALL
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| days & (1 << i) != 0)
+                .map(|(_, d)| d)
+                .collect(),
+            start_minute: start,
+            end_minute: (start + length) % (24 * 60),
+        })
+}
+
 fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value = Settings> {
     (
         (
@@ -72,10 +100,12 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
             ],
             any::<bool>(),
         ),
+        arb_work_hours(),
     )
         .prop_map(
-            |((blink, short, long), style, warning, snooze, strict, smart)| {
+            |((blink, short, long), style, warning, snooze, strict, smart, hours)| {
                 let mut s = Settings::default();
+                s.work_hours = hours;
                 s.blink = blink;
                 s.short_break = short;
                 s.long_break = long;
@@ -99,6 +129,43 @@ fn arb_settings() -> impl Strategy<Value = Settings> {
     arb_settings_with(24 * 60 * 60, 60 * 60)
 }
 
+/// An offset of local time from UTC, as the time zones have them (quarter hours, −12 h to +14 h).
+fn arb_offset() -> impl Strategy<Value = i64> {
+    (-48i64..=56).prop_map(|quarters| quarters * 15 * MIN as i64)
+}
+
+/// The local minute of the day at the harness's start.
+fn start_minute(offset: i64) -> i64 {
+    (EPOCH as i64 + offset).rem_euclid(DAY) / MIN as i64
+}
+
+/// Settings and an offset for a session that often meets the start or the end of the hours:
+/// they begin anywhere from four hours before the session to four hours into it (or anywhere),
+/// and the session's own day is one of theirs more often than not.
+fn arb_session() -> impl Strategy<Value = (Settings, i64)> {
+    (
+        arb_settings(),
+        arb_offset(),
+        prop_oneof![3 => -240i64..240, 1 => 0i64..24 * 60],
+        any::<bool>(),
+    )
+        .prop_map(|(mut s, offset, lead, today)| {
+            let hours = &mut s.work_hours;
+            let length = (hours.end_minute + 24 * 60 - hours.start_minute) % (24 * 60);
+            let start = (start_minute(offset) + lead).rem_euclid(24 * 60) as u32;
+            hours.start_minute = start;
+            hours.end_minute = (start + length) % (24 * 60);
+            // The day of the start the session meets.
+            let day = weekday_at(EPOCH as i64 + offset + lead * MIN as i64);
+            if today && !hours.days.contains(&day) {
+                hours.days.push(day);
+                hours.days.sort();
+            }
+            assert_eq!(s.validate(), Ok(()));
+            (s, offset)
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Gap {
     /// The app's half-second tick.
@@ -109,6 +176,7 @@ enum Gap {
 
 #[derive(Debug, Clone, Copy)]
 enum Toggle {
+    Hours,
     Strict,
     Style,
     Blink,
@@ -153,6 +221,8 @@ enum Step {
         offset: Millis,
         back: bool,
     },
+    /// Local time moves to another offset from UTC: travel, or daylight saving.
+    Travel(i64),
 }
 
 fn arb_kind() -> impl Strategy<Value = BreakKind> {
@@ -190,6 +260,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Resume),
         1 => Just(Step::TriggerBlink),
         3 => prop_oneof![
+            Just(Toggle::Hours),
             Just(Toggle::Strict),
             Just(Toggle::Style),
             Just(Toggle::Blink),
@@ -206,7 +277,57 @@ fn arb_step() -> impl Strategy<Value = Step> {
             prop_oneof![5 => Just(false), 1 => Just(true)]
         )
             .prop_map(|(offset, back)| Step::Restart { offset, back }),
+        2 => arb_offset().prop_map(Step::Travel),
     ]
+}
+
+// ── the hours, by other arithmetic ─────────────────────────────────────────────────────────
+
+const WEEK_MINUTES: i64 = 7 * 24 * 60;
+
+/// Minutes since Monday 00:00 local time (1970-01-01 was a Thursday, 3 days after a Monday).
+fn minute_of_week(local: LocalMillis) -> i64 {
+    (local.div_euclid(MIN as i64) + 3 * 24 * 60).rem_euclid(WEEK_MINUTES)
+}
+
+fn weekday_at(local: LocalMillis) -> Weekday {
+    Weekday::ALL[(minute_of_week(local) / (24 * 60)) as usize]
+}
+
+/// Minutes from each start of the hours in the week to `local`'s minute, forwards: the hours
+/// hold `local` when one of these is shorter than their length.
+fn since_starts(h: &WorkHours, local: LocalMillis) -> impl Iterator<Item = i64> + '_ {
+    let now = minute_of_week(local);
+    Weekday::ALL
+        .into_iter()
+        .enumerate()
+        .filter(|(_, d)| h.days.contains(d))
+        .map(move |(i, _)| {
+            (now - (i as i64 * 24 * 60 + i64::from(h.start_minute))).rem_euclid(WEEK_MINUTES)
+        })
+}
+
+/// Reminders keep quiet at `local`: the hours are on, and `local` is outside them.
+fn model_quiet(h: &WorkHours, local: LocalMillis) -> bool {
+    let length = (i64::from(h.end_minute) - i64::from(h.start_minute)).rem_euclid(24 * 60);
+    h.enabled && !since_starts(h, local).any(|since| since < length)
+}
+
+/// When the hours begin next after `local`, as the status says it.
+fn model_next(h: &WorkHours, local: LocalMillis) -> HoursStart {
+    // Minutes to each start from the start of this minute; one in this very minute is past
+    // (`local` would be in the hours if it were the start itself), so it comes a week later.
+    let wait = since_starts(h, local)
+        .map(|since| WEEK_MINUTES - since)
+        .min()
+        .expect("a day");
+    let minute = local.div_euclid(MIN as i64);
+    let start = minute + wait;
+    HoursStart {
+        day: weekday_at(start * MIN as i64),
+        minute: h.start_minute,
+        in_days: (start.div_euclid(24 * 60) - minute.div_euclid(24 * 60)) as u32,
+    }
 }
 
 // ── the harness ─────────────────────────────────────────────────────────────────────────────
@@ -252,6 +373,8 @@ struct Harness {
     wall: Millis,
     /// A clock that never goes back, for the idle time.
     mono: Millis,
+    /// Local time minus `wall`.
+    offset: i64,
     last_input: Millis,
     fullscreen: bool,
     in_call: bool,
@@ -280,6 +403,8 @@ struct Harness {
     /// When the clock was last set back, on the monotonic clock.
     set_back_at: Option<Millis>,
     prev_wall: Option<Millis>,
+    /// The last tick was outside the work hours.
+    was_off: bool,
 
     // Totals.
     active: Millis,
@@ -293,10 +418,15 @@ struct Harness {
 
 impl Harness {
     fn new(settings: Settings) -> Self {
+        Self::at(settings, 0)
+    }
+
+    fn at(settings: Settings, offset: i64) -> Self {
         Self {
             s: Scheduler::new(settings),
             wall: EPOCH,
             mono: EPOCH,
+            offset,
             last_input: EPOCH,
             fullscreen: false,
             in_call: false,
@@ -313,6 +443,7 @@ impl Harness {
             last_tick_mono: 0,
             set_back_at: None,
             prev_wall: None,
+            was_off: false,
             active: 0,
             retracted: 0,
             forward: 0,
@@ -373,6 +504,7 @@ impl Harness {
             Step::Toggle(toggle) => {
                 let mut s = self.settings();
                 match toggle {
+                    Toggle::Hours => s.work_hours.enabled ^= true,
                     Toggle::Strict => s.strict_mode ^= true,
                     Toggle::Style => {
                         s.style = match s.style {
@@ -397,6 +529,7 @@ impl Harness {
             }
             Step::SetSettings(ref s) => self.set_settings((**s).clone()),
             Step::Restart { offset, back } => self.restart(offset, back),
+            Step::Travel(offset) => self.offset = offset,
         }
         self.check_status();
     }
@@ -435,8 +568,12 @@ impl Harness {
         let set_back = self
             .last_tick
             .is_some_and(|last| last.saturating_sub(now) > MAX_TICK_GAP_MS);
-        let out = self.s.tick(now, sig);
+        let out = self.s.tick_local(now, self.offset, sig);
         self.last_tick = Some(now);
+        // Outside the hours, by the settings the tick ran with; the first tick back in them.
+        let local = now as LocalMillis + self.offset;
+        let off = model_quiet(&settings.work_hours, local);
+        let begun = std::mem::replace(&mut self.was_off, off) && !off;
         self.forward += gap;
         let after = self.s.status();
         let after_snap = self.s.snapshot(now);
@@ -508,9 +645,12 @@ impl Harness {
         } else {
             None
         };
+        // Nor do the user's own hours: like a pause, they start the count again.
         self.hold = match (reason, self.hold) {
             (None, _) => None,
-            (Some(r), Some((held, since))) if r == held && !slept && !set_back && !paused => {
+            (Some(r), Some((held, since)))
+                if r == held && !slept && !set_back && !paused && !off =>
+            {
                 Some((r, since))
             }
             (Some(r), _) => Some((r, now)),
@@ -530,20 +670,31 @@ impl Harness {
         }
         self.fullscreen_attended = fullscreen;
         let working = before.current.is_none();
-        if held && !paused && working {
+        // Outside the hours the status says so, and when they begin; a pause wins.
+        if off && !paused && working {
+            assert_eq!(after.state, State::OffHours, "at {local} local");
+            assert_eq!(after.held_by, Some(Hold::OffHours));
+            assert_eq!(
+                after.hours_begin,
+                Some(model_next(&settings.work_hours, local))
+            );
+        }
+        if held && !paused && working && !off {
             assert_eq!(after.state, State::Busy, "held by {reason:?}");
             assert_eq!(after.held_by, reason);
         }
-        if away && working && !paused {
+        if away && working && !paused && !off {
             assert_eq!(after.state, State::Idle, "away for {away_for} ms");
         }
 
-        // No reminder starts while held, paused or away. A warning already showing when the
-        // user leaves still turns into its break (see `a_warning_runs_out_while_away`).
-        if held || paused || (away && working) {
+        // No reminder starts by itself while held, paused, away or outside the hours. A warning
+        // already showing when the user leaves still turns into its break (see
+        // `a_warning_runs_out_while_away`); one showing when the hours end is withdrawn.
+        if held || paused || off || (away && working) {
             assert!(
                 starts.is_empty(),
-                "a reminder started while held {held}, paused {paused} or away {away}: {starts:?}"
+                "a reminder started while held {held}, paused {paused}, outside the hours {off} \
+                 or away {away}: {starts:?}"
             );
         }
         let minimal = self.minimal_expected(outlasted, fullscreen);
@@ -585,6 +736,7 @@ impl Harness {
         if let Some(c) = before.current.filter(|c| c.phase == PhaseKind::Warning)
             && now >= c.ends_at
             && !held
+            && !off
             && !slept
             && !set_back
         {
@@ -601,8 +753,9 @@ impl Harness {
             && !slept
             && !set_back
         {
-            if held {
-                // A call or fullscreen app that holds reminders withdraws the warning.
+            if held || off {
+                // A call or fullscreen app that holds reminders withdraws the warning, and so
+                // does the end of the hours.
                 assert_eq!(
                     out.events,
                     vec![Event::WarningEnded {
@@ -677,6 +830,22 @@ impl Harness {
                 .push((self.mono, self.mono - gap_mono, out.active_ms));
         }
         self.retracted += out.retracted_ms;
+        // Outside the hours the timers stand at zero, so every interval starts fresh when the
+        // hours begin (and `on_time` holds every reminder after it to a full interval).
+        // On every tick, also one that ends a warning or a break.
+        if off {
+            assert_eq!(
+                (after_snap.blink_ms, after_snap.short_ms, after_snap.long_ms),
+                (0, 0, 0),
+                "timers outside the hours"
+            );
+            self.since = [0; 3];
+        }
+        assert_eq!(
+            out.hours_began,
+            begun && settings.work_hours.enabled,
+            "the hours began at {local} local"
+        );
         // The timers lose what is taken back, and held reminders don't pile up: a timer stops
         // at its interval while held, so each reminder fires once when the user is free.
         let interval = [
@@ -699,6 +868,12 @@ impl Harness {
             (before_snap.long_ms, after_snap.long_ms),
         ] {
             assert!(a <= b + out.active_ms, "a timer grew by {} ms", a - b);
+            // The time before the hours began is no part of their first interval.
+            assert!(
+                !begun || a <= b,
+                "a timer grew by {} ms as the hours began",
+                a - b
+            );
         }
         // Time away long enough counts as the breaks it covers (README, "Smart pause").
         let rested = if slept { gap } else { 0 }.max(if away && working { away_for } else { 0 });
@@ -730,8 +905,16 @@ impl Harness {
             }
         }
 
-        // An active user gets each enabled break within its interval of active time.
-        let clean = !slept && !set_back && !away && !held && !before_snap.paused && !paused;
+        // An active user gets each enabled break within its interval of active time. (The tick
+        // on which the hours begin counts as screen time but not on the timers.)
+        let clean = !slept
+            && !set_back
+            && !away
+            && !held
+            && !off
+            && !begun
+            && !before_snap.paused
+            && !paused;
         if clean {
             for due in &mut self.due {
                 if *due == Due::Off {
@@ -825,7 +1008,7 @@ impl Harness {
     /// resumed while on, nothing starts while paused. `tick` says the scheduler started them
     /// by itself (a test nudge from a command may come during a break).
     fn apply(&mut self, events: &[Event], now: Millis, tick: bool) {
-        let s = self.settings();
+        let s = self.s.settings();
         let interval = [
             secs(s.blink.interval_secs),
             secs(s.short_break.interval_secs),
@@ -1002,13 +1185,26 @@ impl Harness {
             (None, Some(_)) => assert_eq!(status.state, State::Paused),
             (None, None) => assert!(matches!(
                 status.state,
-                State::Working | State::Idle | State::Busy
+                State::Working | State::Idle | State::Busy | State::OffHours
             )),
         }
-        if status.held_by.is_some() {
-            assert_eq!(status.state, State::Busy);
-            assert_eq!(status.outlasted, None);
+        match status.held_by {
+            Some(Hold::OffHours) => assert_eq!(status.state, State::OffHours),
+            Some(_) => {
+                assert_eq!(status.state, State::Busy);
+                assert_eq!(status.outlasted, None);
+            }
+            None => assert_ne!(status.state, State::OffHours),
         }
+        assert_ne!(
+            status.outlasted,
+            Some(Hold::OffHours),
+            "the hours are no signal"
+        );
+        assert_eq!(
+            status.hours_begin.is_some(),
+            status.state == State::OffHours
+        );
         let s = self.s.settings();
         if let Some(next) = status.next_break {
             let r = match next.kind {
@@ -1307,6 +1503,7 @@ impl Harness {
         self.due = [Due::Off; 2];
         self.unseen.clear();
         self.last_tick_mono = 0;
+        self.was_off = false;
         if back {
             self.set_back_at = Some(self.mono);
         }
@@ -1329,8 +1526,8 @@ proptest! {
 
     /// Any sequence of ticks, signals and commands keeps every invariant above.
     #[test]
-    fn random_sessions(settings in arb_settings(), steps in prop::collection::vec(arb_step(), 1..80)) {
-        let mut h = Harness::new(settings);
+    fn random_sessions((settings, offset) in arb_session(), steps in prop::collection::vec(arb_step(), 1..80)) {
+        let mut h = Harness::at(settings, offset);
         h.tick();
         for step in &steps {
             h.step(step);
@@ -1353,12 +1550,14 @@ proptest! {
         pause_at in prop::option::of(0..MAX_HOLD_MS),
         seed in any::<u64>(),
     ) {
-        let mut h = Harness::new(settings);
+        let mut h = Harness::new(Settings { work_hours: WorkHours::default(), ..settings });
         h.tick();
         for step in &prefix {
             h.step(step);
         }
         let mut s = h.settings();
+        // Hours of the user's own would hold them for as long as they say.
+        s.work_hours.enabled = false;
         if call {
             s.smart_pause.calls_enabled = true;
         } else {
@@ -1410,6 +1609,7 @@ proptest! {
         uneven in any::<bool>(),
         seed in any::<u64>(),
     ) {
+        let settings = Settings { work_hours: WorkHours::default(), ..settings };
         let mut h = Harness::new(settings.clone());
         h.tick();
         // A fullscreen app that doesn't hold the reminders, or none.
@@ -1466,4 +1666,138 @@ fn a_warning_runs_out_while_away() {
         seed: 1,
     });
     assert_eq!(h.s.status().state, State::OnBreak);
+}
+
+/// The steps a user can take outside the hours without leaving them: commands, signals and a few
+/// minutes at a time at the screen (no sleep, travel, restart or new settings).
+fn arb_command_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        4 => (1u16..=200, any::<bool>(), any::<u64>())
+            .prop_map(|(ticks, typing, seed)| Step::Run { ticks, gap: Gap::Steady, typing, seed }),
+        1 => any::<bool>().prop_map(Step::Fullscreen),
+        1 => any::<bool>().prop_map(Step::Call),
+        1 => Just(Step::Input),
+        3 => arb_kind().prop_map(Step::TakeBreak),
+        2 => Just(Step::Skip),
+        2 => Just(Step::Snooze),
+        2 => prop_oneof![Just(None), (1..=10 * MIN).prop_map(Some)].prop_map(Step::Pause),
+        2 => Just(Step::Resume),
+        2 => Just(Step::TriggerBlink),
+    ]
+}
+
+proptest! {
+    #![proptest_config(cases(200))]
+
+    /// Whatever the user asks for by hand works outside the hours (the harness checks each
+    /// command's result), and nothing starts by itself there: the state is only ever what the
+    /// user asked for, or outside the hours.
+    #[test]
+    fn commands_work_outside_the_hours(
+        settings in arb_settings_with(2 * 60 * 60, 10 * 60),
+        offset in arb_offset(),
+        steps in prop::collection::vec(arb_command_step(), 1..40),
+    ) {
+        // Hours that begin twelve hours from now and last six at most: forty steps of a few
+        // minutes each stay outside them.
+        let mut s = settings;
+        let length = 1 + (s.work_hours.end_minute + 24 * 60 - s.work_hours.start_minute) % (6 * 60);
+        let start = ((start_minute(offset) + 12 * 60) % (24 * 60)) as u32;
+        s.work_hours = WorkHours {
+            enabled: true,
+            days: Weekday::ALL.to_vec(),
+            start_minute: start,
+            end_minute: (start + length) % (24 * 60),
+        };
+        let mut h = Harness::at(s, offset);
+        h.tick();
+        let mut by_hand = 0;
+        for step in &steps {
+            let before = h.log.len();
+            h.step(step);
+            let state = h.s.status().state;
+            prop_assert!(
+                matches!(state, State::OffHours | State::Paused | State::OnBreak),
+                "{state:?} outside the hours after {step:?}"
+            );
+            let started = h.log[before..].iter().any(|(_, e)| matches!(e, Event::BreakStarted { .. } | Event::BlinkNudge { .. }));
+            if matches!(step, Step::TakeBreak(_) | Step::TriggerBlink) && started {
+                by_hand += 1;
+            }
+        }
+        let asked = steps.iter().filter(|s| matches!(s, Step::TriggerBlink)).count();
+        prop_assert!(by_hand >= asked, "a nudge asked for didn't come");
+    }
+
+    /// With the hours off, nothing about the scheduler changes: the same session gives the same
+    /// events, status and timers whatever days and times the hours have and whatever the time
+    /// zone, as with no hours at all.
+    #[test]
+    fn with_the_hours_off_nothing_changes(
+        settings in arb_settings(),
+        hours in arb_work_hours(),
+        offset in arb_offset(),
+        steps in prop::collection::vec(arb_step(), 1..60),
+    ) {
+        let off = WorkHours { enabled: false, ..hours };
+        let plain = Settings { work_hours: WorkHours::default(), ..settings.clone() };
+        let mut a = Harness::new(plain);
+        let mut b = Harness::at(Settings { work_hours: off.clone(), ..settings }, offset);
+        a.tick();
+        b.tick();
+        for step in &steps {
+            match step {
+                // Each keeps its own hours, off.
+                Step::SetSettings(s) => {
+                    a.step(&Step::SetSettings(Box::new(Settings { work_hours: WorkHours::default(), ..(**s).clone() })));
+                    b.step(&Step::SetSettings(Box::new(Settings { work_hours: off.clone(), ..(**s).clone() })));
+                }
+                Step::Toggle(Toggle::Hours) => continue,
+                // Only the one with a time zone travels.
+                Step::Travel(_) => b.step(step),
+                _ => {
+                    a.step(step);
+                    b.step(step);
+                }
+            }
+            prop_assert_eq!(&a.log, &b.log, "after {:?}", step);
+            prop_assert_eq!(a.s.status(), b.s.status());
+            prop_assert_eq!(a.s.snapshot(a.wall), b.s.snapshot(b.wall));
+            prop_assert_eq!((a.active, a.retracted), (b.active, b.retracted));
+        }
+    }
+}
+
+/// Hours across midnight in the harness's own arithmetic agree with what the examples say.
+#[test]
+fn the_models_hours_cross_midnight() {
+    let nights = WorkHours {
+        enabled: true,
+        days: vec![Weekday::Mon],
+        start_minute: 22 * 60,
+        end_minute: 6 * 60,
+    };
+    // Monday 2024-01-01, local.
+    let monday = 19_723 * DAY;
+    let at = |h: i64| monday + h * HOUR as i64;
+    assert!(model_quiet(&nights, at(21)));
+    assert!(!model_quiet(&nights, at(22)));
+    assert!(!model_quiet(&nights, at(29)));
+    assert!(model_quiet(&nights, at(30)));
+    assert_eq!(
+        model_next(&nights, at(30)),
+        HoursStart {
+            day: Weekday::Mon,
+            minute: 22 * 60,
+            in_days: 6
+        }
+    );
+    assert_eq!(
+        model_next(&nights, at(21)),
+        HoursStart {
+            day: Weekday::Mon,
+            minute: 22 * 60,
+            in_days: 0
+        }
+    );
 }

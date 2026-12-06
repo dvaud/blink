@@ -123,6 +123,7 @@ pub fn run() {
                 settings.smart_pause.fullscreen,
                 settings.smart_pause.calls_enabled
             );
+            log::info!("work hours: {}", settings.work_hours.describe());
             let stats = persist::load_stats(&handle);
             // Continue the timers and a pause from the last run; time switched off is time away.
             let scheduler = match persist::load_state(&handle) {

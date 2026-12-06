@@ -62,6 +62,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   reminders then play minimised, `Status::outlasted`), and a fullscreen app or an open microphone stands in
   for the user for `MAX_UNATTENDED_MS` at most. The ticker and dispatcher loops run each step in
   `engine::survive`, so a panic costs one tick, not every reminder after it.
+  Being outside the work hours (`State::OffHours`, `Hold::OffHours`, with `Status::hours_begin`) is such
+  a reason too, but the user's own choice and no signal: like a pause, `MAX_HOLD_MS` doesn't apply to it.
+- The work hours go by local time, which the core never reads: the shell passes the UTC offset on every
+  tick (`Scheduler::tick_local`, `engine::utc_offset_ms`), so daylight saving and travel apply at once. The
+  rule (inside the hours now, when they next begin, where "Pause until tomorrow" ends) is
+  `blink_core::hours`, with tests; change it there.
 - "Remind on fullscreen" is `SmartPause::fullscreen` (`never`, `minimal` the default, `always`); the settings
   window keeps `Settings::style` ("Always minimised") and strict mode under its closed "Advanced" section,
   which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration

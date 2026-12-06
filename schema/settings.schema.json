@@ -97,6 +97,22 @@
       "format": "uint32",
       "default": 2,
       "minimum": 0
+    },
+    "workHours": {
+      "description": "The days and hours in which reminders come by themselves; off by default.",
+      "$ref": "#/$defs/WorkHours",
+      "default": {
+        "days": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ],
+        "enabled": false,
+        "endMinute": 1080,
+        "startMinute": 540
+      }
     }
   },
   "$defs": {
@@ -221,6 +237,57 @@
           "type": "integer",
           "format": "uint32",
           "default": 120,
+          "minimum": 0
+        }
+      }
+    },
+    "Weekday": {
+      "type": "string",
+      "enum": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ]
+    },
+    "WorkHours": {
+      "description": "The hours in which reminders come by themselves. Outside them Blink stays quiet: the timers\nstand at zero, nothing starts by itself, and every interval starts fresh when the hours begin.\nWhat the user asks for by hand works at any time, and screen time is counted as always.",
+      "type": "object",
+      "properties": {
+        "days": {
+          "description": "The days on which the hours begin.",
+          "type": "array",
+          "default": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri"
+          ],
+          "items": {
+            "$ref": "#/$defs/Weekday"
+          }
+        },
+        "enabled": {
+          "description": "Off by default: reminders come whenever the user is at the screen.",
+          "type": "boolean",
+          "default": false
+        },
+        "endMinute": {
+          "description": "When they end, in minutes after local midnight. Earlier than the start means the next\nday: 22:00 to 06:00 is a night that belongs to the day it starts on.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 1080,
+          "minimum": 0
+        },
+        "startMinute": {
+          "description": "When the hours begin, in minutes after local midnight (540 is 09:00).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 540,
           "minimum": 0
         }
       }

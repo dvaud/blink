@@ -13,18 +13,21 @@ import {
   type Settings,
   type SettingsError,
   type State,
+  type WorkHours,
 } from "../lib/api";
 import { formatAccelerator, recordKey, speakAccelerator, type Platform } from "./shortcut";
 import { log } from "../lib/log";
 import { SettingsQueue } from "./settingsQueue";
 import { describeUpdate } from "./update";
 import { Week } from "./Week";
+import { WEEK, crossesMidnight, describeHoursBegin, minutesToTime, timeToMinutes, toggleDay } from "./workHours";
 
 const STATE_LABEL: Record<State, string> = {
   working: "Active",
   idle: "Away",
   busy: "Holding reminders",
   paused: "Paused",
+  offHours: "Outside your hours",
   warning: "Break soon",
   onBreak: "On a break",
 };
@@ -43,6 +46,10 @@ const FIELD_LABEL: Record<string, string> = {
   preBreakWarningSecs: "The warning before a break",
   snoozeSecs: "Snooze time",
   "smartPause.idleThresholdSecs": "Away time",
+  workHours: "Work hours",
+  "workHours.days": "Work days",
+  "workHours.startMinute": "The start of work hours",
+  "workHours.endMinute": "The end of work hours",
   "shortcuts.takeBreak": "The shortcut to take a break",
   "shortcuts.togglePause": "The shortcut to pause and resume",
   "shortcuts.skipBreak": "The shortcut to skip a break",
@@ -73,10 +80,11 @@ const FULLSCREEN_HINT: Record<FullscreenReminders, string> = {
 const HOLD_REASON: Record<Hold, string> = {
   fullscreen: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen” below.",
   call: "Reminders wait while the microphone is in use. To get them anyway, turn off “Hold reminders during calls” below.",
+  offHours: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask. The hours are under Work hours, below.",
 };
 
-/** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). */
-const OUTLASTED_REASON: Record<Hold, string> = {
+/** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours: they are no signal. */
+const OUTLASTED_REASON: Partial<Record<Hold, string>> = {
   fullscreen: "A fullscreen app has been in front for over 2 hours. Reminders play minimised until it no longer is.",
   call: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.",
 };
@@ -242,7 +250,7 @@ export function App() {
 
         {/* Both are needed: the platform decides how shortcuts are shown and which switches exist. */}
         {draft && overview && (
-          <Controls draft={draft} saved={saved} change={change} bad={bad} reminderErrors={reminderErrors} overview={overview} act={act} advancedOpen={advancedOpen} setAdvanced={setAdvanced} />
+          <Controls draft={draft} saved={saved} change={change} bad={bad} badExactly={(field) => invalid.get(field)} reminderErrors={reminderErrors} overview={overview} act={act} advancedOpen={advancedOpen} setAdvanced={setAdvanced} />
         )}
       </main>
 
@@ -271,6 +279,8 @@ function Controls(props: {
   saved: Settings | null;
   change: (patch: (s: Settings) => Settings) => Promise<boolean>;
   bad: (field: string) => string | undefined;
+  /** Why the last rejected change named exactly this field (not its group). */
+  badExactly: (field: string) => string | undefined;
   reminderErrors: (group: string) => { interval?: string; duration?: string };
   overview: Overview;
   act: (action: () => Promise<void>) => Promise<void>;
@@ -322,6 +332,13 @@ function Controls(props: {
           onChange={(fullscreen) => change((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreen } }))}
         />
       </Section>
+
+      <WorkHoursSection
+        hours={draft.workHours}
+        bad={bad}
+        badDays={props.badExactly("workHours.days")}
+        onChange={(patch) => change((s) => ({ ...s, workHours: { ...s.workHours, ...patch(s.workHours) } }))}
+      />
 
       <Section title="Breaks">
         <Field label="Warning before a break" hint={minimal ? "Minimised breaks start without one." : undefined}>
@@ -420,6 +437,101 @@ function Controls(props: {
   );
 }
 
+/**
+ * The work hours: a switch, the days (each one a button that is pressed or not, like the choices
+ * of `Segmented`) and the time they run from and to. Outside them no reminder comes by itself.
+ */
+function WorkHoursSection(props: {
+  hours: WorkHours;
+  bad: (field: string) => string | undefined;
+  /** Why the last rejected change refused the days. */
+  badDays: string | undefined;
+  /** Changes some of the hours' fields, from the hours in effect. */
+  onChange: (patch: (h: WorkHours) => Partial<WorkHours>) => void;
+}) {
+  const { hours, bad, badDays, onChange } = props;
+  const daysLabel = useId();
+  const daysHint = useId();
+  const timesHint = useId();
+  return (
+    <Section title="Work hours">
+      <Toggle
+        label="Remind me only during my work hours"
+        hint={hours.enabled ? "Outside them, no reminder comes by itself. Screen time still counts, and what you ask for (a break, a nudge, the shortcuts) still works." : "Reminders come at any time you're at the screen."}
+        checked={hours.enabled}
+        onChange={(enabled) => onChange(() => ({ enabled }))}
+      />
+      <div className="field segmented-field" role="group" aria-labelledby={daysLabel} aria-describedby={badDays ? daysHint : undefined}>
+        <span className="text">
+          <span id={daysLabel}>Days</span>
+          {badDays && <small id={daysHint} className="problem">{badDays}</small>}
+        </span>
+        <span className={`segmented ${badDays ? "invalid" : ""}`}>
+          {WEEK.map(({ day, short, name }) => (
+            <button key={day} type="button" tabIndex={0} aria-pressed={hours.days.includes(day)} onClick={() => onChange((h) => ({ days: toggleDay(h.days, day) }))}>
+              <span aria-hidden="true">{short}</span>
+              <span className="sr-only">{name}</span>
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="field hours">
+        <span className="text">
+          <span>Hours</span>
+          <small id={timesHint}>{hours.endMinute === 0 ? "They end at midnight." : crossesMidnight(hours) ? "They end the next day." : "Your local time, wherever you are."}</small>
+        </span>
+        <span className="reminder-fields">
+          <span aria-hidden="true">from</span>
+          <TimeInput label="Work hours from" describedBy={timesHint} value={hours.startMinute} invalid={bad("workHours.startMinute")} onChange={(startMinute) => onChange(() => ({ startMinute }))} />
+          <span aria-hidden="true">to</span>
+          <TimeInput label="Work hours to" describedBy={timesHint} value={hours.endMinute} invalid={bad("workHours.endMinute")} onChange={(endMinute) => onChange(() => ({ endMinute }))} />
+        </span>
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * A time of day, shown and typed in the system's 12- or 24-hour form (the platform's own time
+ * field). Like `NumberInput` it applies when it is entered: on Return or on leaving the field, so
+ * a half-typed time is never saved. Esc, or an emptied field, puts back the time in effect.
+ */
+function TimeInput(props: { label: string; describedBy?: string; value: number; invalid?: string; onChange: (minute: number) => void }) {
+  const { label, value, invalid, onChange } = props;
+  const reasonId = useId();
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    const minute = text === null ? null : timeToMinutes(text);
+    // Entered again unchanged still counts: it clears a mark left by a rejected value.
+    if (minute !== null) onChange(minute);
+    setText(null);
+  };
+  return (
+    <span className={`number time ${invalid ? "invalid" : ""}`}>
+      <input
+        type="time"
+        tabIndex={0}
+        step={60}
+        aria-label={label}
+        aria-describedby={[props.describedBy, invalid ? reasonId : null].filter(Boolean).join(" ") || undefined}
+        aria-invalid={invalid !== undefined}
+        title={invalid}
+        value={text ?? minutesToTime(value)}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            setText(null);
+          }
+        }}
+        onBlur={commit}
+      />
+      {invalid && <span className="sr-only" id={reasonId}>{invalid}</span>}
+    </span>
+  );
+}
+
 /** The first run: where Blink lives, what happens next, and the one choice worth making now. */
 function Welcome({ mac, draft, change, onDone }: { mac: boolean; draft: Settings; change: (patch: (s: Settings) => Settings) => void; onDone: () => void }) {
   const every = (secs: number) => formatSpan(secs * 1000);
@@ -470,7 +582,7 @@ function StatusCard({ overview, settings, headline: ref }: { overview: Overview;
   // Why reminders are waiting or look different, so that silence is never a mystery.
   let note: string | null = null;
   if (status.heldBy) note = HOLD_REASON[status.heldBy];
-  else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted];
+  else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted] ?? null;
   else if (settings?.style === "minimal") note = "Reminders are always minimised: a thin line of light on the screen edges (under Advanced).";
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = "A fullscreen app is in front: reminders are minimised.";
   let headline = STATE_LABEL[status.state];
@@ -478,6 +590,8 @@ function StatusCard({ overview, settings, headline: ref }: { overview: Overview;
     headline = `${status.nextBreak.kind === "long" ? "Long break" : "Eye break"} in ${formatDuration(status.nextBreak.inMs)}`;
   } else if (status.state === "working") {
     headline = "Breaks are off";
+  } else if (status.state === "offHours") {
+    headline = status.hoursBegin ? `Back ${describeHoursBegin(status.hoursBegin)}` : STATE_LABEL.offHours;
   } else if (status.state === "paused") {
     headline = status.pausedUntil ? `Paused for ${formatDuration(status.pausedUntil - Date.now())}` : "Paused until you resume";
   } else if (status.current) {
@@ -487,7 +601,7 @@ function StatusCard({ overview, settings, headline: ref }: { overview: Overview;
     <section className="card status" aria-label="Status">
       <div className="headline" ref={ref} tabIndex={-1}>{headline}</div>
       {status.nextBlinkInMs !== null && <div className="sub">Next blink nudge in {formatDuration(status.nextBlinkInMs)}</div>}
-      {note && <div className={`note ${status.heldBy ? "held" : ""}`}>{note}</div>}
+      {note && <div className={`note ${status.heldBy && status.heldBy !== "offHours" ? "held" : ""}`}>{note}</div>}
     </section>
   );
 }

@@ -143,6 +143,7 @@ h2 {
 }
 
 .pill.state-paused,
+.pill.state-offHours,
 .pill.state-idle,
 .pill.state-busy { background: var(--warn-bg); color: var(--warn); }
 .pill.state-warning,
@@ -507,6 +508,14 @@ button.primary {
   outline: none;
 }
 
+/* A time of day: as wide as the system's 12- or 24-hour form needs. */
+.number.time { padding-right: 2px; }
+.number.time input { width: auto; text-align: left; }
+
+/* The days row refused (no day left): marked like a refused number. */
+.segmented.invalid { border-color: var(--danger); }
+.field small.problem { color: var(--danger); }
+
 .number .unit {
   font-size: 12px;
   color: var(--ink-soft);
@@ -583,7 +592,8 @@ footer button { flex-shrink: 0; }
 .notice { color: var(--danger); }
 
 @media (max-width: 520px) {
-  .reminder { flex-direction: column; align-items: flex-start; }
+  .reminder,
+  .field.hours { flex-direction: column; align-items: flex-start; }
   .segmented-field { flex-direction: column; align-items: flex-start; }
   .signals { grid-template-columns: 1fr; }
   .tiles { grid-template-columns: 1fr; }

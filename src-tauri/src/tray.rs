@@ -199,7 +199,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             "blink" => engine::command(&app, |s, now| Ok(s.trigger_blink(now))),
             "pause-30" => pause(Some(30 * 60_000)),
             "pause-60" => pause(Some(60 * 60_000)),
-            "pause-tomorrow" => pause(Some(until_tomorrow_ms())),
+            "pause-tomorrow" => pause(Some(until_tomorrow_ms(&app))),
             "resume" => engine::command(&app, |s, _| Ok(s.resume())),
             "skip" => engine::command(&app, |s, now| s.skip(now)),
             "snooze" => engine::command(&app, |s, now| s.snooze(now)),
@@ -242,14 +242,29 @@ fn on_menu(app: &AppHandle, id: &str) {
     });
 }
 
-fn until_tomorrow_ms() -> Millis {
-    let now = chrono::Local::now();
-    now.date_naive()
-        .succ_opt()
-        .and_then(|day| day.and_hms_opt(0, 0, 0))
-        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
-        .map_or(8 * 3_600_000, |midnight| {
-            (midnight - now).num_milliseconds().max(0) as Millis
+/// "Pause until tomorrow": until midnight, or with work hours on, until the next day's hours
+/// begin (`WorkHours::tomorrow`, which keeps a night shift paused past midnight).
+fn until_tomorrow_ms(app: &AppHandle) -> Millis {
+    use chrono::{DateTime, Local, NaiveDateTime, TimeDelta};
+    let hours = engine::lock(app).scheduler.settings().work_hours.clone();
+    let now = Local::now();
+    let target: Option<NaiveDateTime> = if hours.enabled {
+        let local = now.naive_local().and_utc().timestamp_millis();
+        hours
+            .tomorrow(local)
+            .and_then(DateTime::from_timestamp_millis)
+            .map(|t| t.naive_utc())
+    } else {
+        now.date_naive()
+            .succ_opt()
+            .and_then(|day| day.and_hms_opt(0, 0, 0))
+    };
+    // A time the clocks skip (daylight saving begins) is taken an hour later.
+    let at = |t: NaiveDateTime| t.and_local_timezone(Local).earliest();
+    target
+        .and_then(|t| at(t).or_else(|| at(t + TimeDelta::hours(1))))
+        .map_or(8 * 3_600_000, |end| {
+            (end - now).num_milliseconds().max(0) as Millis
         })
 }
 
@@ -299,10 +314,18 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
             match status.held_by {
                 Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is in front",
                 Some(Hold::Call) => "Holding reminders: the microphone is in use",
-                None => "Holding reminders",
+                Some(Hold::OffHours) | None => "Holding reminders",
             }
             .into(),
             "On hold".into(),
+        ),
+        // The user's own hours: say when the reminders are back.
+        State::OffHours => (
+            match status.hours_begin {
+                Some(begin) => format!("Outside your hours · {}", begin.back()),
+                None => "Outside your hours".into(),
+            },
+            "Off hours".into(),
         ),
         State::Paused => match status.paused_until {
             Some(until) => (

@@ -14,10 +14,21 @@
       ]
     },
     "heldBy": {
-      "description": "What holds the reminders back; set while the state is `busy`.",
+      "description": "What holds the reminders back; set while the state is `busy` or `offHours`.",
       "anyOf": [
         {
           "$ref": "#/$defs/Hold"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hoursBegin": {
+      "description": "When the work hours begin again; set while the state is `offHours`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HoursStart"
         },
         {
           "type": "null"
@@ -126,7 +137,38 @@
           "description": "The microphone is in use.",
           "type": "string",
           "const": "call"
+        },
+        {
+          "description": "Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:\nit holds for as long as it says, and is never `outlasted`.",
+          "type": "string",
+          "const": "offHours"
         }
+      ]
+    },
+    "HoursStart": {
+      "description": "When the hours next begin, as the user reads it: a weekday and a time of day, local time.",
+      "type": "object",
+      "properties": {
+        "day": {
+          "$ref": "#/$defs/Weekday"
+        },
+        "inDays": {
+          "description": "Days from today: 0 is later today, 1 tomorrow.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "minute": {
+          "description": "Minutes after local midnight.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "day",
+        "minute",
+        "inDays"
       ]
     },
     "PhaseKind": {
@@ -138,14 +180,23 @@
     },
     "State": {
       "description": "The overall state, as shown in the tray.",
-      "type": "string",
-      "enum": [
-        "working",
-        "idle",
-        "busy",
-        "paused",
-        "warning",
-        "onBreak"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "working",
+            "idle",
+            "busy",
+            "paused",
+            "warning",
+            "onBreak"
+          ]
+        },
+        {
+          "description": "Outside the user's work hours: no reminder starts by itself.",
+          "type": "string",
+          "const": "offHours"
+        }
       ]
     },
     "Upcoming": {
@@ -164,6 +215,18 @@
       "required": [
         "kind",
         "inMs"
+      ]
+    },
+    "Weekday": {
+      "type": "string",
+      "enum": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
       ]
     }
   }

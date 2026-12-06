@@ -64,6 +64,9 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Sett
         updater::wake(&app);
     }
     log::info!("settings saved");
+    if settings.work_hours != previous.work_hours {
+        log::info!("work hours: {}", settings.work_hours.describe());
+    }
     Ok(settings)
 }
 

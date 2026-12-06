@@ -26,7 +26,15 @@
 //! marked `minimal` when a fullscreen app is in front and gets minimal reminders, or when the
 //! user chose that style for everything. A minimal break starts without a warning, because it
 //! closes nothing.
+//!
+//! The user may also choose the hours in which reminders come ([`WorkHours`]). Outside them
+//! nothing starts by itself (a warning showing is withdrawn, a break running finishes), the
+//! timers stand at zero so every interval starts fresh when the hours begin, and screen time and
+//! time away count as always. Like a pause, this is the user's own choice and no signal, so it
+//! holds for as long as it says ([`MAX_HOLD_MS`] is for signals). Whatever the user asks for by
+//! hand works at any time. The caller passes the local time in ([`Scheduler::tick_local`]).
 
+use crate::hours::{HoursStart, LocalMillis};
 use crate::settings::{FullscreenReminders, ReminderSettings, ReminderStyle, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -163,6 +171,8 @@ pub enum State {
     Idle,
     Busy,
     Paused,
+    /// Outside the user's work hours: no reminder starts by itself.
+    OffHours,
     Warning,
     OnBreak,
 }
@@ -175,6 +185,9 @@ pub enum Hold {
     Fullscreen,
     /// The microphone is in use.
     Call,
+    /// Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:
+    /// it holds for as long as it says, and is never `outlasted`.
+    OffHours,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -209,7 +222,7 @@ pub struct Upcoming {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: State,
-    /// What holds the reminders back; set while the state is `busy`.
+    /// What holds the reminders back; set while the state is `busy` or `offHours`.
     pub held_by: Option<Hold>,
     /// What held the reminders back for so long ([`MAX_HOLD_MS`]) that they now play anyway, in
     /// their minimal form, until it is gone.
@@ -219,6 +232,8 @@ pub struct Status {
     pub current: Option<CurrentPhase>,
     pub next_break: Option<Upcoming>,
     pub next_blink_in_ms: Option<Millis>,
+    /// When the work hours begin again; set while the state is `offHours`.
+    pub hours_begin: Option<HoursStart>,
 }
 
 impl Status {
@@ -246,6 +261,8 @@ pub struct TickOutput {
     /// Active time counted on earlier ticks that turned out to be time away (the wait before the
     /// user counted as away). Subtract it from the screen-time stats.
     pub retracted_ms: Millis,
+    /// The work hours began on this tick: the last tick was outside them, and they are still on.
+    pub hours_began: bool,
 }
 
 /// What survives a restart of the app: the active time each timer has counted, and a pause.
@@ -342,6 +359,12 @@ pub struct Scheduler {
     held_since: Option<Millis>,
     /// The reason reminders had to wait on the last tick, held or outlasted.
     hold_reason: Option<Hold>,
+    /// Local time minus the caller's clock, as last given to [`Scheduler::tick_local`].
+    utc_offset: i64,
+    /// Local time at the last tick; `None` before the first.
+    local: Option<LocalMillis>,
+    /// The last tick was outside the work hours.
+    was_off: bool,
 }
 
 impl Scheduler {
@@ -360,6 +383,9 @@ impl Scheduler {
             outlasted: None,
             held_since: None,
             hold_reason: None,
+            utc_offset: 0,
+            local: None,
+            was_off: false,
         }
     }
 
@@ -411,9 +437,24 @@ impl Scheduler {
         self.settings = settings;
     }
 
-    /// Advances the clock to `now`. Call this regularly (the app ticks twice a second).
+    /// [`Scheduler::tick`] with the offset of local time from `now`, in milliseconds (the UTC
+    /// offset in effect at `now` when `now` is Unix time): the work hours go by local time. The
+    /// caller asks for the offset at every tick, so it follows daylight saving and travel.
+    pub fn tick_local(&mut self, now: Millis, utc_offset_ms: i64, signals: Signals) -> TickOutput {
+        self.utc_offset = utc_offset_ms;
+        self.tick(now, signals)
+    }
+
+    /// Advances the clock to `now`, with local time at the offset last given to
+    /// [`Scheduler::tick_local`] (none: the caller's clock). Call this regularly (the app ticks
+    /// twice a second).
     pub fn tick(&mut self, now: Millis, signals: Signals) -> TickOutput {
         let mut out = TickOutput::default();
+        self.local = Some((now as i64).saturating_add(self.utc_offset));
+        // Outside the user's hours: nothing starts by itself.
+        let off = self.off_hours();
+        // The hours began since the last tick: the time before them doesn't count.
+        let begun = std::mem::replace(&mut self.was_off, off) && !off;
         let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
         // The clock was set back: the end of a running warning or break is now further away
         // than it was meant to be, so it is let go like after a gap.
@@ -454,7 +495,8 @@ impl Scheduler {
         // that ends in front of a fullscreen app starts that app's hold, not the call's again.
         if reason.is_none() {
             self.held_since = None;
-        } else if reason != self.hold_reason || away > 0 || set_back || self.paused.is_some() {
+        } else if reason != self.hold_reason || away > 0 || set_back || self.paused.is_some() || off
+        {
             self.held_since = Some(now);
         }
         self.hold_reason = reason;
@@ -488,6 +530,14 @@ impl Scheduler {
         if away_for <= gap {
             self.unconfirmed = 0;
         }
+
+        if off {
+            // Outside the hours the timers stand at zero on every tick (during a break, away or
+            // paused too), so every interval starts fresh when the hours begin.
+            self.elapsed = Elapsed::default();
+        }
+        // Not when the user switched the hours off: then they did not begin.
+        out.hours_began = begun && self.settings.work_hours.enabled;
 
         match &mut self.phase {
             Phase::Break {
@@ -532,6 +582,13 @@ impl Scheduler {
                         outcome: Outcome::Cancelled,
                     });
                     self.natural_break(away);
+                } else if off {
+                    // The hours ended: withdraw it. The timers start fresh when they begin.
+                    self.phase = Phase::Working;
+                    out.events.push(Event::WarningEnded {
+                        kind,
+                        outcome: Outcome::Cancelled,
+                    });
                 } else if busy {
                     // A call or fullscreen app started during the warning: withdraw it. The timers
                     // stay due, so the break is held and warned about again once the user is free.
@@ -590,12 +647,18 @@ impl Scheduler {
             return out;
         }
 
-        self.elapsed.blink += dt;
-        self.elapsed.short += dt;
-        self.elapsed.long += dt;
         out.active_ms = dt;
         // Busy time is confirmed screen time (`away_for` is 0 then).
         self.unconfirmed = (self.unconfirmed + dt).min(away_for);
+        if off {
+            // Screen time all the same: only the reminders keep to the hours.
+            return out;
+        }
+        if !begun {
+            self.elapsed.blink += dt;
+            self.elapsed.short += dt;
+            self.elapsed.long += dt;
+        }
 
         if busy {
             // Keep counting, but hold every reminder until the user is free; then each fires once.
@@ -796,27 +859,44 @@ impl Scheduler {
             Phase::Warning { .. } => State::Warning,
             Phase::Break { .. } => State::OnBreak,
             Phase::Working if paused => State::Paused,
+            Phase::Working if self.off_hours() => State::OffHours,
             Phase::Working => match self.activity {
                 Activity::Active => State::Working,
                 Activity::Idle => State::Idle,
                 Activity::Busy => State::Busy,
             },
         };
-        let working = matches!(self.phase, Phase::Working) && !paused;
+        let working = matches!(state, State::Working | State::Idle | State::Busy);
         let blink = self.settings.blink;
+        let off = state == State::OffHours;
         Status {
             state,
-            held_by: self.held_by.filter(|_| state == State::Busy),
+            held_by: if off {
+                Some(Hold::OffHours)
+            } else {
+                self.held_by.filter(|_| state == State::Busy)
+            },
             outlasted: self.outlasted,
             paused_until: self.paused.flatten(),
             current: self.current(),
             next_break: if working { self.next_break() } else { None },
             next_blink_in_ms: (working && blink.enabled)
                 .then(|| secs(blink.interval_secs).saturating_sub(self.elapsed.blink)),
+            hours_begin: self
+                .local
+                .filter(|_| off)
+                .and_then(|local| self.settings.work_hours.next_start_at(local)),
         }
     }
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
+
+    /// Outside the user's work hours at the last tick, by the settings in effect now (so a
+    /// change shows at once, and applies from the next tick).
+    fn off_hours(&self) -> bool {
+        self.local
+            .is_some_and(|local| self.settings.work_hours.quiet(local))
+    }
 
     /// Reminders that start now take their minimal form: the user's style, a fullscreen app in
     /// front that gets minimal reminders, or a call or fullscreen app that held them for too

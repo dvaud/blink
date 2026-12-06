@@ -63,6 +63,26 @@ This is the MVP: every core function works, with a basic but animated UI to test
     front", "the microphone is in use") and which setting decides it, and `Blink.log` records it.
   - A sleeping computer counts as time away, and so does time with Blink closed: quitting and reopening
     continues the timers and a pause where they were, and a night off starts fresh intervals.
+- **Work hours** (Settings → Work hours, off by default): the days and the hours in which reminders come
+  (Monday to Friday, 09:00 to 18:00 unless you change them). Hours that end before they start run past
+  midnight and belong to the day they start on: 22:00 to 06:00 on Friday is Friday night. Outside them no
+  blink nudge, warning or break starts by itself: a warning that is showing when the hours end goes away, a
+  break that is running finishes, and the timers stand at zero, so every interval starts fresh when the hours
+  begin. Screen time and time away are counted as always, and what you ask for works at any time (a break,
+  the blink nudge, the shortcuts, pausing). The tray says "Outside your hours · back Mon 09:00" (the menu
+  bar "Off hours"), the settings window says when reminders are back, and `Blink.log` records it. The hours
+  are your own choice, not a signal like a call, so the 2-hour limit doesn't apply to them. In detail:
+  - A pause wins: while paused, the tray says so. A pause that ends outside the hours leaves them quiet.
+  - "Pause until tomorrow" lasts until the hours begin on the next day that has them, so a night shift
+    paused after midnight stays paused until the next night, not until 00:00 in the middle of this one.
+    With hours on only a few days, that is the next of them: on Monday-only hours, a pause on Tuesday lasts
+    until next Monday.
+  - A snoozed break that would come after the hours end doesn't come; the next hours start fresh.
+  - A computer that sleeps (or Blink closed) across the start of the hours wakes to fresh intervals, and
+    nothing comes at once.
+  - The hours go by the computer's clock and time zone, read on every tick: daylight saving, travelling to
+    another time zone and a clock set back or forward apply at once. A clock set back to before the start
+    makes Blink quiet until the hours begin again.
 - **Tray / menu bar**: time to the next break (shown next to the icon on macOS, unless turned off in
   Settings → General; the eye closes while Blink is paused); take a break now; skip or snooze the warning or
   break that is on (not during a strict break); pause for 30 min, 1 h or until tomorrow; resume; settings;
@@ -86,7 +106,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
   the background and verify its signature. It installs when you choose **Restart to update** (tray or settings),
   never by itself in the middle of your work. Can be switched off.
 - **Settings window**: intervals and durations, reminders over fullscreen apps, warning and snooze length, the
-  end-of-break chime, smart pause options, shortcuts, launch at login, the menu bar timer (macOS), updates.
+  end-of-break chime, smart pause options, work hours, shortcuts, launch at login, the menu bar timer (macOS), updates.
   Changes apply as they are made, as in macOS's own settings: a switch or a choice at once, a number when
   it is entered (Return, Tab or clicking elsewhere); a value the app can't accept is put back and the
   reason shown. Under **Advanced** (closed until you open it, or until one of them is on): *Always
@@ -107,6 +127,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
 crates/core   blink-core: pure Rust, no OS or UI code; the caller passes the time in, so tests run
               hours of simulated use instantly.
   scheduler     the reminder state machine, and the snapshot of it that survives a restart
+  hours         work hours: inside them now, and when they next begin, in local time the shell passes in
   settings      defaults, validation, lenient loading (old and new files keep every valid value)
   stats         per-day counters
   shortcuts     the shortcut format (parsing, validation) and what each shortcut does
@@ -248,6 +269,14 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
     on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
     choice, so it becomes the new default. *Never* shows only for a file that says `"fullscreen": "never"`.
+21. **Work hours** (Settings → Work hours): switch them on and set them to end a few minutes from now. When
+    they end, a warning that is showing goes away, the tray says "Outside your hours · back …" (the menu bar
+    "Off hours"), the status card "Back …", and no reminder comes by itself; Eye break now and Blink nudge
+    still work. Set the start a minute ahead: when it comes, the tray counts down a full eye-break interval.
+    "Pause until tomorrow" outside them pauses until the next work day's start. Taking away the last day, or
+    setting the end to the start, is refused with the reason shown. With 12-hour time in the system's
+    settings, the From and To fields show AM and PM. Change the time zone (or wait for daylight saving): the
+    hours follow local time.
 
 ### Logs
 
@@ -257,10 +286,13 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 - **macOS**: `~/Library/Logs/com.blinkreminder.desktop/Blink.log`
 
 When a reminder didn't come, the log says why. At the start it has the settings that decide it
-(`reminders: style …, over fullscreen apps …`). Every change of state is a line (`state: active`, `state: away,
+(`reminders: style …, over fullscreen apps …`, and `work hours: Mon Tue Wed Thu Fri 09:00-18:00` or `off`, also
+logged when they change). Every change of state is a line (`state: active`, `state: away,
 timers stopped`, `state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line,
 and the light overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a
-warning when it was probably not on screen. An overlay that stops answering is replaced (`a light overlay is
+warning when it was probably not on screen.
+Leaving the work hours is a state line too (`state: outside your hours, reminders back Mon 09:00`), and so
+is their start (`your work hours have begun`). An overlay that stops answering is replaced (`a light overlay is
 not responding; building new ones`), and a panic is logged without ending the timers.
 
 ### Known limitations (MVP)
@@ -284,6 +316,9 @@ not responding; building new ones`), and a panic is logged without ending the ti
 - The end-of-break chime has not been heard on real hardware yet (the Linux test container has no sound
   device); only its timing logic is checked.
 - Linux runs (see "Running on Linux") but has no idle, fullscreen, call detection or updates and isn't a target.
+- The tray writes the time the work hours begin as `09:00`, whatever the system's 12- or 24-hour setting; the
+  settings window follows that setting. A change of time zone reaches Blink as soon as the OS reports it
+  (on macOS through `/etc/localtime`), which has not been tried on real hardware yet.
 - Code signing and updates are set up in the workflows but need the certificates and secrets listed under
   "Releases" before they take effect, and an update feed the installed apps can reach.
 - Shortcut recording turns all of Blink's shortcuts off while the field is active, so recording one that is
