@@ -93,6 +93,10 @@ This is the MVP: every core function works, with a basic but animated UI to test
   minimised* (every reminder in its minimal form, in any app), *Strict mode* (no skip, snooze or pause
   during a break) and the live detection values (idle seconds, fullscreen, microphone), to see what smart
   pause sees. It also shows the last 7 days: screen time per day, breaks taken and skipped, blink nudges.
+  A break that ran its length counts as taken if the keyboard and mouse were left alone for at least half of
+  it (each input counts as 2 s of use, so one touch doesn't tip it; being away or asleep counts as
+  resting), and as *worked through* otherwise; either way the timers reset as usual. The arrows beside the
+  title step back through earlier weeks, as far as the oldest day on record (stats are kept for 400 days).
   On the first run it opens by itself with a short welcome (where Blink lives, what comes next, launch at
   login). It follows the system's light or dark appearance and "Increase contrast", zooms with ⌘/Ctrl +,
   − and 0 (the page and its window grow together, and the level is kept), and works with VoiceOver and the keyboard alone (also without macOS's "Keyboard navigation").
@@ -199,6 +203,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
     break continues where it was, and a pause is still on.
 12. Settings: "Last 7 days" shows today's bar growing; pointing at a day shows its numbers under the chart.
+    Let an eye break run without touching anything, then type through the next one: the first adds one to
+    "Breaks taken", the second to "worked through". The arrows step to earlier weeks and back, and stop at
+    the oldest.
     Entering an out-of-range value (an eye break every 0.1 min) puts back the value in effect, marks the field
     and says what is allowed; a switch flipped right after it still applies. A number typed and then left
     with ⌘W (or the close button) without Return is applied before the window closes.

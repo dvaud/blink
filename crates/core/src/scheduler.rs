@@ -57,6 +57,12 @@ pub const MAX_HOLD_MS: Millis = 2 * 60 * 60 * 1000;
 /// Blink nudges are held back when a break is due within this margin, so the two don't collide.
 const BLINK_BREAK_MARGIN_MS: Millis = 30_000;
 
+/// During a break, the keyboard and mouse count as in use for this long after each input. A
+/// break counts as worked through ([`Outcome::WorkedThrough`]) when they were in use for more
+/// than half of it. Less than half of the shortest break (5 s), so one touch of the mouse never
+/// tips a rested break; long enough to bridge the pauses of someone typing through one.
+pub const IN_USE_AFTER_INPUT_MS: Millis = 2_000;
+
 fn secs(s: u32) -> Millis {
     Millis::from(s) * 1000
 }
@@ -84,8 +90,12 @@ pub struct Signals {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
-    /// The break ran its full length (or the user was away for it).
+    /// The break ran its full length and the user rested: the keyboard and mouse were left
+    /// alone for at least half of it. Also a break the user was away or asleep for.
     Completed,
+    /// The break ran its full length, but the keyboard or mouse was in use for more than half
+    /// of it ([`IN_USE_AFTER_INPUT_MS`]). The timers reset as after a rested break.
+    WorkedThrough,
     /// The warning ended because its break started.
     Started,
     Skipped,
@@ -291,6 +301,11 @@ enum Phase {
         strict: bool,
         /// Its form is fixed at the start too: a break doesn't change shape half-way.
         minimal: bool,
+        /// How long the keyboard or mouse has been in use during the break, counting the
+        /// [`IN_USE_AFTER_INPUT_MS`] after each input seen so far (to the break's end at most).
+        in_use: Millis,
+        /// Where the time counted in `in_use` ends, so overlapping inputs count once.
+        in_use_until: Millis,
     },
 }
 
@@ -468,17 +483,42 @@ impl Scheduler {
             _ => signals.idle_ms,
         };
 
-        match self.phase {
-            Phase::Break { kind, ends_at, .. } => {
-                // Being away during a break (laptop closed) still counts as resting.
+        match &mut self.phase {
+            Phase::Break {
+                kind,
+                started_at,
+                ends_at,
+                in_use,
+                in_use_until,
+                ..
+            } => {
+                let (kind, started_at, ends_at) = (*kind, *started_at, *ends_at);
+                // Each input since the break began keeps the keyboard and mouse in use for a
+                // moment; inputs close together count their overlap once. Input from before the
+                // break (the typing it interrupted) doesn't count.
+                let last_input = now.saturating_sub(signals.idle_ms);
+                if away == 0 && !set_back && last_input > started_at {
+                    let from = last_input.max(*in_use_until);
+                    let until = (last_input + IN_USE_AFTER_INPUT_MS).min(ends_at);
+                    *in_use += until.saturating_sub(from);
+                    *in_use_until = (*in_use_until).max(until);
+                }
+                let worked = in_use.saturating_mul(2) > ends_at.saturating_sub(started_at);
+                // Being away during a break (laptop closed) counts as resting.
                 if away > 0 || set_back || now >= ends_at {
-                    self.finish_break(kind, Outcome::Completed, &mut out.events);
+                    let outcome = if worked && away == 0 && !set_back {
+                        Outcome::WorkedThrough
+                    } else {
+                        Outcome::Completed
+                    };
+                    self.finish_break(kind, outcome, &mut out.events);
                     // A night asleep is also time away for the timers this break doesn't cover.
                     self.natural_break(away);
                 }
                 return out;
             }
             Phase::Warning { kind, ends_at, .. } => {
+                let (kind, ends_at) = (*kind, *ends_at);
                 if away > 0 || set_back {
                     self.phase = Phase::Working;
                     out.events.push(Event::WarningEnded {
@@ -732,6 +772,7 @@ impl Scheduler {
                 ends_at,
                 strict,
                 minimal,
+                ..
             } => Some(CurrentPhase {
                 phase: PhaseKind::Break,
                 kind,
@@ -892,6 +933,8 @@ impl Scheduler {
             ends_at,
             strict,
             minimal,
+            in_use: 0,
+            in_use_until: now,
         };
         events.push(Event::BreakStarted {
             kind,

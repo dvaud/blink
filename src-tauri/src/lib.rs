@@ -81,6 +81,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::get_overview,
+            commands::get_history,
             commands::current_phase,
             commands::take_break,
             commands::skip_break,

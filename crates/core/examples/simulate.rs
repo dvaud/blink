@@ -3,9 +3,9 @@
 //! cargo run -p blink-core --example simulate
 //!
 //! The session: 70 minutes of work, a 3-minute coffee break away from the keyboard, then a
-//! 15-minute video call, then more work. Default settings.
+//! 15-minute video call, then more work. The user rests through every break. Default settings.
 
-use blink_core::{Scheduler, Settings, Signals};
+use blink_core::{PhaseKind, Scheduler, Settings, Signals};
 
 const TICK_MS: u64 = 500;
 
@@ -20,10 +20,16 @@ fn main() {
     let mut idle_since: Option<u64> = None;
 
     for now in (0..=minutes(120)).step_by(TICK_MS as usize) {
-        let away = (minutes(70)..minutes(73)).contains(&now);
+        // Away from the keyboard, or resting the eyes during a break.
+        let on_break = scheduler
+            .current()
+            .filter(|c| c.phase == PhaseKind::Break)
+            .map(|c| c.started_at);
+        let away = (minutes(70)..minutes(73)).contains(&now) || on_break.is_some();
         let in_call = (minutes(80)..minutes(95)).contains(&now);
         let idle_ms = if away {
-            now - *idle_since.get_or_insert(now)
+            // Hands off since the break began (or since going away).
+            now - *idle_since.get_or_insert(on_break.unwrap_or(now))
         } else {
             idle_since = None;
             0

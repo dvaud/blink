@@ -170,7 +170,8 @@ async function init() {
   await onBlinkEvent((event) => {
     // A minimal break is drawn by the light overlays (nudge.ts): this screen stays away.
     if (event.type === "breakStarted" && !event.minimal) void start(event);
-    if (event.type === "breakEnded") leave(event.outcome === "completed");
+    // A break ran its length whether the user rested or worked through it: both end with the chime.
+    if (event.type === "breakEnded") leave(event.outcome === "completed" || event.outcome === "workedThrough");
   });
   const phase = await api.currentPhase();
   if (phase?.phase === "break" && !phase.minimal) void start(phase);

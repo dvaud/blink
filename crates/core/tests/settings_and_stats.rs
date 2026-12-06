@@ -208,6 +208,13 @@ fn stats_count_outcomes_per_day() {
     );
     stats.record(
         day,
+        &Event::BreakEnded {
+            kind: BreakKind::Long,
+            outcome: Outcome::WorkedThrough,
+        },
+    );
+    stats.record(
+        day,
         &Event::WarningEnded {
             kind: BreakKind::Short,
             outcome: Outcome::Skipped,
@@ -233,6 +240,7 @@ fn stats_count_outcomes_per_day() {
         DayStats {
             blink_nudges: 1,
             breaks_completed: 1,
+            breaks_worked_through: 1,
             breaks_skipped: 1,
             breaks_snoozed: 1,
             active_ms: 1500
@@ -246,6 +254,32 @@ fn stats_count_outcomes_per_day() {
     assert_eq!(history[0].date, "2026-11-29");
     assert_eq!(history[0].stats, DayStats::default());
     assert_eq!(history[1].stats.breaks_completed, 1);
+}
+
+#[test]
+fn stats_saved_before_worked_through_breaks_were_counted_still_load() {
+    let json = r#"{"days":{"2026-11-30":{"blinkNudges":4,"breaksCompleted":3,"breaksSkipped":1,"breaksSnoozed":0,"activeMs":60000}}}"#;
+    let stats: Stats = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        stats.day("2026-11-30"),
+        DayStats {
+            blink_nudges: 4,
+            breaks_completed: 3,
+            breaks_worked_through: 0,
+            breaks_skipped: 1,
+            breaks_snoozed: 0,
+            active_ms: 60_000,
+        }
+    );
+}
+
+#[test]
+fn stats_know_their_oldest_day() {
+    let mut stats = Stats::default();
+    assert_eq!(stats.first_day(), None);
+    stats.add_active("2026-11-30", 1);
+    stats.add_active("2026-10-02", 1);
+    assert_eq!(stats.first_day(), Some("2026-10-02"));
 }
 
 #[test]

@@ -190,7 +190,9 @@ else
   expect "warning, then break" grep -q "event: WarningEnded { kind: Short, outcome: Started }" "$log"
   expect "the break is full" grep -q "event: BreakStarted { kind: Short.*minimal: false" "$log"
 fi
-expect "break completed" grep -q "event: BreakEnded { kind: Short, outcome: Completed }" "$log"
+# Linux has no idle detection (`platform/other.rs` reports input on every tick), so the break
+# that runs its length counts as worked through here; on Windows and macOS it depends on the input.
+expect "break ran its length" grep -Eq "event: BreakEnded \{ kind: Short, outcome: (Completed|WorkedThrough) \}" "$log"
 expect "timers saved" grep -q '"savedAt"' "$out/state.json"
 expect "global shortcuts registered" grep -q "4 global shortcuts registered, 0 unavailable" "$log"
 expect "pause shortcut pauses" grep -q "event: Paused { until: None }" "$log"

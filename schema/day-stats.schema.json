@@ -17,6 +17,7 @@
       "minimum": 0
     },
     "breaksCompleted": {
+      "description": "Breaks that ran their full length while the user rested (or was away).",
       "type": "integer",
       "format": "uint32",
       "default": 0,
@@ -29,6 +30,13 @@
       "minimum": 0
     },
     "breaksSnoozed": {
+      "type": "integer",
+      "format": "uint32",
+      "default": 0,
+      "minimum": 0
+    },
+    "breaksWorkedThrough": {
+      "description": "Breaks that ran their full length while the user kept typing or using the mouse\n(`Outcome::WorkedThrough`). Stats saved before this was counted have none: their\n`breaks_completed` include such breaks.",
       "type": "integer",
       "format": "uint32",
       "default": 0,

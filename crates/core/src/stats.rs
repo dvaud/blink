@@ -11,7 +11,12 @@ use ts_rs::TS;
 #[serde(default, rename_all = "camelCase")]
 pub struct DayStats {
     pub blink_nudges: u32,
+    /// Breaks that ran their full length while the user rested (or was away).
     pub breaks_completed: u32,
+    /// Breaks that ran their full length while the user kept typing or using the mouse
+    /// (`Outcome::WorkedThrough`). Stats saved before this was counted have none: their
+    /// `breaks_completed` include such breaks.
+    pub breaks_worked_through: u32,
     pub breaks_skipped: u32,
     pub breaks_snoozed: u32,
     /// Active screen time counted by the scheduler.
@@ -42,6 +47,10 @@ impl Stats {
                 outcome: Outcome::Completed,
                 ..
             } => entry.breaks_completed += 1,
+            Event::BreakEnded {
+                outcome: Outcome::WorkedThrough,
+                ..
+            } => entry.breaks_worked_through += 1,
             Event::BreakEnded {
                 outcome: Outcome::Skipped,
                 ..
@@ -77,6 +86,11 @@ impl Stats {
 
     pub fn day(&self, day: &str) -> DayStats {
         self.days.get(day).copied().unwrap_or_default()
+    }
+
+    /// The oldest day on record, `YYYY-MM-DD`.
+    pub fn first_day(&self) -> Option<&str> {
+        self.days.keys().next().map(String::as_str)
     }
 
     /// The stats for each of `dates`, in that order; days without a record count as zero.

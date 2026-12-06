@@ -65,16 +65,21 @@ const settings = {
   menuBarTimer: true,
 };
 
-function history(busy) {
+/** Made-up stats go back this many weeks before the last seven days. */
+const EARLIER_WEEKS = 3;
+
+/** Seven days, `weeksBack` weeks before the last seven. */
+function history(busy, weeksBack = 0) {
   const today = new Date();
   return Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(today.getTime() - (6 - i) * DAY).toISOString().slice(0, 10);
-    const h = busy ? [5.5, 7.2, 3.1, 0, 6.4, 8.1, 2.3][i] : 0;
+    const date = new Date(today.getTime() - (6 - i + 7 * weeksBack) * DAY).toISOString().slice(0, 10);
+    const h = busy ? [5.5, 7.2, 3.1, 0, 6.4, 8.1, 2.3][(i + weeksBack * 3) % 7] * (1 - 0.15 * weeksBack) : 0;
     return {
       date,
       stats: {
         blinkNudges: Math.round(h * 11),
         breaksCompleted: Math.round(h * 2.4),
+        breaksWorkedThrough: Math.round(h * 0.6),
         breaksSkipped: Math.round(h * 0.4),
         breaksSnoozed: Math.round(h * 0.3),
         activeMs: h * 3_600_000,
@@ -97,6 +102,8 @@ function overview(patch = {}) {
     },
     signals: { idleMs: 2_000, fullscreen: false, inCall: false, ...patch.signals },
     history: history(patch.busy ?? true),
+    // The oldest day of the made-up weeks; nothing before the first run.
+    firstDay: (patch.busy ?? true) ? history(true, EARLIER_WEEKS)[0].date : null,
     platform: patch.platform ?? "macos",
     version: "0.1.0",
     shortcutProblems: patch.shortcutProblems ?? [],
@@ -223,6 +230,53 @@ async function zoomIn(page) {
   return failures;
 }
 
+/**
+ * Steps back to the oldest week on record and forward again: the title names each week, the
+ * step back stops at the oldest one (and keeps focus), the step forward ends at the last 7 days.
+ */
+async function earlierWeeks(page) {
+  const failures = [];
+  const title = () => page.locator("#week-title").textContent();
+  const back = page.getByRole("button", { name: "Earlier week" });
+  const later = page.getByRole("button", { name: "Later week" });
+  if ((await later.getAttribute("aria-disabled")) !== "true") failures.push("a later week is offered from the last 7 days");
+  // A week that fails to load leaves the last 7 days on screen, and the next step asks for it again.
+  await page.evaluate(() => (window.__failHistory = true));
+  await back.click();
+  await page.waitForTimeout(150);
+  await page.evaluate(() => (window.__failHistory = false));
+  if ((await title()) !== "Last 7 days") failures.push(`after a week failed to load, the title is "${await title()}"`);
+  for (let i = 0; i < EARLIER_WEEKS + 1; i++) {
+    await back.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+  }
+  const oldest = await title();
+  if (!/^[A-Z][a-z]+ \d+(, \d{4})? – /.test(oldest ?? "")) failures.push(`the oldest week is titled "${oldest}"`);
+  const calls = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "get_history").map((c) => c.args.weeksBack));
+  if (calls.join() !== "1,1,2,3") failures.push(`weeks asked for: ${calls.join()} (the step back must stop at the oldest)`);
+  if ((await back.getAttribute("aria-disabled")) !== "true") failures.push("an earlier week is offered past the oldest day on record");
+  if (!(await back.evaluate((el) => el === document.activeElement))) failures.push("focus left the step back at the oldest week");
+  const firstBar = await page.locator(".day").first().getAttribute("aria-label");
+  if (!firstBar?.includes("worked through")) failures.push(`a day's description leaves out worked-through breaks: ${firstBar}`);
+  await later.click();
+  await page.waitForTimeout(150);
+  if ((await title()) === oldest) failures.push("the step forward didn't change the week");
+  // On to the last 7 days, and no further.
+  for (let i = 0; i < EARLIER_WEEKS; i++) {
+    await later.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+  }
+  if ((await title()) !== "Last 7 days") failures.push(`stepping forward ended at "${await title()}"`);
+  if ((await later.getAttribute("aria-disabled")) !== "true") failures.push("a later week is offered after the last 7 days");
+  if (!(await later.evaluate((el) => el === document.activeElement))) failures.push("focus left the step forward at the last 7 days");
+  // One week back for the screenshot.
+  await back.click();
+  await page.waitForTimeout(150);
+  return failures;
+}
+
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
@@ -235,6 +289,7 @@ const states = [
   ["shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings],
   ["advanced-in-use", overview(), { ...settings, strictMode: true, style: "minimal" }],
   ["narrow", overview(), settings, { width: 420, height: 900 }],
+  ["earlier-week", overview(), settings, undefined, earlierWeeks],
   ["windows", overview({ platform: "windows" }), settings],
   ["invalid-save", overview(), settings, undefined, rejectThenSwitch],
   ["shortcut-recorded", overview(), settings, undefined, recordShortcut],
@@ -247,6 +302,7 @@ const states = [
   ["light-advanced", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), { ...settings, strictMode: true }, undefined, undefined, "light"],
   ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, undefined, "light"],
   ["light-invalid-save", overview(), settings, undefined, rejectThenSwitch, "light"],
+  ["light-earlier-week", overview(), settings, undefined, earlierWeeks, "light"],
   // macOS "Increase contrast" and "Reduce motion", in both appearances.
   ["more-contrast", overview(), settings, undefined, contrastAndMotion, "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["light-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, contrastAndMotion, "light", { contrast: "more", reducedMotion: "reduce" }],
@@ -259,7 +315,7 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(
-    ({ ov, st }) => {
+    ({ ov, st, weeks }) => {
       let saved = structuredClone(st);
       let recording = false;
       window.__saved = saved;
@@ -286,6 +342,9 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
               return structuredClone(saved);
             case "get_overview":
               return structuredClone(ov);
+            case "get_history":
+              if (window.__failHistory) throw { code: "system", message: "no stats", fields: [] };
+              return structuredClone(weeks[args.weeksBack] ?? weeks[0].map((d) => ({ ...d, stats: { ...d.stats, activeMs: 0 } })));
             case "save_settings": {
               const s = args.settings;
               const fields = [];
@@ -324,7 +383,7 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
         },
       };
     },
-    { ov, st },
+    { ov, st, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
   await page.waitForSelector(".card");

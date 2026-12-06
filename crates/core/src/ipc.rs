@@ -17,6 +17,9 @@ pub struct Overview {
     pub signals: Signals,
     /// The last seven days, oldest first; the last entry is today.
     pub history: Vec<HistoryDay>,
+    /// The oldest day on record (`YYYY-MM-DD`), as far back as earlier weeks of the history go;
+    /// `None` before anything is recorded.
+    pub first_day: Option<String>,
     /// `windows`, `macos` or `linux`.
     pub platform: &'static str,
     /// The app's version, such as `0.2.0`.

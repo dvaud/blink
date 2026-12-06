@@ -190,9 +190,14 @@
           ]
         },
         {
-          "description": "The break ran its full length (or the user was away for it).",
+          "description": "The break ran its full length and the user rested: the keyboard and mouse were left\nalone for at least half of it. Also a break the user was away or asleep for.",
           "type": "string",
           "const": "completed"
+        },
+        {
+          "description": "The break ran its full length, but the keyboard or mouse was in use for more than half\nof it ([`IN_USE_AFTER_INPUT_MS`]). The timers reset as after a rested break.",
+          "type": "string",
+          "const": "workedThrough"
         },
         {
           "description": "The warning ended because its break started.",

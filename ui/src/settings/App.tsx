@@ -218,7 +218,7 @@ export function App() {
           />
         )}
         {overview && <StatusCard overview={overview} settings={saved} headline={headline} />}
-        {overview && <Week history={overview.history} />}
+        {overview && <Week history={overview.history} firstDay={overview.firstDay} />}
 
         <Section title="Try it">
           <div className="buttons">

@@ -98,10 +98,10 @@ pub fn today() -> String {
     chrono::Local::now().format(DATE).to_string()
 }
 
-/// The last `days` local dates, oldest first, ending today.
-pub fn recent_days(days: u64) -> Vec<String> {
+/// `days` local dates, oldest first, ending `before` days before today (0: ending today).
+pub fn recent_days(days: u64, before: u64) -> Vec<String> {
     let today = chrono::Local::now().date_naive();
-    (0..days)
+    (before..before.saturating_add(days))
         .rev()
         .filter_map(|ago| today.checked_sub_days(chrono::Days::new(ago)))
         .map(|day| day.format(DATE).to_string())

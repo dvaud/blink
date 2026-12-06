@@ -215,6 +215,34 @@ h2 {
   .week { --bar: #8467d8; --bar-today: #5b21b6; }
 }
 
+.week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.week-head h2 { margin: 0; }
+
+.week-steps {
+  display: flex;
+  gap: 4px;
+}
+
+/* Earlier and later weeks: small versions of the window's buttons. */
+.week button.step {
+  min-width: 28px;
+  padding: 1px 8px 3px;
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.week button.step[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.week button.step[aria-disabled="true"]:hover { background: var(--control); }
+.week button.step[aria-disabled="true"]:active { transform: none; }
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

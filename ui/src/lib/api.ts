@@ -10,6 +10,7 @@ import type {
   BreakKind,
   CurrentPhase,
   ErrorCode,
+  HistoryDay,
   Overview,
   Settings,
   SurfaceInfo,
@@ -28,6 +29,8 @@ export const api = {
   /** Resolves with the settings as saved; rejects with an {@link AppError}. */
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   getOverview: () => invoke<Overview>("get_overview"),
+  /** The seven days `weeksBack` weeks before the last seven (which the overview has), oldest first. */
+  getHistory: (weeksBack: number) => invoke<HistoryDay[]>("get_history", { weeksBack }),
   currentPhase: () => invoke<CurrentPhase | null>("current_phase"),
   takeBreak: (kind: BreakKind) => invoke<void>("take_break", { kind }),
   skipBreak: () => invoke<void>("skip_break"),

@@ -18,8 +18,9 @@ pub mod stats;
 pub use ipc::{AppError, ErrorCode, Overview, UpdateStatus};
 pub use layout::{Display, Rect, SurfaceInfo};
 pub use scheduler::{
-    Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
-    Millis, Outcome, PhaseKind, Scheduler, Signals, Snapshot, State, Status, TickOutput, Upcoming,
+    Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, IN_USE_AFTER_INPUT_MS,
+    MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, Scheduler, Signals, Snapshot,
+    State, Status, TickOutput, Upcoming,
 };
 pub use settings::{
     FullscreenReminders, ReminderSettings, ReminderStyle, Settings, SettingsError, SmartPause,

@@ -71,6 +71,32 @@ impl Sim {
         self.run(until, Signals::default(), false);
     }
 
+    /// Ticks until `until` without any input from now on.
+    fn rest(&mut self, until: Millis) {
+        self.run(until, Signals::default(), true);
+    }
+
+    /// Ticks until `until` with input at each of the times in `inputs` (and none in between).
+    /// Before the first of them, the last input was at `since`.
+    fn touch(&mut self, until: Millis, since: Millis, inputs: &[Millis]) {
+        while self.now < until {
+            self.now += TICK;
+            let last = inputs
+                .iter()
+                .copied()
+                .filter(|&t| t <= self.now)
+                .max()
+                .unwrap_or(since);
+            let sig = Signals {
+                idle_ms: self.now - last,
+                ..Signals::default()
+            };
+            for e in self.s.tick(self.now, sig).events {
+                self.log.push((self.now, e));
+            }
+        }
+    }
+
     fn take(&mut self) -> Vec<(Millis, Event)> {
         std::mem::take(&mut self.log)
     }
@@ -118,7 +144,9 @@ fn short_break_has_warning_then_break_then_resets() {
     let mut s = settings();
     s.blink.enabled = false;
     let mut sim = Sim::new(s);
-    sim.work(10 * MIN + 31 * SEC);
+    sim.work(10 * MIN + 10 * SEC);
+    // The user leaves the keyboard and mouse alone for the break.
+    sim.rest(10 * MIN + 31 * SEC);
     let log = sim.take();
     assert_eq!(
         kinds(&log),
@@ -194,13 +222,14 @@ fn long_break_wins_when_both_are_due_and_resets_the_short_timer() {
             ..
         }
     ));
+    // Typing all through the break: it is worked through, and resets the timers all the same.
     sim.work(36 * MIN);
     let log = sim.take();
     assert!(matches!(
         log[0].1,
         Event::BreakEnded {
             kind: BreakKind::Long,
-            outcome: Outcome::Completed
+            outcome: Outcome::WorkedThrough
         }
     ));
     assert_eq!(
@@ -960,7 +989,8 @@ fn the_minimal_style_marks_every_reminder_and_drops_the_warning() {
     let mut s = settings();
     s.style = ReminderStyle::Minimal;
     let mut sim = Sim::new(s);
-    sim.work(10 * MIN + 21 * SEC);
+    sim.work(10 * MIN);
+    sim.rest(10 * MIN + 21 * SEC);
     let log = sim.take();
     // Nine nudges, then the eye break straight away (no warning), then its end.
     assert_eq!(kinds(&log[..9]), ["blink"; 9]);
@@ -1522,5 +1552,294 @@ fn a_break_taken_by_hand_starts_a_running_minimal_break_over() {
     assert_eq!(
         sim.s.take_break(BreakKind::Long, sim.now),
         Err(CommandError::AlreadyOnBreak)
+    );
+}
+
+// ── Rested or worked through ───────────────────────────────────────────────────────────────────
+
+/// Settings with only one kind of break, without a warning, in the given style.
+fn one_break(kind: BreakKind, style: ReminderStyle) -> Settings {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.pre_break_warning_secs = 0;
+    s.style = style;
+    match kind {
+        BreakKind::Short => s.long_break.enabled = false,
+        BreakKind::Long => s.short_break.enabled = false,
+    }
+    s
+}
+
+/// Works until the break starts, then plays it with input at `inputs` (times from the break's
+/// start). Returns how it ended, and the time to the next break right after.
+fn break_with_inputs(
+    kind: BreakKind,
+    style: ReminderStyle,
+    inputs: &[Millis],
+) -> (Outcome, Millis) {
+    let mut sim = Sim::new(one_break(kind, style));
+    let interval = match kind {
+        BreakKind::Short => 10 * MIN,
+        BreakKind::Long => 30 * MIN,
+    };
+    sim.work(interval);
+    let log = sim.take();
+    assert!(
+        matches!(log[..], [(_, Event::BreakStarted { minimal, .. })] if minimal == (style == ReminderStyle::Minimal)),
+        "{log:?}"
+    );
+    let start = sim.now;
+    let length = match kind {
+        BreakKind::Short => 20 * SEC,
+        BreakKind::Long => 5 * MIN,
+    };
+    let inputs: Vec<Millis> = inputs.iter().map(|t| start + t).collect();
+    sim.touch(start + length, start, &inputs);
+    let log = sim.take();
+    let [(at, Event::BreakEnded { outcome, .. })] = log[..] else {
+        panic!("expected the break to end: {log:?}");
+    };
+    assert_eq!(at, start + length, "the break runs its full length");
+    (outcome, sim.s.status().next_break.unwrap().in_ms)
+}
+
+const KINDS: [BreakKind; 2] = [BreakKind::Short, BreakKind::Long];
+const STYLES: [ReminderStyle; 2] = [ReminderStyle::Full, ReminderStyle::Minimal];
+
+/// Input every half second from `from` to `to`, as when typing.
+fn typing(from: Millis, to: Millis) -> Vec<Millis> {
+    (from / TICK..=to / TICK).map(|i| i * TICK).collect()
+}
+
+#[test]
+fn a_break_without_input_is_rested() {
+    for kind in KINDS {
+        for style in STYLES {
+            let (outcome, _) = break_with_inputs(kind, style, &[]);
+            assert_eq!(outcome, Outcome::Completed, "{kind:?} {style:?}");
+        }
+    }
+}
+
+#[test]
+fn one_touch_of_the_mouse_doesnt_make_a_break_worked_through() {
+    for kind in KINDS {
+        for style in STYLES {
+            let (outcome, _) = break_with_inputs(kind, style, &[7 * SEC]);
+            assert_eq!(outcome, Outcome::Completed, "{kind:?} {style:?}");
+            // Nor does carrying on typing for a moment when it starts, then one touch later.
+            let mut inputs = typing(0, SEC);
+            inputs.push(12 * SEC);
+            let (outcome, _) = break_with_inputs(kind, style, &inputs);
+            assert_eq!(outcome, Outcome::Completed, "{kind:?} {style:?}");
+        }
+    }
+}
+
+#[test]
+fn typing_through_most_of_a_break_works_through_it() {
+    for kind in KINDS {
+        for style in STYLES {
+            let length = match kind {
+                BreakKind::Short => 20 * SEC,
+                BreakKind::Long => 5 * MIN,
+            };
+            let (outcome, _) = break_with_inputs(kind, style, &typing(0, length));
+            assert_eq!(outcome, Outcome::WorkedThrough, "{kind:?} {style:?}");
+            // Typing with pauses shorter than the in-use window counts all the same.
+            let bursts: Vec<Millis> = (0..length * 2 / 3).step_by(2_000).collect();
+            let (outcome, _) = break_with_inputs(kind, style, &bursts);
+            assert_eq!(outcome, Outcome::WorkedThrough, "{kind:?} {style:?}");
+        }
+    }
+}
+
+#[test]
+fn half_of_a_break_at_the_keyboard_is_the_line() {
+    // In use for a little under half of the eye break (input from 0.5 s to 7.5 s, so in use
+    // until 9.5 s: 9 s of 20): rested.
+    let (outcome, _) =
+        break_with_inputs(BreakKind::Short, ReminderStyle::Minimal, &typing(0, 7500));
+    assert_eq!(outcome, Outcome::Completed);
+    // Input until 9 s, so in use from 0.5 s to 11 s: 10.5 s of 20, worked through.
+    let (outcome, _) = break_with_inputs(
+        BreakKind::Short,
+        ReminderStyle::Minimal,
+        &typing(0, 9 * SEC),
+    );
+    assert_eq!(outcome, Outcome::WorkedThrough);
+}
+
+#[test]
+fn a_worked_through_break_resets_the_timers_like_a_rested_one() {
+    for kind in KINDS {
+        for style in STYLES {
+            let (rested, next_rested) = break_with_inputs(kind, style, &[]);
+            let (worked, next_worked) = break_with_inputs(kind, style, &typing(0, 5 * MIN));
+            assert_eq!(
+                (rested, worked),
+                (Outcome::Completed, Outcome::WorkedThrough)
+            );
+            assert_eq!(next_rested, next_worked, "{kind:?} {style:?}");
+        }
+    }
+}
+
+#[test]
+fn input_from_before_the_break_doesnt_count() {
+    // The user typed until the very moment the break began, then stopped: their last input is
+    // older than the break, so none of it is time at the keyboard.
+    let mut sim = Sim::new(one_break(BreakKind::Short, ReminderStyle::Minimal));
+    sim.work(10 * MIN);
+    sim.take();
+    let start = sim.now;
+    sim.touch(start + 20 * SEC, start - TICK, &[]);
+    assert!(matches!(
+        sim.take()[..],
+        [(
+            _,
+            Event::BreakEnded {
+                outcome: Outcome::Completed,
+                ..
+            }
+        )]
+    ));
+}
+
+#[test]
+fn a_break_slept_through_is_rested() {
+    let mut sim = Sim::new(one_break(BreakKind::Long, ReminderStyle::Full));
+    sim.work(30 * MIN);
+    sim.take();
+    // A few seconds of typing, then the laptop is closed for an hour.
+    sim.work(30 * MIN + 5 * SEC);
+    sim.now += 60 * MIN;
+    let out = sim.s.tick(sim.now, Signals::default());
+    assert_eq!(
+        out.events,
+        [Event::BreakEnded {
+            kind: BreakKind::Long,
+            outcome: Outcome::Completed
+        }]
+    );
+}
+
+#[test]
+fn skipping_or_snoozing_a_worked_through_break_keeps_those_outcomes() {
+    let mut sim = Sim::new(one_break(BreakKind::Short, ReminderStyle::Minimal));
+    sim.work(10 * MIN + 15 * SEC);
+    assert!(matches!(
+        ok(sim.s.skip(sim.now))[..],
+        [Event::BreakEnded {
+            outcome: Outcome::Skipped,
+            ..
+        }]
+    ));
+    let mut sim = Sim::new(one_break(BreakKind::Short, ReminderStyle::Minimal));
+    sim.work(10 * MIN + 15 * SEC);
+    assert!(matches!(
+        ok(sim.s.snooze(sim.now))[..],
+        [Event::BreakEnded {
+            outcome: Outcome::Snoozed,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn a_worked_through_break_serializes_for_the_frontend() {
+    let event = Event::BreakEnded {
+        kind: BreakKind::Short,
+        outcome: Outcome::WorkedThrough,
+    };
+    assert_eq!(
+        serde_json::to_value(&event).unwrap(),
+        serde_json::json!({"type": "breakEnded", "kind": "short", "outcome": "workedThrough"})
+    );
+}
+
+#[test]
+fn one_touch_doesnt_tip_even_the_shortest_break() {
+    let mut s = one_break(BreakKind::Short, ReminderStyle::Minimal);
+    s.short_break.duration_secs = 5;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN);
+    sim.take();
+    let start = sim.now;
+    // Right after the break begins (the click that started it, say), and nothing after.
+    sim.touch(start + 5 * SEC, start, &[start + TICK]);
+    assert!(matches!(
+        sim.take()[..],
+        [(
+            _,
+            Event::BreakEnded {
+                outcome: Outcome::Completed,
+                ..
+            }
+        )]
+    ));
+    // Typing through the next one is worked through.
+    sim.work(20 * MIN + 11 * SEC);
+    let log = sim.take();
+    assert!(
+        matches!(
+            log.last(),
+            Some((
+                _,
+                Event::BreakEnded {
+                    outcome: Outcome::WorkedThrough,
+                    ..
+                }
+            ))
+        ),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn a_late_tick_counts_one_touch_as_one_touch() {
+    let mut sim = Sim::new(one_break(BreakKind::Short, ReminderStyle::Minimal));
+    sim.work(10 * MIN);
+    sim.take();
+    let start = sim.now;
+    // The app stalls for 14 s (not long enough to count as asleep); the mouse was touched once,
+    // just before the tick that ends the stall.
+    sim.now = start + 14 * SEC;
+    let out = sim.s.tick(
+        sim.now,
+        Signals {
+            idle_ms: 100,
+            ..Signals::default()
+        },
+    );
+    assert!(out.events.is_empty());
+    sim.touch(start + 20 * SEC, start + 14 * SEC - 100, &[]);
+    assert!(matches!(
+        sim.take()[..],
+        [(
+            _,
+            Event::BreakEnded {
+                outcome: Outcome::Completed,
+                ..
+            }
+        )]
+    ));
+}
+
+#[test]
+fn a_break_ended_by_sleep_is_rested_however_it_began() {
+    let mut sim = Sim::new(one_break(BreakKind::Short, ReminderStyle::Minimal));
+    sim.work(10 * MIN);
+    sim.take();
+    // Typing through most of the break, then the laptop is closed just before it ends.
+    sim.work(10 * MIN + 19 * SEC);
+    sim.now += 30 * MIN;
+    let out = sim.s.tick(sim.now, Signals::default());
+    assert_eq!(
+        out.events,
+        [Event::BreakEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Completed
+        }]
     );
 }

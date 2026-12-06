@@ -5,7 +5,7 @@
 
 use crate::{engine, persist, shortcuts, surfaces, tray, updater};
 use blink_core::{
-    AppError, BreakKind, CurrentPhase, Overview, Settings, SurfaceInfo, UpdateStatus,
+    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, UpdateStatus,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -90,13 +90,24 @@ pub fn get_overview(app: AppHandle) -> Overview {
     Overview {
         status: engine.scheduler.status(),
         signals: engine.signals,
-        history: engine.stats.history(engine::recent_days(HISTORY_DAYS)),
+        history: engine.stats.history(engine::recent_days(HISTORY_DAYS, 0)),
+        first_day: engine.stats.first_day().map(String::from),
         platform: std::env::consts::OS,
         version: app.package_info().version.to_string(),
         shortcut_problems: shortcuts::problems(&app),
         update: updater::status(&app),
         welcome: app.state::<surfaces::Welcome>().get(),
     }
+}
+
+/// An earlier week of the history chart: the seven days `weeks_back` weeks before the last
+/// seven, oldest first. The overview has the last seven themselves.
+#[tauri::command]
+pub fn get_history(app: AppHandle, weeks_back: u32) -> Vec<HistoryDay> {
+    let before = u64::from(weeks_back) * HISTORY_DAYS;
+    engine::lock(&app)
+        .stats
+        .history(engine::recent_days(HISTORY_DAYS, before))
 }
 
 #[tauri::command]

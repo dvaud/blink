@@ -123,7 +123,7 @@ minimal: boolean, } | { "type": "breakEnded", kind: BreakKind, outcome: Outcome,
 
 export type BreakKind = "short" | "long";
 
-export type Outcome = "completed" | "started" | "skipped" | "snoozed" | "cancelled";
+export type Outcome = "completed" | "workedThrough" | "started" | "skipped" | "snoozed" | "cancelled";
 
 export type Status = { state: State, 
 /**
@@ -172,7 +172,17 @@ fullscreen: boolean,
  */
 inCall: boolean, };
 
-export type DayStats = { blinkNudges: number, breaksCompleted: number, breaksSkipped: number, breaksSnoozed: number, 
+export type DayStats = { blinkNudges: number, 
+/**
+ * Breaks that ran their full length while the user rested (or was away).
+ */
+breaksCompleted: number, 
+/**
+ * Breaks that ran their full length while the user kept typing or using the mouse
+ * (`Outcome::WorkedThrough`). Stats saved before this was counted have none: their
+ * `breaks_completed` include such breaks.
+ */
+breaksWorkedThrough: number, breaksSkipped: number, breaksSnoozed: number, 
 /**
  * Active screen time counted by the scheduler.
  */
@@ -193,6 +203,11 @@ signals: Signals,
  * The last seven days, oldest first; the last entry is today.
  */
 history: Array<HistoryDay>, 
+/**
+ * The oldest day on record (`YYYY-MM-DD`), as far back as earlier weeks of the history go;
+ * `None` before anything is recorded.
+ */
+firstDay: string | null, 
 /**
  * `windows`, `macos` or `linux`.
  */
