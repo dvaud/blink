@@ -38,7 +38,6 @@ const FEW_FRAMES_PER_SEC = 10;
 const CALM_FRAME_MS = 50;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
-const label = document.querySelector<HTMLElement>("#label")!;
 
 interface Nudge {
   /** When the scheduler started it. */
@@ -120,8 +119,6 @@ function reportRest(played: Rest, now: number) {
 
 interface Shown {
   frame: Frame;
-  /** Opacity of the word "Blink". */
-  label: number;
   /** The start of whatever is playing: the light drifts from then. */
   since: number;
 }
@@ -149,7 +146,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
     if (frame.done) {
       reportRest(rest, now);
       rest = null;
-    } else return { frame, label: 0, since: rest.startedAt };
+    } else return { frame, since: rest.startedAt };
   }
   let light: { frame: Frame; since: number } | null = null;
   if (warning) {
@@ -185,7 +182,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
     } else if (nudge.minimal) {
       // The hairline is a still image, so it can't join a warning's light; the nudge takes over.
       const frame = miniNudgeFrame(ms, nudge.durationMs, reduced);
-      return { frame, label: 0, since: now - ms };
+      return { frame, since: now - ms };
     } else {
       const frame = nudgeFrame(ms, nudge.durationMs, reduced);
       // A nudge during a warning is rare (the scheduler holds nudges back before a break).
@@ -194,10 +191,10 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
         frame.u.edge = Math.max(frame.u.edge, light.frame.u.edge);
         frame.u.leak = light.frame.u.leak;
       }
-      return { frame, label: frame.label, since: light?.since ?? now - ms };
+      return { frame, since: light?.since ?? now - ms };
     }
   }
-  return light && { ...light, label: 0 };
+  return light;
 }
 
 function draw(now: number, onScreen = true): boolean {
@@ -212,7 +209,6 @@ function draw(now: number, onScreen = true): boolean {
   // plain glow takes over until the next reminder gets a fresh canvas.
   const drawn = layer.render(frame, state ? now - state.since : 0);
   if (state && onScreen) document.body.classList.toggle("no-webgl", !drawn);
-  label.style.opacity = String(state?.label ?? 0);
   // Without WebGL2: a plain glow on the edges, as strong as the edge light or the hairline would be.
   const style = document.body.style;
   style.setProperty("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));

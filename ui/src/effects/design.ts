@@ -34,10 +34,10 @@ export const ROLES: Record<BreakKind, Roles> = {
 export const TIME = {
   /**
    * The blink nudge at its designed length (`total`); see `nudgeFrame` for other lengths. It
-   * comes up slowly, and nothing in it is sudden: the lid takes about a second to come down, and
-   * the word fades in with it.
+   * comes up slowly, and nothing in it is sudden: the lid takes about a second to come down. It
+   * has no word: the user removed the "Blink" label; nothing but the light may appear.
    */
-  nudge: { edgeIn: 900, lidStart: 450, lidClose: 950, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000, wordIn: 750, wordOut: 600 },
+  nudge: { edgeIn: 900, lidStart: 450, lidClose: 950, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000 },
   warning: { edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
   /** The lid closing into a break, counted from the break's start. */
   breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, bloom: 1700 },

@@ -8,8 +8,8 @@ const N = TIME.nudge;
 describe("nudgeFrame", () => {
   it("starts and ends with nothing on screen", () => {
     for (const duration of [1000, N.total, 3000, 30_000]) {
-      expect(nudgeFrame(0, duration, false)).toMatchObject({ u: OFF, label: 0 });
-      expect(nudgeFrame(duration, duration, false)).toMatchObject({ u: OFF, label: 0 });
+      expect(nudgeFrame(0, duration, false)).toMatchObject({ u: OFF });
+      expect(nudgeFrame(duration, duration, false)).toMatchObject({ u: OFF });
     }
   });
 
@@ -19,22 +19,18 @@ describe("nudgeFrame", () => {
     expect(nudgeFrame(N.edgeIn, N.total, false).u.edge).toBe(1);
   });
 
-  it("nothing is sudden: the lid and the word take most of a second to arrive, at an even pace", () => {
+  it("nothing is sudden: the lid takes most of a second to arrive, at an even pace", () => {
     const at = (ms: number) => nudgeFrame(ms, N.total, false);
     const closing = [0.25, 0.5, 0.75].map((share) => at(N.lidStart + N.lidClose * share).u.lid / LID.blink);
     expect(closing[0]).toBeCloseTo(0.146);
     expect(closing[1]).toBeCloseTo(0.5);
     expect(closing[2]).toBeCloseTo(0.854);
-    // The word is half there when the lid is most of the way down, and never jumps.
-    const closed = N.lidStart + N.lidClose;
-    expect(at(closed - N.wordIn).label).toBe(0);
-    expect(at(closed - N.wordIn / 2).label).toBeCloseTo(0.5);
     for (let ms = 0; ms < N.total; ms += 16) {
-      expect(Math.abs(at(ms + 16).label - at(ms).label)).toBeLessThan(0.05);
+      expect(Math.abs(at(ms + 16).u.lid - at(ms).u.lid)).toBeLessThan(0.05);
     }
   });
 
-  it("at the designed length: the edges light up, the lid dips once and the word shows while it is down", () => {
+  it("at the designed length: the edges light up, the lid dips once, and no word shows", () => {
     const closed = N.lidStart + N.lidClose;
     const down = nudgeFrame(closed + N.lidDwell / 2, N.total, false);
     expect(down.u.edge).toBe(1);
@@ -42,13 +38,12 @@ describe("nudgeFrame", () => {
     // The lower lid has come up to meet it, by less.
     expect(down.u.lower).toBeCloseTo(LID.lower);
     expect(LID.lower).toBeLessThan(LID.blink);
-    expect(down.label).toBe(1);
+    expect(down).not.toHaveProperty("label");
     expect(down).toMatchObject({ fade: NUDGE_STRENGTH, still: false });
     // Open again before the edge light has gone: they leave together.
     const open = nudgeFrame(closed + N.lidDwell + N.lidOpen, N.total, false);
     expect(open.u.lid).toBeCloseTo(0);
     expect(open.u.edge).toBeGreaterThan(0.4);
-    expect(open.label).toBeCloseTo(0);
   });
 
   it("a longer nudge holds the edge light and blinks again", () => {
@@ -74,7 +69,6 @@ describe("nudgeFrame", () => {
     const half = N.total / 2;
     const down = nudgeFrame((N.lidStart + N.lidClose + N.lidDwell / 2) / 2, half, false);
     expect(down.u.lid).toBeCloseTo(LID.blink);
-    expect(down.label).toBe(1);
   });
 
   it("with reduced motion: one still frame that fades in and out", () => {
@@ -83,8 +77,8 @@ describe("nudgeFrame", () => {
       expect(frame.still).toBe(true);
       expect(frame.u).toEqual({ ...OFF, edge: 1, lid: LID.blink, lower: LID.lower });
     }
-    expect(frames.map((frame) => frame.label)).toEqual([0.2, 1, expect.closeTo(1 / 6)]);
-    // The image is as quiet as the moving nudge; the word is not dimmed with it.
+    expect(frames[0]).not.toHaveProperty("label");
+    // The image is as quiet as the moving nudge.
     expect(frames[1].fade).toBe(NUDGE_STRENGTH);
     expect(frames[0].fade).toBeCloseTo(0.2 * NUDGE_STRENGTH);
   });

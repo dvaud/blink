@@ -1,4 +1,4 @@
-/* The text layer of the transparent overlay windows: nudge, break and toast. One unit, one type
+/* The text layer of the transparent overlay windows: break and toast (the nudge has no text). One unit, one type
    scale, one glass, one button and one line of light, as in design/reminders.html. The colours
    (--ink, --night, --glass, --lead…) are set from effects/design.ts before a window is shown. */
 
@@ -35,7 +35,7 @@ body {
 
 /* ── shared parts ──────────────────────────────────────── */
 
-/* Short cues: spaced capitals. */
+/* Short cues on the break screen: spaced capitals. */
 .cue {
   font-size: calc(var(--u) * 1.35);
   font-weight: 600;
@@ -108,19 +108,7 @@ button.primary:active { background: var(--lead-hi); }
 
 /* ── nudge ─────────────────────────────────────────────── */
 
-/* The word sits in the lid, on the same glass as the warning pill. */
-.nudge .label {
-  position: fixed;
-  top: calc(var(--u) * 2.6);
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.nudge .label .cue { padding: calc(var(--u) * 0.7) calc(var(--u) * 1.5); }
+/* The nudge is light alone: no word, no glass, nothing to read. */
 
 /* Without WebGL2: a plain glow on the screen edges, as strong as the edge light would be. */
 body.nudge.no-webgl::before {

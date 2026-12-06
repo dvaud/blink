@@ -17,24 +17,19 @@ export interface Frame {
   still: boolean;
 }
 
-export interface NudgeFrame extends Frame {
-  /** Opacity of the word "Blink". */
-  label: number;
-}
-
 /**
  * The blink nudge, `ms` after it starts: light comes up slowly on the screen edges, and the lid
- * dips like a blink while the lower lid rises to meet it. The whole image stays at `NUDGE_STRENGTH`. At the designed length it blinks
+ * dips like a blink while the lower lid rises to meet it. No word: the light alone is the cue. The whole image stays at `NUDGE_STRENGTH`. At the designed length it blinks
  * once. A shorter nudge plays faster; in a longer one the edge light holds and the lid blinks
  * again, as often as fits.
  */
-export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): NudgeFrame {
+export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): Frame {
   const N = TIME.nudge;
   const R = TIME.reduced;
   const speed = Math.min(1, durationMs / N.total);
   if (reduced) {
     const fade = segment(ms, 0, R.fadeIn * speed) * (1 - segment(ms, durationMs - R.fadeOut * speed, durationMs));
-    return { u: { ...OFF, edge: 1, lid: LID.blink, lower: LID.lower }, fade: fade * NUDGE_STRENGTH, still: true, label: fade };
+    return { u: { ...OFF, edge: 1, lid: LID.blink, lower: LID.lower }, fade: fade * NUDGE_STRENGTH, still: true };
   }
   const close = N.lidClose * speed;
   const dwell = N.lidDwell * speed;
@@ -52,13 +47,7 @@ export function nudgeFrame(ms: number, durationMs: number, reduced: boolean): Nu
   const edge =
     easeInOutCubic(segment(ms, 0, N.edgeIn * speed)) *
     (1 - easeInOutCubic(segment(ms, durationMs - N.edgeOut * speed, durationMs)));
-  // The word fades in as the lid first comes down, and out as it opens for the last time.
-  const closed = first + close;
-  const lastOpens = first + (count - 1) * every + close + dwell;
-  const label =
-    easeInOutSine(segment(ms, closed - N.wordIn * speed, closed)) *
-    (1 - easeInOutSine(segment(ms, lastOpens, lastOpens + N.wordOut * speed)));
-  return { u: { ...OFF, edge, lid: LID.blink * lid, lower: LID.lower * lid }, fade: NUDGE_STRENGTH, still: false, label };
+  return { u: { ...OFF, edge, lid: LID.blink * lid, lower: LID.lower * lid }, fade: NUDGE_STRENGTH, still: false };
 }
 
 /** Where a warning is in time. */

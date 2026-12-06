@@ -54,6 +54,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
   `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
   `--u`) instead of adding styles, and change the mock-up along with the app.
+- The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
+  The user removed the "Blink" word that once sat in the lid.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - Reminders must never go missing without the app saying why. Whatever holds them back is in

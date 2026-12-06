@@ -10,7 +10,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
 ## What it does
 
 - **Blink nudges** (default every 5 min, 3 s): the edges of every monitor light up and light dips down from the
-  top edge like an eyelid while a lower lid rises to meet it, with the word "Blink"; a longer nudge blinks more than once. Translucent and
+  top edge like an eyelid while a lower lid rises to meet it, with no word or box; a longer nudge blinks more than once. Translucent and
   click-through: you can keep working.
 - **Eye breaks** (every 20 min, 20 s) and **long breaks** (every 60 min, 5 min): a 10-second warning pill at the
   top of the screen (Start now / Snooze / Skip) with light growing behind it; in its last 3 s the screen edges
@@ -194,8 +194,8 @@ Properties → Digital Signatures. A signed and notarized macOS build opens with
 Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → break cycle quickly.
 
 1. First launch: the tray/menu bar icon appears and the settings window opens.
-2. **Blink nudge** (settings or tray): the edges of every monitor light up, light dips from the top edge with
-   the word "Blink", and everything is gone after 3 s. You can click and type through it, and keyboard focus
+2. **Blink nudge** (settings or tray): the edges of every monitor light up, light dips from the top edge (no
+   word or box), and everything is gone after 3 s. You can click and type through it, and keyboard focus
    stays in your app.
 3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
    work, and it ends on its own after 20 s with a soft two-note chime (once, also with several monitors). No
