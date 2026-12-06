@@ -482,6 +482,12 @@ impl Scheduler {
             Some(at) if attended => signals.idle_ms.min(now.saturating_sub(at)),
             _ => signals.idle_ms,
         };
+        // Seen since the last tick: the time counted before it was screen time, even when the
+        // user is away by the next tick (typed, then closed the lid), or it was counted before
+        // a warning or break that the user then sat through.
+        if away_for <= gap {
+            self.unconfirmed = 0;
+        }
 
         match &mut self.phase {
             Phase::Break {

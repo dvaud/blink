@@ -18,6 +18,7 @@ Rust core, TypeScript frontend. Read `README.md` for the architecture.
 
 ```bash
 cargo test -p blink-core                                  # core tests (fast, run these for core changes)
+PROPTEST_CASES=20000 cargo test -p blink-core --test scheduler_props   # a deeper search with the scheduler's property tests
 cargo run -p blink-core --example simulate                # print a simulated work session
 cargo run -p blink-core --example codegen                 # regenerate bindings.ts and schema/ after changing core types
 npm ci && npm run build                                   # type-check and build the frontend
@@ -25,7 +26,7 @@ npm test                                                  # frontend unit tests 
 npm run tauri dev                                         # run the app (needs Windows/macOS, or WebKitGTK dev libs on Linux)
 cargo fmt --all && cargo clippy -p blink-core --all-targets
 CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
-scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks
+scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all four variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
 scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
