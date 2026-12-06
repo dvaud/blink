@@ -929,6 +929,67 @@ fn the_wait_before_counting_as_away_is_not_screen_time() {
     assert_eq!(sim.s.status().next_break.unwrap().in_ms, 25 * MIN);
 }
 
+/// Ticks every half second from `sim.now` to `until`, the last input at `last_input` (or on
+/// every tick when `None`), and returns the screen time counted minus the time taken back.
+fn screen_time(sim: &mut Sim, until: Millis, last_input: Option<Millis>) -> i64 {
+    let mut screen = 0;
+    while sim.now < until {
+        sim.now += TICK;
+        let idle_ms = last_input.map_or(0, |at| sim.now - at);
+        let out = sim.s.tick(
+            sim.now,
+            Signals {
+                idle_ms,
+                ..Signals::default()
+            },
+        );
+        screen += out.active_ms as i64 - out.retracted_ms as i64;
+    }
+    screen
+}
+
+#[test]
+fn time_before_a_key_press_stays_screen_time_when_the_lid_closes() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let mut screen = screen_time(&mut sim, 5 * MIN, None);
+    // Reading for 40 s without input, a key press, and the lid closes before the next tick.
+    screen += screen_time(&mut sim, 5 * MIN + 40 * SEC, Some(5 * MIN));
+    let key = sim.now + 200;
+    sim.now += 10 * MIN;
+    let out = sim.s.tick(
+        sim.now,
+        Signals {
+            idle_ms: sim.now - key,
+            ..Signals::default()
+        },
+    );
+    // Away when it wakes, but the 40 s of reading were screen time: the key press says so.
+    assert_eq!(sim.s.status().state, State::Idle);
+    assert_eq!(out.retracted_ms, 0);
+    assert_eq!(screen, (5 * MIN + 40 * SEC) as i64);
+}
+
+#[test]
+fn time_before_starting_a_break_stays_screen_time_when_the_user_then_leaves() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.long_break.enabled = false;
+    let mut sim = Sim::new(s);
+    let mut screen = screen_time(&mut sim, 9 * MIN + 30 * SEC, None);
+    // Reading without input; the warning comes at 10 min and the user clicks "Start now".
+    screen += screen_time(&mut sim, 10 * MIN + 5 * SEC, Some(9 * MIN + 30 * SEC));
+    assert_eq!(sim.s.status().state, State::Warning);
+    let click = sim.now;
+    ok(sim.s.take_break(BreakKind::Short, click));
+    // The user rests for the break and then leaves.
+    screen += screen_time(&mut sim, 12 * MIN, Some(click));
+    assert_eq!(sim.s.status().state, State::Idle);
+    // Only the wait after the break was taken back; the 30 s of reading before the click stay.
+    assert_eq!(screen, (10 * MIN) as i64);
+}
+
 const IN_CALL: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,

@@ -1,0 +1,1455 @@
+//! Property-based tests for the scheduler: random valid settings and random sequences of ticks,
+//! signals and commands, checked against what the module documentation, AGENTS.md and the README
+//! promise. `tests/scheduler.rs` has the worked examples; this file looks for the sequences
+//! nobody thought of.
+//!
+//! The harness keeps its own account of what the documentation says should be happening (who is
+//! away, what holds the reminders and since when, what the events so far add up to) and checks
+//! the scheduler against it after every step. `PROPTEST_CASES=20000 cargo test -p blink-core
+//! --test scheduler_props` runs a deeper search.
+
+#![allow(clippy::field_reassign_with_default)] // the strategies tweak a few fields of the defaults
+
+use blink_core::scheduler::MAX_TICK_GAP_MS;
+use blink_core::{
+    BreakKind, CommandError, Event, FullscreenReminders, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
+    Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler, Settings, Signals,
+    Snapshot, State, Status,
+};
+use proptest::prelude::*;
+
+const SEC: Millis = 1000;
+const MIN: Millis = 60 * SEC;
+const HOUR: Millis = 60 * MIN;
+/// Wall-clock start, so a clock set back never goes below zero.
+const EPOCH: Millis = 1_700_000_000_000;
+/// The blink nudge's margin before a break (`BLINK_BREAK_MARGIN_MS`, private to the module).
+const BLINK_BREAK_MARGIN_MS: Millis = 30_000;
+
+fn secs(s: u32) -> Millis {
+    Millis::from(s) * SEC
+}
+
+// ── strategies ──────────────────────────────────────────────────────────────────────────────
+
+/// A reminder within the settings window's limits, its duration shorter than its interval.
+/// Mostly short intervals, so a few simulated hours meet many reminders.
+fn arb_reminder(
+    durations: (u32, u32),
+    max_interval: u32,
+) -> impl Strategy<Value = ReminderSettings> {
+    let interval = prop_oneof![8 => 30..=max_interval.min(1800), 1 => 30..=max_interval];
+    (any::<bool>(), interval).prop_flat_map(move |(off, interval)| {
+        let top = durations.1.min(interval - 1);
+        let duration = prop_oneof![3 => durations.0..=top.min(60), 1 => durations.0..=top];
+        duration.prop_map(move |duration_secs| ReminderSettings {
+            // Mostly on: a reminder that is off takes part in nothing.
+            enabled: !off || interval % 4 != 0,
+            interval_secs: interval,
+            duration_secs,
+        })
+    })
+}
+
+fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value = Settings> {
+    (
+        (
+            arb_reminder((1, 30), max_interval),
+            arb_reminder((5, max_break), max_interval),
+            arb_reminder((5, max_break), max_interval),
+        ),
+        prop_oneof![4 => Just(ReminderStyle::Full), 1 => Just(ReminderStyle::Minimal)],
+        prop_oneof![1 => Just(0u32), 4 => 0u32..=120],
+        prop_oneof![3 => 30u32..=600, 1 => 30u32..=7200],
+        prop_oneof![4 => Just(false), 1 => Just(true)],
+        (
+            prop_oneof![5 => Just(true), 1 => Just(false)],
+            prop_oneof![3 => 15u32..=300, 1 => 15u32..=3600],
+            prop_oneof![
+                Just(FullscreenReminders::Never),
+                Just(FullscreenReminders::Minimal),
+                Just(FullscreenReminders::Always)
+            ],
+            any::<bool>(),
+        ),
+    )
+        .prop_map(
+            |((blink, short, long), style, warning, snooze, strict, smart)| {
+                let mut s = Settings::default();
+                s.blink = blink;
+                s.short_break = short;
+                s.long_break = long;
+                s.style = style;
+                s.pre_break_warning_secs = warning;
+                s.snooze_secs = snooze;
+                s.strict_mode = strict;
+                (
+                    s.smart_pause.idle_enabled,
+                    s.smart_pause.idle_threshold_secs,
+                    s.smart_pause.fullscreen,
+                    s.smart_pause.calls_enabled,
+                ) = smart;
+                assert_eq!(s.validate(), Ok(()), "the strategy makes valid settings");
+                s
+            },
+        )
+}
+
+fn arb_settings() -> impl Strategy<Value = Settings> {
+    arb_settings_with(24 * 60 * 60, 60 * 60)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Gap {
+    /// The app's half-second tick.
+    Steady,
+    /// Anything up to `MAX_TICK_GAP_MS`: a busy machine, or just a cheaper way to cover hours.
+    Uneven,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Toggle {
+    Strict,
+    Style,
+    Blink,
+    Short,
+    Long,
+    Fullscreen,
+    Calls,
+    Idle,
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    /// `ticks` ticks; `typing` keeps the idle time under two seconds, otherwise it grows.
+    Run {
+        ticks: u16,
+        gap: Gap,
+        typing: bool,
+        seed: u64,
+    },
+    /// The computer sleeps for `ms` (more than `MAX_TICK_GAP_MS`); `woken` by a key press.
+    Sleep {
+        ms: Millis,
+        woken: bool,
+    },
+    /// The wall clock is set back by `ms` (the idle time, a monotonic count, is not).
+    SetBack {
+        ms: Millis,
+    },
+    Fullscreen(bool),
+    Call(bool),
+    Input,
+    TakeBreak(BreakKind),
+    Skip,
+    Snooze,
+    Pause(Option<Millis>),
+    Resume,
+    TriggerBlink,
+    Toggle(Toggle),
+    SetSettings(Box<Settings>),
+    /// The app quits and starts again `offset` later (earlier with `back`, a clock set back).
+    Restart {
+        offset: Millis,
+        back: bool,
+    },
+}
+
+fn arb_kind() -> impl Strategy<Value = BreakKind> {
+    prop_oneof![Just(BreakKind::Short), Just(BreakKind::Long)]
+}
+
+fn arb_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        30 => (
+            prop_oneof![3 => 1u16..=20, 2 => 20u16..=400],
+            prop_oneof![Just(Gap::Steady), Just(Gap::Uneven)],
+            prop_oneof![3 => Just(true), 1 => Just(false)],
+            any::<u64>()
+        )
+            .prop_map(|(ticks, gap, typing, seed)| Step::Run { ticks, gap, typing, seed }),
+        3 => (
+            prop_oneof![3 => MAX_TICK_GAP_MS + 1..=10 * MIN, 1 => MAX_TICK_GAP_MS + 1..=16 * HOUR],
+            any::<bool>()
+        )
+            .prop_map(|(ms, woken)| Step::Sleep { ms, woken }),
+        2 => prop_oneof![1..=MAX_TICK_GAP_MS, MAX_TICK_GAP_MS + 1..=2 * HOUR]
+            .prop_map(|ms| Step::SetBack { ms }),
+        4 => any::<bool>().prop_map(Step::Fullscreen),
+        4 => any::<bool>().prop_map(Step::Call),
+        3 => Just(Step::Input),
+        3 => arb_kind().prop_map(Step::TakeBreak),
+        3 => Just(Step::Skip),
+        3 => Just(Step::Snooze),
+        3 => prop_oneof![
+            Just(None),
+            (1..=10 * MIN).prop_map(Some),
+            (1u64..=24 * 60).prop_map(|m| Some(m * MIN))
+        ]
+        .prop_map(Step::Pause),
+        2 => Just(Step::Resume),
+        1 => Just(Step::TriggerBlink),
+        3 => prop_oneof![
+            Just(Toggle::Strict),
+            Just(Toggle::Style),
+            Just(Toggle::Blink),
+            Just(Toggle::Short),
+            Just(Toggle::Long),
+            Just(Toggle::Fullscreen),
+            Just(Toggle::Calls),
+            Just(Toggle::Idle)
+        ]
+        .prop_map(Step::Toggle),
+        1 => arb_settings().prop_map(|s| Step::SetSettings(Box::new(s))),
+        2 => (
+            prop_oneof![Just(0), 0..=MIN, 0..=24 * HOUR],
+            prop_oneof![5 => Just(false), 1 => Just(true)]
+        )
+            .prop_map(|(offset, back)| Step::Restart { offset, back }),
+    ]
+}
+
+// ── the harness ─────────────────────────────────────────────────────────────────────────────
+
+/// A warning or break the events have started and not yet ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Open {
+    phase: PhaseKind,
+    kind: BreakKind,
+    started_at: Millis,
+    ends_at: Millis,
+    strict: bool,
+    minimal: bool,
+}
+
+/// How long an active user has gone without a break of one kind, in active time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Due {
+    /// Not watched: the user was away, held, paused, or something reset the timers.
+    Off,
+    Counting(Millis),
+    /// Its warning or break (or a long break, which covers an eye break) has started.
+    Started,
+}
+
+fn idx(kind: BreakKind) -> usize {
+    match kind {
+        BreakKind::Short => 0,
+        BreakKind::Long => 1,
+    }
+}
+
+fn is_start(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::BlinkNudge { .. } | Event::WarningStarted { .. } | Event::BreakStarted { .. }
+    )
+}
+
+struct Harness {
+    s: Scheduler,
+    /// The clock the scheduler is given.
+    wall: Millis,
+    /// A clock that never goes back, for the idle time.
+    mono: Millis,
+    last_input: Millis,
+    fullscreen: bool,
+    in_call: bool,
+
+    // What the events so far add up to.
+    open: Option<Open>,
+    paused: Option<Option<Millis>>,
+
+    // The documented rules, followed independently.
+    last_tick: Option<Millis>,
+    /// The last tick on which a call or fullscreen app stood in for the user.
+    last_engaged: Option<Millis>,
+    /// What holds the reminders and since when (`MAX_HOLD_MS`).
+    hold: Option<(Hold, Millis)>,
+    /// A fullscreen app counted as in front on the last tick (minimal reminders from commands).
+    fullscreen_attended: bool,
+    due: [Due; 2],
+    /// Active time since the blink, eye-break and long-break timers were surely last reset:
+    /// a timer never runs ahead of it.
+    since: [Millis; 3],
+    /// When the user was last seen (input, or a call or fullscreen app), on the monotonic clock.
+    seen: Millis,
+    /// The ticks that counted active time since then: `(end, start, active)`, monotonic.
+    unseen: Vec<(Millis, Millis, Millis)>,
+    last_tick_mono: Millis,
+    /// When the clock was last set back, on the monotonic clock.
+    set_back_at: Option<Millis>,
+    prev_wall: Option<Millis>,
+
+    // Totals.
+    active: Millis,
+    retracted: Millis,
+    forward: Millis,
+    /// Every event, with the clock reading it came at.
+    log: Vec<(Millis, Event)>,
+    /// Ticks on which reminders played because a hold had lasted too long.
+    outlasted_ticks: u32,
+}
+
+impl Harness {
+    fn new(settings: Settings) -> Self {
+        Self {
+            s: Scheduler::new(settings),
+            wall: EPOCH,
+            mono: EPOCH,
+            last_input: EPOCH,
+            fullscreen: false,
+            in_call: false,
+            open: None,
+            paused: None,
+            last_tick: None,
+            last_engaged: None,
+            hold: None,
+            fullscreen_attended: false,
+            due: [Due::Off; 2],
+            since: [0; 3],
+            seen: EPOCH,
+            unseen: Vec::new(),
+            last_tick_mono: 0,
+            set_back_at: None,
+            prev_wall: None,
+            active: 0,
+            retracted: 0,
+            forward: 0,
+            log: Vec::new(),
+            outlasted_ticks: 0,
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        self.s.settings().clone()
+    }
+
+    fn step(&mut self, step: &Step) {
+        match *step {
+            Step::Run {
+                ticks,
+                gap,
+                typing,
+                seed,
+            } => {
+                let mut rng = seed | 1;
+                for _ in 0..ticks {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    let gap = match gap {
+                        Gap::Steady => 500,
+                        Gap::Uneven => 100 + rng % (MAX_TICK_GAP_MS - 99),
+                    };
+                    self.advance(gap);
+                    if typing {
+                        self.last_input = self.mono - (rng >> 20) % gap.min(2 * SEC);
+                    }
+                    self.tick();
+                }
+            }
+            Step::Sleep { ms, woken } => {
+                self.advance(ms);
+                if woken {
+                    self.last_input = self.mono;
+                }
+                self.tick();
+            }
+            Step::SetBack { ms } => {
+                self.wall -= ms;
+                self.mono += 500;
+                self.tick();
+            }
+            Step::Fullscreen(on) => self.fullscreen = on,
+            Step::Call(on) => self.in_call = on,
+            Step::Input => self.last_input = self.mono,
+            Step::TakeBreak(kind) => self.take_break(kind),
+            Step::Skip => self.skip_or_snooze(false),
+            Step::Snooze => self.skip_or_snooze(true),
+            Step::Pause(duration) => self.pause(duration),
+            Step::Resume => self.resume(),
+            Step::TriggerBlink => self.trigger_blink(),
+            Step::Toggle(toggle) => {
+                let mut s = self.settings();
+                match toggle {
+                    Toggle::Strict => s.strict_mode ^= true,
+                    Toggle::Style => {
+                        s.style = match s.style {
+                            ReminderStyle::Full => ReminderStyle::Minimal,
+                            ReminderStyle::Minimal => ReminderStyle::Full,
+                        }
+                    }
+                    Toggle::Blink => s.blink.enabled ^= true,
+                    Toggle::Short => s.short_break.enabled ^= true,
+                    Toggle::Long => s.long_break.enabled ^= true,
+                    Toggle::Fullscreen => {
+                        s.smart_pause.fullscreen = match s.smart_pause.fullscreen {
+                            FullscreenReminders::Never => FullscreenReminders::Minimal,
+                            FullscreenReminders::Minimal => FullscreenReminders::Always,
+                            FullscreenReminders::Always => FullscreenReminders::Never,
+                        }
+                    }
+                    Toggle::Calls => s.smart_pause.calls_enabled ^= true,
+                    Toggle::Idle => s.smart_pause.idle_enabled ^= true,
+                }
+                self.set_settings(s);
+            }
+            Step::SetSettings(ref s) => self.set_settings((**s).clone()),
+            Step::Restart { offset, back } => self.restart(offset, back),
+        }
+        self.check_status();
+    }
+
+    fn advance(&mut self, ms: Millis) {
+        self.wall += ms;
+        self.mono += ms;
+    }
+
+    fn signals(&self) -> Signals {
+        Signals {
+            idle_ms: self.mono - self.last_input,
+            fullscreen: self.fullscreen,
+            in_call: self.in_call,
+        }
+    }
+
+    /// Whether reminders starting now take their minimal form: the user's style, a fullscreen
+    /// app in front that gets minimal reminders, or a hold that lasted too long.
+    fn minimal_expected(&self, outlasted: bool, fullscreen: bool) -> bool {
+        let s = self.s.settings();
+        s.style == ReminderStyle::Minimal
+            || outlasted
+            || (s.smart_pause.fullscreen == FullscreenReminders::Minimal && fullscreen)
+    }
+
+    fn tick(&mut self) {
+        let now = self.wall;
+        let sig = self.signals();
+        let settings = self.settings();
+        let smart = settings.smart_pause;
+        let before = self.s.status();
+        let before_snap = self.s.snapshot(now);
+        let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
+        let slept = gap > MAX_TICK_GAP_MS;
+        let set_back = self
+            .last_tick
+            .is_some_and(|last| last.saturating_sub(now) > MAX_TICK_GAP_MS);
+        let out = self.s.tick(now, sig);
+        self.last_tick = Some(now);
+        self.forward += gap;
+        let after = self.s.status();
+        let after_snap = self.s.snapshot(now);
+
+        // Who is there, by the README: a call or a fullscreen app stands in for input, for
+        // `MAX_UNATTENDED_MS` at most (unless "pause while away" is off), and time away counts
+        // from the last input or the end of the call, whichever is later.
+        let attended = !smart.idle_enabled || sig.idle_ms < MAX_UNATTENDED_MS;
+        let in_call = smart.calls_enabled && sig.in_call && attended;
+        let fullscreen = sig.fullscreen && attended;
+        let engaged = in_call || fullscreen;
+        if engaged {
+            self.last_engaged = Some(now);
+        } else if let Some(at) = &mut self.last_engaged {
+            *at = (*at).min(now);
+        }
+        let away_for = match self.last_engaged {
+            Some(at) if attended => sig.idle_ms.min(now.saturating_sub(at)),
+            _ => sig.idle_ms,
+        };
+        let threshold = secs(smart.idle_threshold_secs);
+        let away = !engaged && smart.idle_enabled && away_for >= threshold;
+        let gap_mono = if self.last_tick_mono == 0 {
+            0
+        } else {
+            self.mono - self.last_tick_mono
+        };
+        self.last_tick_mono = self.mono;
+        // Any step back, even a small one, leaves the scheduler a gap of 0.
+        if self.prev_wall.is_some_and(|last| now < last) {
+            self.set_back_at = Some(self.mono);
+        }
+        self.prev_wall = Some(now);
+        self.seen = self.seen.max(self.mono - sig.idle_ms);
+        if engaged {
+            self.seen = self.mono;
+        }
+        for since in &mut self.since {
+            *since += out.active_ms;
+        }
+
+        // A timed pause ends on the first tick at or after its end, and only then.
+        let expires = before_snap.paused_until.is_some_and(|until| now >= until);
+        assert_eq!(
+            out.events.first() == Some(&Event::Resumed),
+            expires,
+            "a timed pause ends on its first tick: {before_snap:?} at {now}: {:?}",
+            out.events
+        );
+        assert!(
+            !out.events.iter().skip(1).any(|e| *e == Event::Resumed),
+            "{:?}",
+            out.events
+        );
+        let starts: Vec<Event> = out.events.iter().filter(|e| is_start(e)).cloned().collect();
+        self.apply(&out.events, now, true);
+        let paused = self.paused.is_some();
+        if let Some(Some(until)) = self.paused {
+            assert!(now < until, "a pause past its end is still on");
+        }
+
+        // What holds the reminders, by the README: the microphone, or a fullscreen app whose
+        // reminders wait. Not for ever: `MAX_HOLD_MS` at a stretch, which time asleep, a clock
+        // set back and a pause break.
+        let reason = if in_call {
+            Some(Hold::Call)
+        } else if fullscreen && smart.fullscreen == FullscreenReminders::Never {
+            Some(Hold::Fullscreen)
+        } else {
+            None
+        };
+        self.hold = match (reason, self.hold) {
+            (None, _) => None,
+            (Some(r), Some((held, since))) if r == held && !slept && !set_back && !paused => {
+                Some((r, since))
+            }
+            (Some(r), _) => Some((r, now)),
+        };
+        let outlasted = self
+            .hold
+            .is_some_and(|(_, since)| now.saturating_sub(since) >= MAX_HOLD_MS);
+        let held = reason.is_some() && !outlasted;
+        assert_eq!(
+            after.outlasted,
+            reason.filter(|_| outlasted),
+            "the hold since {:?}, at {now}",
+            self.hold
+        );
+        if outlasted {
+            self.outlasted_ticks += 1;
+        }
+        self.fullscreen_attended = fullscreen;
+        let working = before.current.is_none();
+        if held && !paused && working {
+            assert_eq!(after.state, State::Busy, "held by {reason:?}");
+            assert_eq!(after.held_by, reason);
+        }
+        if away && working && !paused {
+            assert_eq!(after.state, State::Idle, "away for {away_for} ms");
+        }
+
+        // No reminder starts while held, paused or away. A warning already showing when the
+        // user leaves still turns into its break (see `a_warning_runs_out_while_away`).
+        if held || paused || (away && working) {
+            assert!(
+                starts.is_empty(),
+                "a reminder started while held {held}, paused {paused} or away {away}: {starts:?}"
+            );
+        }
+        let minimal = self.minimal_expected(outlasted, fullscreen);
+        for event in &starts {
+            self.check_start(event, now, minimal);
+            // A nudge doesn't come just before a break, where the two would collide.
+            if let Event::BlinkNudge { .. } = event
+                && let Some(next) = after.next_break
+            {
+                assert!(
+                    next.in_ms > secs(settings.pre_break_warning_secs) + BLINK_BREAK_MARGIN_MS,
+                    "a nudge {next:?}"
+                );
+            }
+        }
+
+        // A break runs its full length unless the computer slept or the clock was set back,
+        // and ends on the first tick after it.
+        if let Some(c) = before.current.filter(|c| c.phase == PhaseKind::Break) {
+            let ended = out.events.contains(&Event::BreakEnded {
+                kind: c.kind,
+                outcome: Outcome::Completed,
+            });
+            assert_eq!(
+                ended,
+                now >= c.ends_at || slept || set_back,
+                "{c:?} at {now}"
+            );
+        }
+        // A warning that runs out starts its break, unless something took it away.
+        if let Some(c) = before.current.filter(|c| c.phase == PhaseKind::Warning)
+            && now >= c.ends_at
+            && !held
+            && !slept
+            && !set_back
+        {
+            assert!(
+                out.events
+                    .iter()
+                    .any(|e| matches!(e, Event::BreakStarted { kind, .. } if *kind == c.kind)),
+                "{c:?} ran out at {now} without its break: {:?}",
+                out.events
+            );
+        }
+
+        if let Some(c) = before.current.filter(|c| c.phase == PhaseKind::Warning)
+            && !slept
+            && !set_back
+        {
+            if held {
+                // A call or fullscreen app that holds reminders withdraws the warning.
+                assert_eq!(
+                    out.events,
+                    vec![Event::WarningEnded {
+                        kind: c.kind,
+                        outcome: Outcome::Cancelled
+                    }]
+                );
+            } else if minimal {
+                // Reminders turned minimal (a fullscreen app came to the front): the warning
+                // turns into the minimal break.
+                assert!(
+                    matches!(
+                        out.events[..],
+                        [
+                            Event::WarningEnded { .. },
+                            Event::BreakStarted { minimal: true, .. }
+                        ]
+                    ),
+                    "{:?}",
+                    out.events
+                );
+            }
+        }
+
+        // Screen time: only time that passed, only while working, never while away, paused or
+        // in a warning or break, and all of it while engaged or not yet away.
+        let counts = working && !before_snap.paused && !paused && !slept && !away;
+        assert_eq!(
+            out.active_ms,
+            if counts { gap } else { 0 },
+            "active time; away {away}, paused {paused}, slept {slept}"
+        );
+        self.active += out.active_ms;
+        if out.retracted_ms > 0 {
+            assert!(away && working, "time taken back while not away");
+            assert!(
+                out.retracted_ms <= away_for,
+                "took back {} of {away_for} ms away",
+                out.retracted_ms
+            );
+        }
+        // What is taken back is the time counted since the user was last seen: at most the
+        // ticks that ended after it, at least those wholly after it.
+        let seen = self.seen;
+        self.unseen.retain(|&(end, _, _)| end > seen);
+        // A clock set back hides input from the scheduler (its gap is 0), so neither bound is
+        // exact across one.
+        if away && working && self.set_back_at.is_none_or(|at| at < seen) {
+            let most: Millis = self.unseen.iter().map(|u| u.2).sum();
+            assert!(
+                out.retracted_ms <= most,
+                "took back {} ms of {most} ms counted since the user was seen",
+                out.retracted_ms
+            );
+            let least: Millis = self
+                .unseen
+                .iter()
+                .filter(|u| u.1 >= seen)
+                .map(|u| u.2)
+                .sum();
+            assert!(
+                out.retracted_ms >= least,
+                "took back {} ms of the {least} ms counted wholly after the user was seen",
+                out.retracted_ms
+            );
+        }
+        if away && working {
+            self.unseen.clear();
+        }
+        if out.active_ms > 0 {
+            self.unseen
+                .push((self.mono, self.mono - gap_mono, out.active_ms));
+        }
+        self.retracted += out.retracted_ms;
+        // The timers lose what is taken back, and held reminders don't pile up: a timer stops
+        // at its interval while held, so each reminder fires once when the user is free.
+        let interval = [
+            secs(settings.blink.interval_secs),
+            secs(settings.short_break.interval_secs),
+            secs(settings.long_break.interval_secs),
+        ];
+        for (since, interval) in self.since.iter_mut().zip(interval) {
+            *since = since.saturating_sub(out.retracted_ms);
+            if working && held && !paused && !away {
+                *since = (*since).min(interval);
+            }
+        }
+        assert!(self.retracted <= self.active, "took back more than counted");
+        assert!(self.active <= self.forward, "counted more than passed");
+        // Timers grow by the active time at most.
+        for (b, a) in [
+            (before_snap.blink_ms, after_snap.blink_ms),
+            (before_snap.short_ms, after_snap.short_ms),
+            (before_snap.long_ms, after_snap.long_ms),
+        ] {
+            assert!(a <= b + out.active_ms, "a timer grew by {} ms", a - b);
+        }
+        // Time away long enough counts as the breaks it covers (README, "Smart pause").
+        let rested = if slept { gap } else { 0 }.max(if away && working { away_for } else { 0 });
+        if rested >= threshold {
+            assert_eq!(after_snap.blink_ms, 0, "away for {rested} ms");
+            self.since[0] = 0;
+            if rested >= secs(settings.short_break.duration_secs) {
+                assert_eq!(after_snap.short_ms, 0, "away for {rested} ms");
+                self.since[1] = 0;
+            }
+            if rested >= secs(settings.long_break.duration_secs) {
+                assert_eq!(after_snap.long_ms, 0, "away for {rested} ms");
+                self.since[2] = 0;
+            }
+        }
+
+        // Due reminders play once the user is free: nothing is left due on a tick that
+        // could have started it.
+        if working && after.state == State::Working {
+            if let Some(next) = after.next_break {
+                assert!(next.in_ms > 0, "{next:?} is due and nothing started");
+            }
+            if after.next_blink_in_ms == Some(0) {
+                let next = after.next_break.expect("a nudge waits only for a break");
+                assert!(
+                    next.in_ms <= secs(settings.pre_break_warning_secs) + BLINK_BREAK_MARGIN_MS,
+                    "a blink nudge is due and nothing started"
+                );
+            }
+        }
+
+        // An active user gets each enabled break within its interval of active time.
+        let clean = !slept && !set_back && !away && !held && !before_snap.paused && !paused;
+        if clean {
+            for due in &mut self.due {
+                if *due == Due::Off {
+                    *due = Due::Counting(0);
+                }
+                if let Due::Counting(acc) = due {
+                    *acc += out.active_ms;
+                }
+            }
+            for event in &out.events {
+                match *event {
+                    Event::WarningStarted { kind, .. } | Event::BreakStarted { kind, .. } => {
+                        self.due[idx(kind)] = Due::Started;
+                        if kind == BreakKind::Long {
+                            self.due[0] = Due::Started;
+                        }
+                    }
+                    Event::BreakEnded { kind, .. } => {
+                        self.due[idx(kind)] = Due::Counting(0);
+                        if kind == BreakKind::Long {
+                            self.due[0] = Due::Counting(0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for kind in [BreakKind::Short, BreakKind::Long] {
+                let r = match kind {
+                    BreakKind::Short => settings.short_break,
+                    BreakKind::Long => settings.long_break,
+                };
+                if let Due::Counting(acc) = self.due[idx(kind)] {
+                    assert!(
+                        !r.enabled || acc < secs(r.interval_secs),
+                        "{kind:?} break overdue: {acc} ms of active time without it"
+                    );
+                }
+            }
+        } else {
+            self.due = [Due::Off; 2];
+        }
+    }
+
+    /// Checks a warning, break or nudge that starts at `now`.
+    fn check_start(&self, event: &Event, now: Millis, minimal_expected: bool) {
+        let s = self.s.settings();
+        match *event {
+            Event::BlinkNudge {
+                started_at,
+                duration_ms,
+                minimal,
+            } => {
+                assert_eq!(started_at, now);
+                assert_eq!(duration_ms, secs(s.blink.duration_secs));
+                assert_eq!(minimal, minimal_expected, "{event:?}");
+            }
+            Event::WarningStarted {
+                started_at,
+                ends_at,
+                ..
+            } => {
+                assert_eq!(started_at, now);
+                assert!(s.pre_break_warning_secs > 0, "a warning of 0 s");
+                assert_eq!(ends_at, now + secs(s.pre_break_warning_secs));
+                assert!(
+                    !minimal_expected,
+                    "a minimal break starts without a warning"
+                );
+            }
+            Event::BreakStarted {
+                kind,
+                started_at,
+                ends_at,
+                strict,
+                minimal,
+            } => {
+                let r = match kind {
+                    BreakKind::Short => s.short_break,
+                    BreakKind::Long => s.long_break,
+                };
+                assert_eq!(started_at, now);
+                assert_eq!(ends_at, now + secs(r.duration_secs));
+                assert_eq!(strict, s.strict_mode);
+                assert_eq!(minimal, minimal_expected, "{event:?}");
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Follows the events: a warning or break ends before another starts, a pause is only
+    /// resumed while on, nothing starts while paused. `tick` says the scheduler started them
+    /// by itself (a test nudge from a command may come during a break).
+    fn apply(&mut self, events: &[Event], now: Millis, tick: bool) {
+        let s = self.settings();
+        let interval = [
+            secs(s.blink.interval_secs),
+            secs(s.short_break.interval_secs),
+            secs(s.long_break.interval_secs),
+        ];
+        // No reminder comes early: each needs its interval of active time, except a long break
+        // that comes with an eye break when it is due within half the eye break's interval.
+        let on_time = |since: &[Millis; 3], kind: BreakKind| match kind {
+            BreakKind::Short => since[1] >= interval[1],
+            BreakKind::Long => {
+                since[2] >= interval[2]
+                    || (since[1] >= interval[1] && since[2] + interval[1] / 2 >= interval[2])
+            }
+        };
+        for (i, event) in events.iter().enumerate() {
+            self.log.push((now, event.clone()));
+            let from_warning = i > 0 && matches!(events[i - 1], Event::WarningEnded { .. });
+            match *event {
+                Event::BlinkNudge { .. } if tick => {
+                    assert!(
+                        self.since[0] >= interval[0],
+                        "an early nudge: {:?}",
+                        self.since
+                    )
+                }
+                Event::WarningStarted { kind, .. } if tick => {
+                    assert!(
+                        on_time(&self.since, kind),
+                        "an early {event:?}: {:?}",
+                        self.since
+                    )
+                }
+                Event::BreakStarted { kind, .. } if tick && !from_warning => {
+                    assert!(
+                        on_time(&self.since, kind),
+                        "an early {event:?}: {:?}",
+                        self.since
+                    )
+                }
+                _ => {}
+            }
+            match *event {
+                Event::BlinkNudge { .. } => self.since[0] = 0,
+                Event::BreakEnded { kind, outcome } if outcome != Outcome::Snoozed => {
+                    self.since[0] = 0;
+                    self.since[1 + idx(kind)] = 0;
+                    if kind == BreakKind::Long {
+                        self.since[1] = 0;
+                    }
+                }
+                Event::WarningEnded {
+                    kind,
+                    outcome: Outcome::Skipped,
+                } => {
+                    self.since[0] = 0;
+                    self.since[1 + idx(kind)] = 0;
+                    if kind == BreakKind::Long {
+                        self.since[1] = 0;
+                    }
+                }
+                _ => {}
+            }
+            match *event {
+                Event::BlinkNudge { .. } => {
+                    if tick {
+                        assert!(self.open.is_none(), "a nudge during {:?}", self.open);
+                        assert!(self.paused.is_none(), "a nudge while paused");
+                    }
+                }
+                Event::WarningStarted {
+                    kind,
+                    started_at,
+                    ends_at,
+                } => {
+                    assert!(self.open.is_none(), "{event:?} during {:?}", self.open);
+                    assert!(self.paused.is_none(), "a warning while paused");
+                    self.open = Some(Open {
+                        phase: PhaseKind::Warning,
+                        kind,
+                        started_at,
+                        ends_at,
+                        strict: false,
+                        minimal: false,
+                    });
+                }
+                Event::WarningEnded { kind, outcome } => {
+                    assert!(
+                        matches!(
+                            self.open,
+                            Some(Open { phase: PhaseKind::Warning, kind: k, .. }) if k == kind
+                        ),
+                        "{event:?} during {:?}",
+                        self.open
+                    );
+                    assert_ne!(outcome, Outcome::Completed, "a warning doesn't complete");
+                    self.open = None;
+                }
+                Event::BreakStarted {
+                    kind,
+                    started_at,
+                    ends_at,
+                    strict,
+                    minimal,
+                } => {
+                    assert!(self.open.is_none(), "{event:?} during {:?}", self.open);
+                    assert!(self.paused.is_none(), "a break while paused");
+                    self.open = Some(Open {
+                        phase: PhaseKind::Break,
+                        kind,
+                        started_at,
+                        ends_at,
+                        strict,
+                        minimal,
+                    });
+                }
+                Event::BreakEnded { kind, outcome } => {
+                    let Some(open) = self.open.filter(|o| o.phase == PhaseKind::Break) else {
+                        panic!("{event:?} without a break");
+                    };
+                    assert_eq!(open.kind, kind);
+                    assert_ne!(outcome, Outcome::Started, "a break doesn't start");
+                    if open.strict {
+                        assert_eq!(outcome, Outcome::Completed, "a strict break was left");
+                    }
+                    self.open = None;
+                }
+                Event::Paused { until } => {
+                    // Pausing again while paused only moves the end.
+                    assert!(self.open.is_none(), "paused during {:?}", self.open);
+                    self.paused = Some(until);
+                }
+                Event::Resumed => {
+                    assert!(self.paused.is_some(), "resumed without a pause");
+                    self.paused = None;
+                }
+            }
+        }
+    }
+
+    /// The scheduler's status agrees with the events seen so far.
+    fn check_status(&self) {
+        let status = self.s.status();
+        let current = status.current.map(|c| Open {
+            phase: c.phase,
+            kind: c.kind,
+            started_at: c.started_at,
+            ends_at: c.ends_at,
+            strict: if c.phase == PhaseKind::Warning {
+                assert_eq!(c.strict, self.s.settings().strict_mode);
+                false
+            } else {
+                c.strict
+            },
+            minimal: c.minimal,
+        });
+        assert_eq!(current, self.open, "status.current against the events");
+        assert_eq!(status.paused_until, self.paused.flatten());
+        let snap = self.s.snapshot(self.wall);
+        assert_eq!(snap.paused, self.paused.is_some());
+        match (status.current, self.paused) {
+            (Some(c), _) => assert_eq!(
+                status.state,
+                match c.phase {
+                    PhaseKind::Warning => State::Warning,
+                    PhaseKind::Break => State::OnBreak,
+                }
+            ),
+            (None, Some(_)) => assert_eq!(status.state, State::Paused),
+            (None, None) => assert!(matches!(
+                status.state,
+                State::Working | State::Idle | State::Busy
+            )),
+        }
+        if status.held_by.is_some() {
+            assert_eq!(status.state, State::Busy);
+            assert_eq!(status.outlasted, None);
+        }
+        let s = self.s.settings();
+        if let Some(next) = status.next_break {
+            let r = match next.kind {
+                BreakKind::Short => s.short_break,
+                BreakKind::Long => s.long_break,
+            };
+            assert!(r.enabled && next.in_ms <= secs(r.interval_secs), "{next:?}");
+        }
+        if let Some(blink) = status.next_blink_in_ms {
+            assert!(s.blink.enabled && blink <= secs(s.blink.interval_secs));
+        }
+    }
+
+    /// A rejected command changes nothing.
+    fn rejected(
+        &mut self,
+        result: Result<Vec<Event>, CommandError>,
+        expected: Option<CommandError>,
+        before: (Status, Snapshot),
+    ) -> Option<Vec<Event>> {
+        match (result, expected) {
+            (Ok(events), None) => Some(events),
+            (Err(e), Some(x)) => {
+                assert_eq!(e, x);
+                assert_eq!((self.s.status(), self.s.snapshot(self.wall)), before);
+                None
+            }
+            (result, expected) => panic!("got {result:?}, expected {expected:?}"),
+        }
+    }
+
+    fn before(&self) -> (Status, Snapshot) {
+        (self.s.status(), self.s.snapshot(self.wall))
+    }
+
+    fn take_break(&mut self, kind: BreakKind) {
+        let now = self.wall;
+        let before = self.before();
+        let minimal = self.minimal_expected(before.0.outlasted.is_some(), self.fullscreen_attended);
+        let expected = match before.0.current {
+            // A minimal break starts over as the break asked for; any other is left alone.
+            Some(c) if c.phase == PhaseKind::Break && !(c.minimal && !c.strict) => {
+                Some(CommandError::AlreadyOnBreak)
+            }
+            _ => None,
+        };
+        let result = self.s.take_break(kind, now);
+        let Some(events) = self.rejected(result, expected, before.clone()) else {
+            return;
+        };
+        let last = events.last().expect("a break");
+        assert!(matches!(*last, Event::BreakStarted { kind: k, .. } if k == kind));
+        if let Some(c) = before.0.current {
+            let first = &events[0];
+            match c.phase {
+                PhaseKind::Warning => assert_eq!(
+                    *first,
+                    Event::WarningEnded {
+                        kind: c.kind,
+                        outcome: if c.kind == kind {
+                            Outcome::Started
+                        } else {
+                            Outcome::Cancelled
+                        }
+                    }
+                ),
+                PhaseKind::Break => assert_eq!(
+                    *first,
+                    Event::BreakEnded {
+                        kind: c.kind,
+                        outcome: Outcome::Cancelled
+                    }
+                ),
+            }
+        }
+        self.check_start(last, now, minimal);
+        self.apply(&events, now, false);
+        assert!(self.paused.is_none(), "a break by hand ends the pause");
+        self.due = [Due::Off; 2];
+    }
+
+    fn skip_or_snooze(&mut self, snooze: bool) {
+        let now = self.wall;
+        let before = self.before();
+        let expected = match before.0.current {
+            None => Some(CommandError::NothingToEnd),
+            Some(c) if c.phase == PhaseKind::Break && c.strict => Some(CommandError::Strict),
+            Some(_) => None,
+        };
+        assert_eq!(before.0.can_end(), expected.is_none());
+        let result = if snooze {
+            self.s.snooze(now)
+        } else {
+            self.s.skip(now)
+        };
+        let Some(events) = self.rejected(result, expected, before.clone()) else {
+            return;
+        };
+        let c = before.0.current.unwrap();
+        let outcome = if snooze {
+            Outcome::Snoozed
+        } else {
+            Outcome::Skipped
+        };
+        assert_eq!(
+            events,
+            vec![match c.phase {
+                PhaseKind::Warning => Event::WarningEnded {
+                    kind: c.kind,
+                    outcome
+                },
+                PhaseKind::Break => Event::BreakEnded {
+                    kind: c.kind,
+                    outcome
+                },
+            }]
+        );
+        self.apply(&events, now, false);
+        let s = self.settings();
+        let snap = self.s.snapshot(now);
+        if snooze {
+            // Due again in the snooze time; a long break takes the eye break with it.
+            let due_in = secs(s.snooze_secs);
+            self.since[1 + idx(c.kind)] = match c.kind {
+                BreakKind::Short => secs(s.short_break.interval_secs),
+                BreakKind::Long => secs(s.long_break.interval_secs),
+            }
+            .saturating_sub(due_in);
+            match c.kind {
+                BreakKind::Short => {
+                    assert_eq!(
+                        snap.short_ms,
+                        secs(s.short_break.interval_secs).saturating_sub(due_in)
+                    );
+                }
+                BreakKind::Long => {
+                    assert_eq!(
+                        snap.long_ms,
+                        secs(s.long_break.interval_secs).saturating_sub(due_in)
+                    );
+                    assert!(
+                        snap.short_ms <= secs(s.short_break.interval_secs).saturating_sub(due_in)
+                    );
+                }
+            }
+        } else {
+            // The next one comes a full interval later; a long break covers the others.
+            match c.kind {
+                BreakKind::Short => assert_eq!((snap.blink_ms, snap.short_ms), (0, 0)),
+                BreakKind::Long => {
+                    assert_eq!((snap.blink_ms, snap.short_ms, snap.long_ms), (0, 0, 0))
+                }
+            }
+        }
+        self.due = [Due::Off; 2];
+    }
+
+    fn pause(&mut self, duration: Option<Millis>) {
+        let now = self.wall;
+        let before = self.before();
+        let strict = before
+            .0
+            .current
+            .is_some_and(|c| c.phase == PhaseKind::Break && c.strict);
+        let expected = strict.then_some(CommandError::Strict);
+        let result = self.s.pause(now, duration);
+        let Some(events) = self.rejected(result, expected, before.clone()) else {
+            return;
+        };
+        let until = duration.map(|d| now + d);
+        assert_eq!(events.last(), Some(&Event::Paused { until }));
+        assert_eq!(events.len(), 1 + usize::from(before.0.current.is_some()));
+        if let Some(c) = before.0.current {
+            let outcome = Outcome::Cancelled;
+            assert_eq!(
+                events[0],
+                match c.phase {
+                    PhaseKind::Warning => Event::WarningEnded {
+                        kind: c.kind,
+                        outcome
+                    },
+                    PhaseKind::Break => Event::BreakEnded {
+                        kind: c.kind,
+                        outcome
+                    },
+                }
+            );
+        }
+        self.apply(&events, now, false);
+        // A warning cancelled by a pause restarts its timers, like a skipped one.
+        if let Some(c) = before.0.current.filter(|c| c.phase == PhaseKind::Warning) {
+            self.since[0] = 0;
+            self.since[1 + idx(c.kind)] = 0;
+            if c.kind == BreakKind::Long {
+                self.since[1] = 0;
+            }
+        }
+        assert_eq!(self.s.status().paused_until, until);
+        self.due = [Due::Off; 2];
+    }
+
+    fn resume(&mut self) {
+        let now = self.wall;
+        let was = self.paused.is_some();
+        let events = self.s.resume();
+        assert_eq!(events, if was { vec![Event::Resumed] } else { vec![] });
+        self.apply(&events, now, false);
+        self.due = [Due::Off; 2];
+    }
+
+    fn trigger_blink(&mut self) {
+        let now = self.wall;
+        let outlasted = self.s.status().outlasted.is_some();
+        let minimal = self.minimal_expected(outlasted, self.fullscreen_attended);
+        let events = self.s.trigger_blink(now);
+        assert_eq!(events.len(), 1);
+        self.check_start(&events[0], now, minimal);
+        self.apply(&events, now, false);
+        assert_eq!(self.s.snapshot(now).blink_ms, 0);
+    }
+
+    /// New settings: a warning or break keeps going, timers are kept, and a reminder switched
+    /// on starts a fresh interval.
+    fn set_settings(&mut self, new: Settings) {
+        let old = self.settings();
+        let before = self.before();
+        self.s.set_settings(new.clone());
+        let after = self.before();
+        let mut expected = before.1;
+        if new.blink.enabled && !old.blink.enabled {
+            expected.blink_ms = 0;
+            self.since[0] = 0;
+        }
+        if new.short_break.enabled && !old.short_break.enabled {
+            expected.short_ms = 0;
+            self.since[1] = 0;
+        }
+        if new.long_break.enabled && !old.long_break.enabled {
+            expected.long_ms = 0;
+            self.since[2] = 0;
+        }
+        assert_eq!(after.1, expected);
+        let phase = |s: &Status| {
+            s.current
+                .map(|c| (c.phase, c.kind, c.started_at, c.ends_at))
+        };
+        assert_eq!(phase(&after.0), phase(&before.0));
+        if let Some(c) = before.0.current.filter(|c| c.phase == PhaseKind::Break) {
+            let a = after.0.current.unwrap();
+            assert_eq!(
+                (a.strict, a.minimal),
+                (c.strict, c.minimal),
+                "a break keeps its form"
+            );
+        }
+        self.due = [Due::Off; 2];
+    }
+
+    /// The app quits (saving its snapshot) and starts again: time closed counts as time away,
+    /// a pause is kept, a warning or break in progress is not.
+    fn restart(&mut self, offset: Millis, back: bool) {
+        let snap = self.s.snapshot(self.wall);
+        let json = serde_json::to_string(&snap).unwrap();
+        assert_eq!(serde_json::from_str::<Snapshot>(&json).unwrap(), snap);
+        if back {
+            self.wall -= offset;
+            self.mono += 1;
+        } else {
+            self.advance(offset);
+        }
+        let settings = self.settings();
+        self.s = Scheduler::restore(settings.clone(), snap, self.wall);
+        let restored = self.s.snapshot(self.wall);
+        let closed = if back { 0 } else { offset };
+        let mut expected = Snapshot {
+            saved_at: self.wall,
+            ..snap
+        };
+        if closed >= secs(settings.smart_pause.idle_threshold_secs) {
+            expected.blink_ms = 0;
+            if closed >= secs(settings.short_break.duration_secs) {
+                expected.short_ms = 0;
+            }
+            if closed >= secs(settings.long_break.duration_secs) {
+                expected.long_ms = 0;
+            }
+        }
+        assert_eq!(restored, expected, "restored after {closed} ms closed");
+        self.since = [restored.blink_ms, restored.short_ms, restored.long_ms];
+        // What the new process starts from.
+        self.open = None;
+        self.last_tick = None;
+        self.last_engaged = None;
+        self.hold = None;
+        self.fullscreen_attended = false;
+        self.due = [Due::Off; 2];
+        self.unseen.clear();
+        self.last_tick_mono = 0;
+        if back {
+            self.set_back_at = Some(self.mono);
+        }
+    }
+}
+
+fn cases(default: u32) -> ProptestConfig {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(default);
+    ProptestConfig {
+        cases,
+        ..ProptestConfig::default()
+    }
+}
+
+proptest! {
+    #![proptest_config(cases(1000))]
+
+    /// Any sequence of ticks, signals and commands keeps every invariant above.
+    #[test]
+    fn random_sessions(settings in arb_settings(), steps in prop::collection::vec(arb_step(), 1..80)) {
+        let mut h = Harness::new(settings);
+        h.tick();
+        for step in &steps {
+            h.step(step);
+        }
+    }
+
+}
+
+proptest! {
+    #![proptest_config(cases(200))]
+
+    /// No hold lasts for ever: after `MAX_HOLD_MS` of a call or a fullscreen app whose reminders
+    /// wait, due reminders play in their minimal form; a pause on the way starts the count again.
+    #[test]
+    fn holds_end(
+        settings in arb_settings_with(2 * 60 * 60, 30 * 60),
+        prefix in prop::collection::vec(arb_step(), 0..12),
+        call in any::<bool>(),
+        extra in 0..HOUR,
+        pause_at in prop::option::of(0..MAX_HOLD_MS),
+        seed in any::<u64>(),
+    ) {
+        let mut h = Harness::new(settings);
+        h.tick();
+        for step in &prefix {
+            h.step(step);
+        }
+        let mut s = h.settings();
+        if call {
+            s.smart_pause.calls_enabled = true;
+        } else {
+            s.smart_pause.fullscreen = FullscreenReminders::Never;
+        }
+        h.step(&Step::SetSettings(Box::new(s)));
+        h.step(&Step::Resume);
+        h.step(&Step::Input);
+        h.step(&Step::Call(call));
+        h.step(&Step::Fullscreen(!call));
+        // The hold starts on the next tick; a minute's margin covers it.
+        let start = h.wall + MIN;
+        let mut pause_at = pause_at.map(|at| start + at);
+        let mut end = start + MAX_HOLD_MS + extra;
+        let mut n = 0u64;
+        while h.wall < end {
+            if pause_at.is_some_and(|at| h.wall >= at) {
+                pause_at = None;
+                let strict = h.s.status().current.is_some_and(|c| c.strict && c.phase == PhaseKind::Break);
+                h.step(&Step::Pause(None));
+                h.step(&Step::Run { ticks: 10, gap: Gap::Steady, typing: true, seed });
+                h.step(&Step::Resume);
+                if !strict {
+                    end = h.wall + MAX_HOLD_MS + extra;
+                }
+            }
+            n += 1;
+            // Now and then a key press; the user is at the screen.
+            h.step(&Step::Run { ticks: 20, gap: Gap::Uneven, typing: n.is_multiple_of(3), seed: seed ^ n });
+        }
+        let reason = if call { Hold::Call } else { Hold::Fullscreen };
+        let status = h.s.status();
+        prop_assert_eq!(status.outlasted, Some(reason));
+        prop_assert_eq!(status.held_by, None);
+        prop_assert!(h.outlasted_ticks > 0);
+    }
+
+}
+
+proptest! {
+    #![proptest_config(cases(200))]
+
+    /// A user who stays active, with nothing holding and no pause, gets every enabled break on
+    /// time, warning included (checked on every tick), and so meets each at least once.
+    #[test]
+    fn an_active_user_gets_every_break(
+        settings in arb_settings_with(60 * 60, 10 * 60),
+        fullscreen in any::<bool>(),
+        uneven in any::<bool>(),
+        seed in any::<u64>(),
+    ) {
+        let mut h = Harness::new(settings.clone());
+        h.tick();
+        // A fullscreen app that doesn't hold the reminders, or none.
+        h.step(&Step::Fullscreen(fullscreen && settings.smart_pause.fullscreen != FullscreenReminders::Never));
+        let longest = [settings.short_break, settings.long_break]
+            .iter()
+            .filter(|r| r.enabled)
+            .map(|r| secs(r.interval_secs))
+            .max()
+            .unwrap_or(0);
+        let gap = if uneven || longest > 20 * MIN { Gap::Uneven } else { Gap::Steady };
+        let mut n = 0u64;
+        while h.active < longest + MIN {
+            n += 1;
+            h.step(&Step::Run { ticks: 50, gap, typing: true, seed: seed ^ n });
+        }
+        let started = |kinds: &[BreakKind]| {
+            h.log.iter().any(|(_, e)| matches!(e, Event::BreakStarted { kind, .. } if kinds.contains(kind)))
+        };
+        if settings.short_break.enabled {
+            prop_assert!(started(&[BreakKind::Short, BreakKind::Long]));
+        }
+        if settings.long_break.enabled {
+            prop_assert!(started(&[BreakKind::Long]));
+        }
+    }
+}
+
+/// The behaviour the "no reminder starts while away" property leaves out: a warning that is
+/// showing when the user leaves still runs out into its break. Only the warning's start is
+/// checked against the user being there.
+#[test]
+fn a_warning_runs_out_while_away() {
+    let mut s = Settings::default();
+    s.blink.enabled = false;
+    s.long_break.enabled = false;
+    s.short_break.interval_secs = 60;
+    s.pre_break_warning_secs = 60;
+    s.smart_pause.idle_threshold_secs = 15;
+    let mut h = Harness::new(s);
+    h.tick();
+    h.step(&Step::Run {
+        ticks: 120,
+        gap: Gap::Steady,
+        typing: true,
+        seed: 1,
+    });
+    assert_eq!(h.s.status().state, State::Warning);
+    // The user leaves as the warning appears and is away for its whole minute.
+    h.step(&Step::Run {
+        ticks: 121,
+        gap: Gap::Steady,
+        typing: false,
+        seed: 1,
+    });
+    assert_eq!(h.s.status().state, State::OnBreak);
+}
