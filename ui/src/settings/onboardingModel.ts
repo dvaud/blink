@@ -1,4 +1,4 @@
-import { formatSpan, type FullscreenReminders, type Settings } from "../lib/api";
+import type { FullscreenReminders, Settings } from "../lib/api";
 
 export type OnboardingStep = "blink" | "light" | "rhythm" | "ready";
 
@@ -30,7 +30,6 @@ export type RhythmPresetId = "classic" | "gentle" | "minimal";
 export interface RhythmPreset {
   id: RhythmPresetId;
   title: string;
-  badge?: string;
   summary: string;
   detail: string;
   apply: (s: Settings) => Settings;
@@ -40,7 +39,6 @@ export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   {
     id: "classic",
     title: "20-20-20",
-    badge: "Default",
     summary: "5m · 20m · 60m",
     detail: "Short blinks, 20 s eye breaks, hourly rest.",
     apply: (s) => ({
@@ -128,68 +126,41 @@ export function matchingPreset(s: Settings): RhythmPresetId | null {
   return null;
 }
 
-export interface TimelineTick {
-  /** Position along the 60-minute visual strip, in `0..1`. */
-  at: number;
-  kind: "blink" | "short" | "long";
-  minute: number;
+export type IntervalKey = "blink" | "shortBreak" | "longBreak";
+
+export interface IntervalStepper {
+  key: IntervalKey;
+  label: string;
+  accent: string;
+  stepMins: number;
+  minMins: number;
+  maxMins: number;
 }
 
-export interface HourTimeline {
-  ticks: TimelineTick[];
-  minimal: boolean;
-  /** Plain-English summary of the active schedule. */
-  summary: string;
+export const INTERVAL_STEPPERS: readonly IntervalStepper[] = [
+  { key: "blink", label: "Blink nudge", accent: "#2de5b5", stepMins: 1, minMins: 1, maxMins: 30 },
+  { key: "shortBreak", label: "Eye break", accent: "#9b84ff", stepMins: 5, minMins: 5, maxMins: 90 },
+  { key: "longBreak", label: "Long break", accent: "#f472d0", stepMins: 15, minMins: 15, maxMins: 180 },
+];
+
+/** Lowest valid interval (in minutes) for a reminder stepper, always strictly above its duration. */
+export function stepperMinMins(s: Settings, key: IntervalKey): number {
+  const spec = INTERVAL_STEPPERS.find((item) => item.key === key)!;
+  return Math.max(spec.minMins, Math.floor(s[key].durationSecs / 60) + 1);
 }
 
-const WINDOW_MINS = 60;
-
-/**
- * Builds the 60-minute visual cadence preview for Step 3 directly from the active settings.
- * A break suppresses a blink tick that falls at the exact same minute.
- */
-export function hourTimeline(s: Settings): HourTimeline {
-  const ticks: TimelineTick[] = [];
-  const occupied = new Set<number>();
-
-  if (s.longBreak.enabled && s.longBreak.intervalSecs > 0) {
-    const step = s.longBreak.intervalSecs / 60;
-    for (let m = step; m <= WINDOW_MINS + 1e-6; m += step) {
-      const minute = Math.round(m);
-      occupied.add(minute);
-      ticks.push({ at: Math.min(1, m / WINDOW_MINS), kind: "long", minute });
-    }
-  }
-
-  if (s.shortBreak.enabled && s.shortBreak.intervalSecs > 0) {
-    const step = s.shortBreak.intervalSecs / 60;
-    for (let m = step; m <= WINDOW_MINS + 1e-6; m += step) {
-      const minute = Math.round(m);
-      if (occupied.has(minute)) continue;
-      occupied.add(minute);
-      ticks.push({ at: Math.min(1, m / WINDOW_MINS), kind: "short", minute });
-    }
-  }
-
-  if (s.blink.enabled && s.blink.intervalSecs > 0) {
-    const step = s.blink.intervalSecs / 60;
-    for (let m = step; m <= WINDOW_MINS + 1e-6; m += step) {
-      const minute = Math.round(m);
-      if (occupied.has(minute)) continue;
-      ticks.push({ at: Math.min(1, m / WINDOW_MINS), kind: "blink", minute });
-    }
-  }
-
-  ticks.sort((a, b) => a.at - b.at);
-
-  const parts: string[] = [];
-  if (s.blink.enabled) parts.push(`Blink ${formatSpan(s.blink.intervalSecs * 1000)}`);
-  if (s.shortBreak.enabled) parts.push(`Eye break ${formatSpan(s.shortBreak.intervalSecs * 1000)}`);
-  if (s.longBreak.enabled) parts.push(`Long break ${formatSpan(s.longBreak.intervalSecs * 1000)}`);
-
+/** Adjusts one reminder's interval by `deltaMins`, clamped to its stepper bounds and enabling it. */
+export function stepInterval(s: Settings, key: IntervalKey, deltaMins: number): Settings {
+  const spec = INTERVAL_STEPPERS.find((item) => item.key === key)!;
+  const minMins = stepperMinMins(s, key);
+  const currentMins = Math.round(s[key].intervalSecs / 60);
+  const nextMins = Math.min(spec.maxMins, Math.max(minMins, currentMins + deltaMins));
   return {
-    ticks,
-    minimal: s.style === "minimal",
-    summary: parts.length > 0 ? parts.join(" · ") : "All reminders paused",
+    ...s,
+    [key]: {
+      ...s[key],
+      enabled: true,
+      intervalSecs: nextMins * 60,
+    },
   };
 }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Settings } from "../lib/api";
-import { FULLSCREEN_OPTIONS, RHYTHM_PRESETS, hourTimeline, matchingPreset, nextStep, previousStep } from "./onboardingModel";
+import {
+  FULLSCREEN_OPTIONS,
+  INTERVAL_STEPPERS,
+  RHYTHM_PRESETS,
+  matchingPreset,
+  nextStep,
+  previousStep,
+  stepInterval,
+  stepperMinMins,
+} from "./onboardingModel";
 
 const baseSettings: Settings = {
   version: 2,
@@ -52,29 +61,91 @@ describe("schedule presets", () => {
   });
 });
 
-describe("hourTimeline", () => {
-  it("places blinks, eye breaks, and the hourly long break without duplicates", () => {
-    const tl = hourTimeline(baseSettings);
-    expect(tl.minimal).toBe(false);
-    expect(tl.ticks.filter((t) => t.kind === "long").map((t) => t.minute)).toEqual([60]);
-    expect(tl.ticks.filter((t) => t.kind === "short").map((t) => t.minute)).toEqual([20, 40]);
-    // 5, 10, 15, 25, 30, 35, 45, 50, 55 (20, 40, 60 taken by breaks)
-    expect(tl.ticks.filter((t) => t.kind === "blink")).toHaveLength(9);
-  });
-
-  it("adapts to spaced-out and minimal presets", () => {
-    const gentle = hourTimeline(RHYTHM_PRESETS.find((p) => p.id === "gentle")!.apply(baseSettings));
-    expect(gentle.ticks.filter((t) => t.kind === "short").map((t) => t.minute)).toEqual([30, 60]);
-    expect(gentle.ticks.filter((t) => t.kind === "long")).toHaveLength(0);
-
-    const minimal = hourTimeline(RHYTHM_PRESETS.find((p) => p.id === "minimal")!.apply(baseSettings));
-    expect(minimal.minimal).toBe(true);
-  });
-
+describe("fullscreen options", () => {
   it("provides a plain-English hint for every fullscreen option", () => {
     expect(FULLSCREEN_OPTIONS.map((o) => o.value)).toEqual(["never", "minimal", "always"]);
     for (const opt of FULLSCREEN_OPTIONS) {
       expect(opt.hint.length).toBeGreaterThan(10);
     }
+  });
+});
+
+describe("interval steppers", () => {
+  it("defines steppers for blink, shortBreak, and longBreak with valid bounds", () => {
+    expect(INTERVAL_STEPPERS.map((s) => s.key)).toEqual(["blink", "shortBreak", "longBreak"]);
+    for (const stepper of INTERVAL_STEPPERS) {
+      expect(stepper.stepMins).toBeGreaterThan(0);
+      expect(stepper.minMins).toBeGreaterThan(0);
+      expect(stepper.maxMins).toBeGreaterThan(stepper.minMins);
+    }
+  });
+
+  it("increments and decrements intervals by deltaMins while keeping other fields intact", () => {
+    const upBlink = stepInterval(baseSettings, "blink", 1);
+    expect(upBlink.blink.intervalSecs).toBe(360);
+    expect(upBlink.blink.durationSecs).toBe(baseSettings.blink.durationSecs);
+    expect(upBlink.shortBreak).toEqual(baseSettings.shortBreak);
+    expect(baseSettings.blink.intervalSecs).toBe(300);
+
+    const downShort = stepInterval(baseSettings, "shortBreak", -5);
+    expect(downShort.shortBreak.intervalSecs).toBe(900);
+
+    const upLong = stepInterval(baseSettings, "longBreak", 15);
+    expect(upLong.longBreak.intervalSecs).toBe(4500);
+  });
+
+  it("clamps each reminder to its min and max bounds", () => {
+    for (const stepper of INTERVAL_STEPPERS) {
+      const belowMin = stepInterval(baseSettings, stepper.key, -10_000);
+      expect(belowMin[stepper.key].intervalSecs).toBe(stepper.minMins * 60);
+
+      const aboveMax = stepInterval(baseSettings, stepper.key, 10_000);
+      expect(aboveMax[stepper.key].intervalSecs).toBe(stepper.maxMins * 60);
+    }
+  });
+
+  it("keeps stepped intervals strictly above custom reminder durations", () => {
+    const customLong: Settings = {
+      ...baseSettings,
+      longBreak: { enabled: true, intervalSecs: 1800, durationSecs: 900 },
+    };
+    expect(stepperMinMins(customLong, "longBreak")).toBe(16);
+    const floored = stepInterval(customLong, "longBreak", -15);
+    expect(floored.longBreak.intervalSecs).toBe(16 * 60);
+    expect(floored.longBreak.intervalSecs).toBeGreaterThan(customLong.longBreak.durationSecs);
+
+    const longerCustom: Settings = {
+      ...baseSettings,
+      longBreak: { enabled: true, intervalSecs: 2400, durationSecs: 1200 },
+    };
+    expect(stepperMinMins(longerCustom, "longBreak")).toBe(21);
+    const floored2 = stepInterval(longerCustom, "longBreak", -30);
+    expect(floored2.longBreak.intervalSecs).toBe(21 * 60);
+  });
+
+  it("enables a disabled reminder and preserves style when stepping", () => {
+    const disabledMinimal: Settings = {
+      ...baseSettings,
+      style: "minimal",
+      shortBreak: { ...baseSettings.shortBreak, enabled: false, intervalSecs: 1200 },
+    };
+    const next = stepInterval(disabledMinimal, "shortBreak", 5);
+    expect(next.shortBreak.enabled).toBe(true);
+    expect(next.shortBreak.intervalSecs).toBe(1500);
+    expect(next.style).toBe("minimal");
+  });
+
+  it("clears classic/gentle preset match on custom interval and re-matches classic when stepped back", () => {
+    expect(matchingPreset(baseSettings)).toBe("classic");
+
+    const nudged = stepInterval(baseSettings, "shortBreak", 5);
+    expect(matchingPreset(nudged)).toBeNull();
+
+    const restored = stepInterval(nudged, "shortBreak", -5);
+    expect(matchingPreset(restored)).toBe("classic");
+
+    const gentle = RHYTHM_PRESETS.find((p) => p.id === "gentle")!.apply(baseSettings);
+    expect(matchingPreset(gentle)).toBe("gentle");
+    expect(matchingPreset(stepInterval(gentle, "blink", -1))).toBeNull();
   });
 });

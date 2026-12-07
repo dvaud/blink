@@ -5,7 +5,8 @@
 
 use crate::{engine, persist, shortcuts, surfaces, tray, updater};
 use blink_core::{
-    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, UpdateStatus,
+    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, TourEffect,
+    UpdateStatus,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -149,6 +150,12 @@ pub async fn resume(app: AppHandle) -> CmdResult {
 #[tauri::command]
 pub async fn test_blink(app: AppHandle) -> CmdResult {
     engine::command(&app, |s, now| Ok(s.trigger_blink(now)))
+}
+
+/// Plays a fullscreen onboarding tour effect (`intro` or `outro`) on the light overlays.
+#[tauri::command]
+pub async fn play_tour_effect(app: AppHandle, effect: TourEffect) {
+    surfaces::emit_tour_effect(&app, effect);
 }
 
 /// Where the calling overlay window sits on the desktop.

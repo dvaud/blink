@@ -254,6 +254,7 @@ export function App() {
           mode={tourOpen ? "tour" : "firstRun"}
           change={change}
           onTestBlink={() => act(api.testBlink)}
+          onPlayTourEffect={(effect) => void api.playTourEffect(effect).catch(() => {})}
           onOpenSettings={(viaCurtain = false) => {
             if (viaCurtain) setRevealRun({ id: Date.now(), mode: "opening" });
             setWelcomed(true);

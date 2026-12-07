@@ -312,3 +312,11 @@ rect: Rect,
 primary: boolean, };
 
 export type Rect = { x: number, y: number, width: number, height: number, };
+
+export type TourEffect = "intro" | "outro";
+
+export type TourEffectPayload = { effect: TourEffect, 
+/**
+ * `windows`, `macos` or `linux`.
+ */
+platform: string, };

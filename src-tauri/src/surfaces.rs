@@ -18,8 +18,8 @@
 //! (`surface_alive`), and overlays that stay silent are built again.
 
 use crate::{engine, platform, shortcuts};
-use blink_core::PhaseKind;
 use blink_core::layout::{self, Display, Rect, SurfaceInfo};
+use blink_core::{PhaseKind, TourEffect, TourEffectPayload};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -66,6 +66,11 @@ impl Welcome {
 
 /// The event the nudge overlays answer with `surface_alive`.
 const PING: &str = "blink://ping";
+/// The event that triggers fullscreen onboarding tour effects (`intro` / `outro`) on the light
+/// overlays.
+pub const TOUR_EFFECT: &str = "blink://tour-effect";
+/// How long a tour effect waits for a freshly created primary nudge overlay to finish loading.
+const TOUR_OVERLAY_WAIT: Duration = Duration::from_millis(1500);
 
 const NUDGE: &str = "nudge-";
 const BREAK: &str = "break-";
@@ -293,6 +298,79 @@ pub fn mark_alive(app: &AppHandle, label: &str) {
 pub fn ping_nudges(app: &AppHandle) {
     if let Err(err) = app.emit(PING, ()) {
         log::warn!("could not ping the overlays: {err}");
+    }
+}
+
+fn send_tour_effect(app: &AppHandle, payload: &TourEffectPayload) {
+    if let Err(err) = app.emit(TOUR_EFFECT, payload) {
+        log::warn!("could not emit tour effect {:?}: {err}", payload.effect);
+    }
+}
+
+/// Plays a fullscreen onboarding tour effect (`intro` or `outro`) on the primary light overlay.
+/// When the overlays are still loading (such as right after first-run startup), waits briefly on a
+/// background thread for the primary overlay to report alive before emitting, and skips the effect
+/// if it does not answer in time so a stale animation never plays late.
+pub fn emit_tour_effect(app: &AppHandle, effect: TourEffect) {
+    let payload = TourEffectPayload {
+        effect,
+        platform: std::env::consts::OS,
+    };
+    let started = Instant::now();
+    if !ensure_nudges(app) {
+        send_tour_effect(app, &payload);
+        return;
+    }
+    let thread_app = app.clone();
+    let thread_payload = payload.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name("blink-tour-effect".into())
+        .spawn(move || {
+            // Ping any overlay that was already listening before `started` so its timestamp
+            // refreshes while we wait for the primary overlay to answer.
+            ping_nudges(&thread_app);
+            if !primary_nudge_alive(&thread_app, started, TOUR_OVERLAY_WAIT) {
+                log::debug!(
+                    "skipping tour effect {:?}: primary overlay did not answer in time",
+                    thread_payload.effect
+                );
+                return;
+            }
+            send_tour_effect(&thread_app, &thread_payload);
+        })
+    {
+        log::warn!("could not wait for overlays before tour effect: {err}");
+        send_tour_effect(app, &payload);
+    }
+}
+
+/// Waits up to `patience` for the primary nudge overlay (the only overlay that plays tour effects)
+/// to have said it is alive since `since`.
+fn primary_nudge_alive(app: &AppHandle, since: Instant, patience: Duration) -> bool {
+    let surfaces = app.state::<Surfaces>();
+    let deadline = Instant::now() + patience;
+    loop {
+        let primary = {
+            let info = surfaces.info();
+            windows_with(app, NUDGE)
+                .into_iter()
+                .find(|w| info.get(w.label()).is_some_and(|i| i.primary))
+                .map(|w| w.label().to_owned())
+        };
+        if let Some(label) = primary
+            && surfaces.alive().get(&label).is_some_and(|at| *at >= since)
+        {
+            return true;
+        }
+        let no_displays = surfaces
+            .nudge_layout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
+        if no_displays || Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

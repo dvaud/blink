@@ -20,7 +20,16 @@ import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } 
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
-import { api, onBlinkEvent, onPing, type BreakKind, type SurfaceInfo } from "./lib/api";
+import { TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
+import {
+  api,
+  onBlinkEvent,
+  onPing,
+  onTourEffect,
+  type BreakKind,
+  type SurfaceInfo,
+  type TourEffect,
+} from "./lib/api";
 
 /** Let go of a warning or a minimal break whose end never arrived this long after it was due. */
 const END_GRACE_MS = 3000;
@@ -38,6 +47,7 @@ const FEW_FRAMES_PER_SEC = 10;
 const CALM_FRAME_MS = 50;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
+const tourOverlay = new TourOverlay();
 
 interface Nudge {
   /** When the scheduler started it. */
@@ -73,9 +83,19 @@ interface Rest {
   frames: number;
 }
 
+/** A fullscreen onboarding tour effect (`intro` or `outro`) playing on the primary monitor. */
+interface TourPlay {
+  effect: TourEffect;
+  platform: string;
+  triggeredAt: number;
+  startedAt: number | null;
+  frames: number;
+}
+
 let nudge: Nudge | null = null;
 let warning: Warning | null = null;
 let rest: Rest | null = null;
+let tour: TourPlay | null = null;
 let info: SurfaceInfo | null = null;
 let running = false;
 let drawnAt = 0;
@@ -222,6 +242,51 @@ function prepare(): boolean {
   return layer.prepare(roles());
 }
 
+/** Clears any leftover `#light` canvas frame and CSS fallback glow. */
+function resetReminderVisuals() {
+  try {
+    layer.render({ u: OFF, fade: 1, still: false }, 0);
+  } catch {
+    // Context may already be unusable; CSS fallback is cleared below.
+  }
+  const style = document.body.style;
+  style.setProperty("--light", "0");
+  style.setProperty("--hair", "0");
+  document.body.classList.remove("no-webgl");
+}
+
+/** Immediately cancels any running tour effect so real reminders always win. */
+function cancelTour() {
+  if (!tour) return;
+  tour = null;
+  tourOverlay.destroy();
+}
+
+/** Draws one frame of the active tour effect. Returns false when finished or interrupted. */
+function drawTour(now: number, onScreen = true): boolean {
+  if (!tour || nudge || warning || rest) return false;
+  const reduced = prefersReducedMotion();
+  let ms = 0;
+  if (onScreen) {
+    tour.frames += 1;
+    if (tour.startedAt === null && (tour.frames >= FRAMES_BEFORE_PLAYING || now - tour.triggeredAt >= 500)) {
+      tour.startedAt = now;
+    }
+    ms = tour.startedAt === null ? 0 : now - tour.startedAt;
+  }
+  const frame = tourEffectFrame(tour.effect, ms, tour.platform, reduced);
+  if (frame.done) {
+    log.info(`tour ${tour.effect} finished (${tour.frames} frames)`);
+    tour = null;
+    return false;
+  }
+  if (!tourOverlay.render(frame.u, 20 + ms / 1000)) {
+    tour = null;
+    return false;
+  }
+  return true;
+}
+
 /** Shows the window and draws until nothing is playing; then hides it. */
 async function play() {
   if (running) return;
@@ -231,20 +296,52 @@ async function play() {
     if (!info) {
       log.warn("no surface info for this window; skipping the reminder light");
       nudge = warning = rest = null;
+      cancelTour();
       return;
     }
-    while (nudge || warning || rest) {
-      document.body.classList.toggle("no-webgl", !prepare());
-      draw(Date.now(), false);
-      await api.showSurface(false);
-      try {
-        await animate((now) => draw(now));
-      } catch (err) {
-        // Whatever went wrong drawing it, the reminder is over: the window must not stay up.
-        log.error(`drawing a reminder failed: ${err instanceof Error ? err.message : String(err)}`);
-        nudge = warning = rest = null;
-      } finally {
-        await api.hideSurface();
+    while (nudge || warning || rest || tour) {
+      if (nudge || warning || rest) {
+        cancelTour();
+        document.body.classList.toggle("no-webgl", !prepare());
+        draw(Date.now(), false);
+        await api.showSurface(false);
+        try {
+          await animate((now) => draw(now));
+        } catch (err) {
+          // Whatever went wrong drawing it, the reminder is over: the window must not stay up.
+          log.error(`drawing a reminder failed: ${err instanceof Error ? err.message : String(err)}`);
+          nudge = warning = rest = null;
+          resetReminderVisuals();
+        } finally {
+          await api.hideSurface();
+        }
+      } else if (tour) {
+        if (!info.primary || prefersReducedMotion()) {
+          tour = null;
+          continue;
+        }
+        let ready = false;
+        try {
+          ready = tourOverlay.prepare();
+        } catch (err) {
+          log.error(`tour overlay shader: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!ready) {
+          tour = null;
+          continue;
+        }
+        resetReminderVisuals();
+        drawTour(Date.now(), false);
+        await api.showSurface(false);
+        try {
+          await animate((now) => drawTour(now));
+        } catch (err) {
+          log.error(`drawing tour effect failed: ${err instanceof Error ? err.message : String(err)}`);
+          tour = null;
+        } finally {
+          tourOverlay.destroy();
+          await api.hideSurface();
+        }
       }
     }
   } finally {
@@ -254,6 +351,7 @@ async function play() {
 
 function startWarning(next: Omit<Warning, "ended">) {
   if (warning?.startedAt === next.startedAt) return;
+  cancelTour();
   warning = { ...next, ended: null };
   // A nudge that is playing goes on in the warning's colours.
   if (running) prepare();
@@ -262,6 +360,7 @@ function startWarning(next: Omit<Warning, "ended">) {
 
 function startRest(next: Pick<Rest, "kind" | "startedAt" | "endsAt">) {
   if (rest?.startedAt === next.startedAt) return;
+  cancelTour();
   rest = { kind: next.kind, startedAt: next.startedAt, endsAt: next.endsAt, leavingAt: null, frames: 0 };
   // The break takes the overlay over: a nudge, or the last of a withdrawn warning's light, goes.
   nudge = warning = null;
@@ -280,6 +379,7 @@ async function init() {
   await onBlinkEvent((event) => {
     // The scheduler sends no nudge during a break; one that came anyway would play when it ends.
     if (event.type === "blinkNudge" && !rest) {
+      cancelTour();
       const { startedAt, durationMs, minimal } = event;
       nudge = { startedAt, durationMs, minimal, shownAt: null, frames: 0, lastFrameAt: 0, longestGapMs: 0 };
       void play();
@@ -290,6 +390,18 @@ async function init() {
     }
     if (event.type === "breakStarted" && event.minimal) startRest(event);
     if (event.type === "breakEnded") endRest();
+  });
+  await onTourEffect((payload) => {
+    // Real reminders always take precedence over tour effects.
+    if (rest || warning || nudge || prefersReducedMotion()) return;
+    tour = {
+      effect: payload.effect,
+      platform: payload.platform,
+      triggeredAt: Date.now(),
+      startedAt: null,
+      frames: 0,
+    };
+    void play();
   });
   await onPing(() => void api.surfaceAlive().catch(() => {}));
   try {

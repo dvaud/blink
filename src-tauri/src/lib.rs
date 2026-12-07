@@ -90,6 +90,7 @@ pub fn run() {
             commands::pause,
             commands::resume,
             commands::test_blink,
+            commands::play_tour_effect,
             commands::surface_info,
             commands::surface_show,
             commands::surface_hide,

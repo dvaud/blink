@@ -249,13 +249,18 @@ async function contrastAndMotion(page) {
   const failures = [];
   const found = await page.evaluate(() => {
     const css = getComputedStyle(document.documentElement);
+    const ob = document.querySelector(".ob-root");
+    const obCss = ob ? getComputedStyle(ob) : null;
     return {
       soft: css.getPropertyValue("--ink-soft").trim(),
       ink: css.getPropertyValue("--ink").trim(),
+      obSoft: obCss ? obCss.getPropertyValue("--ink-soft").trim() : null,
+      obInk: obCss ? obCss.getPropertyValue("--ink").trim() : null,
       motion: getComputedStyle(document.querySelector(".toggle .switch")).transitionDuration,
     };
   });
   if (found.soft !== found.ink) failures.push(`increased contrast: hint colour ${found.soft}, text ${found.ink}`);
+  if (found.obSoft !== null && found.obSoft !== found.obInk) failures.push(`increased contrast (onboarding): hint colour ${found.obSoft}, text ${found.obInk}`);
   if (found.motion.split(",").some((d) => parseFloat(d) > 0.001)) failures.push(`reduced motion: switch transition ${found.motion}`);
   return failures;
 }
@@ -406,9 +411,12 @@ async function hideIcon(page) {
   return failures;
 }
 
-/** Waits for the onboarding eyelid curtain to finish opening/blinking. */
-async function settleCurtain(page) {
-  await page.waitForFunction(() => !document.querySelector(".ob-curtain.active"), { timeout: 3000 });
+/** Waits for any onboarding step transition or eyelid curtain to finish settling. */
+async function settleOnboarding(page) {
+  await page.waitForFunction(
+    () => !document.querySelector(".ob-transitioning") && !document.querySelector(".ob-curtain.active"),
+    { timeout: 3000 },
+  );
   await page.waitForTimeout(80);
 }
 
@@ -418,15 +426,24 @@ async function checkNoOverflow(page, label) {
   return overflow > 0 ? [`${label} is ${overflow}px taller than the window`] : [];
 }
 
-/** Checks Act I after the intro eyelid lift: intro desktop blink fired and zero scroll. */
+/** Checks Act I: intro desktop tour effect fired, WebGL2 aurora live, icon-free & subtitle-free, zero scroll. */
 async function checkOnboardingHero(page) {
   const failures = [];
-  await settleCurtain(page);
-  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "test_blink")))) {
-    failures.push("opening the tour did not fire the intro desktop blink");
+  await settleOnboarding(page);
+  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "play_tour_effect" && c.args?.effect === "intro")))) {
+    failures.push("opening the tour did not invoke play_tour_effect (intro)");
   }
-  if (await page.locator(".ob-act1.no-webgl").count()) {
-    failures.push("Act I fell back to CSS instead of WebGL2");
+  if (await page.locator(".ob-root.no-webgl").count()) {
+    failures.push("Onboarding aurora fell back to CSS instead of WebGL2");
+  }
+  if ((await page.getByRole("button", { name: "Skip tour" }).count()) !== 1) {
+    failures.push("Act I is missing the Skip tour button");
+  }
+  if (await page.locator(".ob-hero-eye-btn").count()) {
+    failures.push("Act I must not render .ob-hero-eye-btn");
+  }
+  if (await page.locator(".ob-lead").count()) {
+    failures.push("Act I must not render .ob-lead");
   }
   failures.push(...(await checkNoOverflow(page, "Act I")));
   return failures;
@@ -436,19 +453,21 @@ async function checkOnboardingHero(page) {
 function onboardingStep(target, extra, { checkFit = true } = {}) {
   return async (page) => {
     const failures = [];
-    await settleCurtain(page);
+    await settleOnboarding(page);
     if (target !== "blink") {
       await page.getByRole("button", { name: /See how it works/ }).click();
       await page.waitForSelector(".ob-act2", { timeout: 3000 });
-      await settleCurtain(page);
+      await settleOnboarding(page);
     }
     if (target === "rhythm" || target === "ready") {
       await page.getByRole("button", { name: /Set your schedule/ }).click();
-      await page.waitForTimeout(150);
+      await page.waitForSelector(".ob-act3", { timeout: 3000 });
+      await settleOnboarding(page);
     }
     if (target === "ready") {
       await page.getByRole("button", { name: /^Continue$/ }).click();
-      await page.waitForTimeout(150);
+      await page.waitForSelector(".ob-act4", { timeout: 3000 });
+      await settleOnboarding(page);
     }
     if (checkFit) failures.push(...(await checkNoOverflow(page, `onboarding ${target}`)));
     if (extra) failures.push(...(await extra(page)));
@@ -476,6 +495,14 @@ async function checkOnboardingDemo(page) {
 
 async function checkOnboardingRhythm(page) {
   const failures = [];
+  if (await page.locator(".ob-timeline").count()) {
+    failures.push("Act III must not render .ob-timeline");
+  }
+  await page.getByRole("button", { name: "Increase eye break interval" }).click();
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) {
+    failures.push("Increase eye break interval stepper did not save 25 min (1500 s)");
+  }
   await page.getByRole("button", { name: /Spaced out/ }).click();
   await page.waitForTimeout(250);
   if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) {
@@ -499,15 +526,15 @@ async function checkOnboardingRhythm(page) {
   return failures;
 }
 
-/** Verifies Act IV offers Start Blink (and Open Settings) on first run, and tests the bookend outro. */
+/** Verifies Act IV offers Start Blink (and Open Settings) on first run, and tests the combined outro. */
 async function checkOnboardingOutro(page) {
   const failures = [];
-  const before = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
   await page.getByRole("button", { name: /Start Blink/ }).click();
-  await page.waitForTimeout(600);
+  await page.waitForFunction(() => window.__invoked.some((c) => c.cmd === "plugin:window|close"), { timeout: 1500 }).catch(() => {});
   const calls = await page.evaluate(() => window.__invoked);
-  const blinks = calls.filter((c) => c.cmd === "test_blink").length;
-  if (blinks <= before) failures.push("Start Blink did not fire the parting desktop blink");
+  if (!calls.some((c) => c.cmd === "play_tour_effect" && c.args?.effect === "outro")) {
+    failures.push("Start Blink did not invoke play_tour_effect (outro)");
+  }
   if (!calls.some((c) => c.cmd === "plugin:window|close")) failures.push("Start Blink did not close the onboarding window");
   return failures;
 }
@@ -666,6 +693,8 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
               return { name: "Built-in", scaleFactor: 1, size: { width: 1512, height: 982 }, position: { x: 0, y: 0 }, workArea: { position: { x: 0, y: 37 }, size: { width: 1512, height: 945 } } };
             case "record_shortcut":
               recording = args.active;
+              return null;
+            case "play_tour_effect":
               return null;
             case "plugin:event|listen": {
               const id = next++;

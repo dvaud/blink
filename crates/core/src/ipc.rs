@@ -4,7 +4,7 @@
 use crate::scheduler::{CommandError, Millis, Signals, Status};
 use crate::settings::SettingsError;
 use crate::stats::HistoryDay;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use ts_rs::TS;
 
@@ -64,6 +64,25 @@ pub enum UpdateStatus {
         message: String,
         checked_at: Millis,
     },
+}
+
+/// Fullscreen desktop effects played by the light overlays at the start and end of the onboarding
+/// tour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TourEffect {
+    Intro,
+    Outro,
+}
+
+/// Payload emitted with `blink://tour-effect` so the overlays know which effect to play and where
+/// the OS tray icon sits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TourEffectPayload {
+    pub effect: TourEffect,
+    /// `windows`, `macos` or `linux`.
+    pub platform: &'static str,
 }
 
 /// Machine-readable reason a command failed.

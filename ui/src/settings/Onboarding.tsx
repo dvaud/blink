@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ROLES } from "../effects/design";
 import { MaterialLayer, prefersReducedMotion } from "../effects/materialLayer";
-import { formatSpan, type Overview, type Settings } from "../lib/api";
+import { formatSpan, type Overview, type Settings, type TourEffect } from "../lib/api";
 import { BrandMark } from "./BrandMark";
-import { CURTAIN_TIME, HERO_BLINK, curtainFrame, heroBlinkDip, heroLightFrame, type CurtainMode } from "./onboardingCurtain";
+import { OnboardingAurora } from "./onboardingAurora";
+import { curtainFrame, type CurtainMode } from "./onboardingCurtain";
 import {
   FULLSCREEN_OPTIONS,
+  INTERVAL_STEPPERS,
   RHYTHM_PRESETS,
   STEP_META,
   STEPS,
-  hourTimeline,
   matchingPreset,
   nextStep,
   previousStep,
   stepIndex,
+  stepInterval,
+  stepperMinMins,
   type OnboardingStep,
 } from "./onboardingModel";
 import type { PreviewKind, PreviewStyle } from "./previewModel";
@@ -74,6 +77,44 @@ interface CurtainRun {
   onDone?: () => void;
 }
 
+type TransitionKind =
+  | "blink-light"
+  | "light-rhythm"
+  | "rhythm-ready"
+  | "rhythm-light"
+  | "ready-rhythm"
+  | "light-blink"
+  | "jump";
+
+interface ActTransition {
+  from: OnboardingStep;
+  to: OnboardingStep;
+  kind: TransitionKind;
+}
+
+const TRANSITION_MS: Record<TransitionKind, number> = {
+  "blink-light": 660,
+  "light-rhythm": 680,
+  "rhythm-ready": 680,
+  "rhythm-light": 620,
+  "ready-rhythm": 620,
+  "light-blink": 560,
+  jump: 420,
+};
+
+const TRANSITION_ZOOM: Record<TransitionKind, number> = {
+  "blink-light": 1.24,
+  "light-rhythm": 1.22,
+  "rhythm-ready": 1.16,
+  "rhythm-light": 0.9,
+  "ready-rhythm": 0.92,
+  "light-blink": 0.88,
+  jump: 1.1,
+};
+
+/** Duration (ms) for the Act IV window dissolution before closing into the desktop outro. */
+const OUTRO_DISSOLVE_MS = 340;
+
 export function Onboarding(props: {
   overview: Overview;
   draft: Settings;
@@ -81,40 +122,80 @@ export function Onboarding(props: {
   mode: "firstRun" | "tour";
   change: (patch: (s: Settings) => Settings) => Promise<boolean>;
   onTestBlink: () => Promise<void>;
+  /** Plays the fullscreen desktop onboarding tour effect (`intro` or `outro`). */
+  onPlayTourEffect: (effect: TourEffect) => void;
   /** Leaves onboarding for the Settings view (`viaCurtain`: lifts the closed lid over Settings). */
   onOpenSettings: (viaCurtain?: boolean) => void;
   /** First-run outro: closes the window so Blink runs quietly in the menu bar / tray. */
   onStartBlink: () => void;
 }) {
-  const { overview, draft, mode, change, onTestBlink, onOpenSettings, onStartBlink } = props;
+  const { overview, draft, mode, change, onTestBlink, onPlayTourEffect, onOpenSettings, onStartBlink } = props;
   const mac = overview.platform === "macos";
   const [step, setStep] = useState<OnboardingStep>("blink");
+  const [transition, setTransition] = useState<ActTransition | null>(null);
   const [demoKind, setDemoKind] = useState<DemoKind>("nudge");
   const [demoStyle, setDemoStyle] = useState<DemoStyle>(draft.style === "minimal" ? "minimal" : "full");
   const [tested, setTested] = useState(false);
-  const [curtain, setCurtain] = useState<CurtainRun | null>(() => (prefersReducedMotion() ? null : { id: 1, mode: "opening" }));
-  const nextRunId = useRef(2);
-  const introBlinkSent = useRef(false);
+  const [exiting, setExiting] = useState(false);
+  const [noWebgl, setNoWebgl] = useState(false);
+  const [curtain, setCurtain] = useState<CurtainRun | null>(null);
+
+  const auroraHostRef = useRef<HTMLDivElement>(null);
+  const auroraRef = useRef<OnboardingAurora | null>(null);
+  const nextRunId = useRef(1);
+  const introEffectSent = useRef(false);
+  const transitionTimer = useRef<number | null>(null);
   const outroTimer = useRef<number | null>(null);
   const testedTimer = useRef<number | null>(null);
   const stageHeadingRef = useRef<HTMLHeadingElement>(null);
 
-  // Fire one real silk blink across the user's desktop when the tour opens (not under reduced motion).
+  // Mount ONE persistent WebGL2 aurora across the entire tour so the night sky never resets or flickers.
   useEffect(() => {
-    if (introBlinkSent.current || prefersReducedMotion()) return;
-    introBlinkSent.current = true;
-    void onTestBlink();
-  }, [onTestBlink]);
+    const host = auroraHostRef.current;
+    if (!host) return;
+    const canvas = document.createElement("canvas");
+    host.append(canvas);
+    const aurora = new OnboardingAurora(canvas);
+    auroraRef.current = aurora;
+    setNoWebgl(!aurora.webgl);
+    aurora.start();
+    return () => {
+      auroraRef.current = null;
+      aurora.destroy();
+      host.replaceChildren();
+    };
+  }, []);
+
+  // Keep the persistent WebGL2 aurora synchronized with the active act, reminder style, and transitions.
+  useEffect(() => {
+    const minimal = step === "light" ? demoStyle === "minimal" : draft.style === "minimal";
+    const zoom = transition ? TRANSITION_ZOOM[transition.kind] : 1;
+    auroraRef.current?.setState({
+      step,
+      minimal,
+      demoKind,
+      zoom,
+      outroFade: exiting ? 1 : 0,
+    });
+  }, [step, draft.style, demoKind, demoStyle, transition, exiting]);
+
+  // Trigger the fullscreen desktop opening almond silk eyelids once when the tour mounts.
+  useEffect(() => {
+    if (introEffectSent.current || prefersReducedMotion()) return;
+    introEffectSent.current = true;
+    onPlayTourEffect("intro");
+  }, [onPlayTourEffect]);
 
   useEffect(
     () => () => {
+      if (transitionTimer.current !== null) window.clearTimeout(transitionTimer.current);
       if (outroTimer.current !== null) window.clearTimeout(outroTimer.current);
       if (testedTimer.current !== null) window.clearTimeout(testedTimer.current);
     },
     [],
   );
 
-  const busy = curtain !== null && curtain.mode !== "opening";
+  const busy = curtain !== null || exiting;
 
   const launchCurtain = useCallback((curtainMode: CurtainMode, callbacks?: { onApex?: () => void; onDone?: () => void }) => {
     if (prefersReducedMotion()) {
@@ -126,34 +207,52 @@ export function Onboarding(props: {
     setCurtain({ id, mode: curtainMode, onApex: callbacks?.onApex, onDone: callbacks?.onDone });
   }, []);
 
-  /** Transitions across the Act I <-> Act II boundary through a full eyelid close -> swap -> lift. */
+  /** Choreographed multi-plane transition between acts (instant swap under reduced motion). */
   const goTo = useCallback(
     (target: OnboardingStep) => {
       if (busy || target === step) return;
-      const crossesHero = step === "blink" || target === "blink";
-      if (crossesHero && !prefersReducedMotion()) {
-        launchCurtain("blink", { onApex: () => setStep(target) });
-      } else {
-        setStep(target);
+      if (transitionTimer.current !== null) {
+        window.clearTimeout(transitionTimer.current);
+        transitionTimer.current = null;
       }
+      if (prefersReducedMotion()) {
+        setTransition(null);
+        setStep(target);
+        return;
+      }
+      let kind: TransitionKind = "jump";
+      if (step === "blink" && target === "light") kind = "blink-light";
+      else if (step === "light" && target === "rhythm") kind = "light-rhythm";
+      else if (step === "rhythm" && target === "ready") kind = "rhythm-ready";
+      else if (step === "rhythm" && target === "light") kind = "rhythm-light";
+      else if (step === "ready" && target === "rhythm") kind = "ready-rhythm";
+      else if (step === "light" && target === "blink") kind = "light-blink";
+
+      setTransition({ from: step, to: target, kind });
+      setStep(target);
+      transitionTimer.current = window.setTimeout(() => {
+        transitionTimer.current = null;
+        setTransition(null);
+      }, TRANSITION_MS[kind]);
     },
-    [busy, step, launchCurtain],
+    [busy, step],
   );
 
-  /** First-run outro: closes the silk eyelid, fires a parting desktop blink, and closes the window. */
+  /** Combined outro: fires the desktop aurora effect, dissolves the window cleanly, then closes it. */
   const handleStartBlink = useCallback(() => {
     if (busy) return;
     if (prefersReducedMotion()) {
       onStartBlink();
       return;
     }
-    // Fire the real screen-wide blink partway into the closing lid so it radiates outward from the window.
+    setExiting(true);
+    onPlayTourEffect("outro");
+    auroraRef.current?.setState({ outroFade: 1 });
     outroTimer.current = window.setTimeout(() => {
       outroTimer.current = null;
-      void onTestBlink();
-    }, Math.round(CURTAIN_TIME.close * 0.35));
-    launchCurtain("closing", { onDone: () => onStartBlink() });
-  }, [busy, launchCurtain, onStartBlink, onTestBlink]);
+      onStartBlink();
+    }, OUTRO_DISSOLVE_MS);
+  }, [busy, onPlayTourEffect, onStartBlink]);
 
   /** Leaves for Settings through the closed eyelid -> Settings lifts the lid open. */
   const handleToSettings = useCallback(() => {
@@ -161,27 +260,30 @@ export function Onboarding(props: {
     launchCurtain("closing", { onDone: () => onOpenSettings(true) });
   }, [busy, launchCurtain, onOpenSettings]);
 
-  // Move focus smoothly to the new act's heading after stepping (not on initial load).
+  // Move focus smoothly to the new act's heading once the transition settles (not on initial load).
   const mounted = useRef(false);
+  const lastFocusedStep = useRef<OnboardingStep>("blink");
   useEffect(() => {
     if (!mounted.current) {
       mounted.current = true;
       return;
     }
-    stageHeadingRef.current?.focus();
-  }, [step]);
+    if (transition !== null || lastFocusedStep.current === step) return;
+    lastFocusedStep.current = step;
+    stageHeadingRef.current?.focus({ preventScroll: true });
+  }, [step, transition]);
 
   // Keyboard navigation (Left / Right / Escape).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (busy) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onOpenSettings(false);
         return;
       }
-      if (busy) return;
       if (e.key === "ArrowLeft") {
         const prev = previousStep(step);
         if (prev) {
@@ -200,23 +302,74 @@ export function Onboarding(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [step, busy, goTo, onOpenSettings]);
 
-  const handleTestBlink = () => {
+  const handleTestBlink = useCallback(() => {
     void onTestBlink();
     setTested(true);
     if (testedTimer.current !== null) window.clearTimeout(testedTimer.current);
     testedTimer.current = window.setTimeout(() => setTested(false), 2600);
-  };
+  }, [onTestBlink]);
+
+  const setInert = useCallback((el: HTMLDivElement | null) => {
+    if (el) (el as HTMLDivElement & { inert?: boolean }).inert = true;
+  }, []);
 
   const prev = previousStep(step);
   const next = nextStep(step);
   const meta = STEP_META[step];
 
+  const renderAct = (which: OnboardingStep, activeLayer: boolean) => {
+    const ref = activeLayer ? stageHeadingRef : undefined;
+    switch (which) {
+      case "blink":
+        return (
+          <Act1Opening
+            headingRef={ref}
+            onBegin={() => goTo("light")}
+            onSkip={() => {
+              if (!busy) onOpenSettings(false);
+            }}
+          />
+        );
+      case "light":
+        return (
+          <Act2Light
+            headingRef={ref}
+            draft={draft}
+            demoKind={demoKind}
+            setDemoKind={setDemoKind}
+            demoStyle={demoStyle}
+            setDemoStyle={setDemoStyle}
+            tested={tested}
+            onTestBlink={handleTestBlink}
+          />
+        );
+      case "rhythm":
+        return <Act3Schedule headingRef={ref} mac={mac} draft={draft} change={change} />;
+      case "ready":
+        return <Act4Ready headingRef={ref} mac={mac} platform={overview.platform} draft={draft} />;
+    }
+  };
+
+  const rootClasses = [
+    "card",
+    "ob-root",
+    `step-${step}`,
+    `demo-${demoKind}`,
+    noWebgl ? "no-webgl" : "",
+    transition ? `ob-transitioning tx-${transition.kind}` : "",
+    exiting ? "is-exiting" : "",
+    curtain ? `curtain-${curtain.mode}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <main
-      className={`card ob-root step-${step} demo-${demoKind} ${curtain ? `curtain-${curtain.mode}` : ""}`}
-      aria-label="Welcome to Blink"
-    >
-      {/* Persistent full-window WebGL2 eyelid curtain: opens the tour, bridges Act I <-> II, and closes the outro. */}
+    <main className={rootClasses} aria-label="Welcome to Blink">
+      {/* Persistent WebGL2 aurora sky across Acts I–IV (never unmounts between steps). */}
+      <div ref={auroraHostRef} className="ob-aurora-host" aria-hidden="true" />
+      <div className="ob-aurora-fallback" aria-hidden="true" />
+
+      {/* Eyelid curtain for handing off smoothly into Settings. */}
       <OnboardingCurtain
         run={curtain}
         onFinished={(id) => setCurtain((cur) => (cur && cur.id === id ? null : cur))}
@@ -234,11 +387,28 @@ export function Onboarding(props: {
         )}
         <div className="ob-top-actions">
           {step !== "blink" && next && (
-            <button type="button" tabIndex={0} className="ob-text-btn" onClick={() => onOpenSettings(false)}>
+            <button
+              type="button"
+              tabIndex={0}
+              className="ob-text-btn"
+              disabled={busy}
+              onClick={() => {
+                if (!busy) onOpenSettings(false);
+              }}
+            >
               Skip
             </button>
           )}
-          <button type="button" tabIndex={0} className="ob-close-btn" aria-label="Close welcome" onClick={() => onOpenSettings(false)}>
+          <button
+            type="button"
+            tabIndex={0}
+            className="ob-close-btn"
+            aria-label="Close welcome"
+            disabled={busy}
+            onClick={() => {
+              if (!busy) onOpenSettings(false);
+            }}
+          >
             <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
               <path d="M2.25 2.25l7.5 7.5M9.75 2.25l-7.5 7.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
@@ -246,36 +416,21 @@ export function Onboarding(props: {
         </div>
       </div>
 
-      {/* Act canvas */}
+      {/* Choreographed act viewport */}
       <div className="ob-content">
-        {step === "blink" && (
-          <Act1Opening
-            onBegin={() => goTo("light")}
-            onSkip={() => onOpenSettings(false)}
-          />
+        {transition && (
+          <div
+            key={`exit-${transition.from}`}
+            ref={setInert}
+            className="ob-stage-layer is-exiting"
+            aria-hidden="true"
+          >
+            {renderAct(transition.from, false)}
+          </div>
         )}
-        {step === "light" && (
-          <Act2Light
-            headingRef={stageHeadingRef}
-            draft={draft}
-            demoKind={demoKind}
-            setDemoKind={setDemoKind}
-            demoStyle={demoStyle}
-            setDemoStyle={setDemoStyle}
-            tested={tested}
-            onTestBlink={handleTestBlink}
-          />
-        )}
-        {step === "rhythm" && <Act3Schedule headingRef={stageHeadingRef} mac={mac} draft={draft} change={change} />}
-        {step === "ready" && (
-          <Act4Ready
-            headingRef={stageHeadingRef}
-            mac={mac}
-            mode={mode}
-            platform={overview.platform}
-            draft={draft}
-          />
-        )}
+        <div key={`active-${step}`} className={`ob-stage-layer ${transition ? "is-entering" : ""}`}>
+          {renderAct(step, true)}
+        </div>
       </div>
 
       {/* Minimal bottom navigation bar (Acts II–IV) */}
@@ -283,9 +438,9 @@ export function Onboarding(props: {
         <nav className="ob-footer" aria-label="Welcome steps">
           <div className="ob-footer-left">
             {prev && (
-              <button type="button" tabIndex={0} className="ob-text-btn ob-back-btn" onClick={() => goTo(prev)}>
+              <button type="button" tabIndex={0} className="ob-text-btn" onClick={() => goTo(prev)}>
                 <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                  <path d="M7.5 2.25L3.75 6l3.75 3.75" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M9.5 6h-7M5.5 2.75L2.25 6 5.5 9.25" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span>Back</span>
               </button>
@@ -325,18 +480,17 @@ export function Onboarding(props: {
                 </button>
                 <button type="button" tabIndex={0} className="ob-btn-primary" onClick={handleStartBlink}>
                   <span>Start Blink</span>
-                  <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                    <path d="M2.5 6h7M6.5 2.75L9.75 6 6.5 9.25" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
                 </button>
               </div>
             ) : (
-              <button type="button" tabIndex={0} className="ob-btn-primary" onClick={handleToSettings}>
-                <span>Back to Settings</span>
-                <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                  <path d="M2.5 6h7M6.5 2.75L9.75 6 6.5 9.25" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
+              <div className="ob-finish-actions">
+                <button type="button" tabIndex={0} className="ob-text-btn" onClick={handleToSettings}>
+                  Open Settings
+                </button>
+                <button type="button" tabIndex={0} className="ob-btn-primary" onClick={handleToSettings}>
+                  <span>Done</span>
+                </button>
+              </div>
             )}
           </div>
         </nav>
@@ -348,9 +502,9 @@ export function Onboarding(props: {
 /* ── Persistent Full-Window WebGL2 Eyelid Curtain ─────────────────────────── */
 
 /**
- * One persistent WebGL2 `MaterialLayer` above the onboarding acts. Never unmounts between steps,
- * so the eyelid closes smoothly into Blink's night sky, swaps the panel hidden behind it, and
- * lifts back open cleanly.
+ * One persistent WebGL2 `MaterialLayer` used when handing off from Onboarding into Settings.
+ * `.ob-curtain` stays laid out via `visibility: hidden` (never `display: none`) and activates
+ * BEFORE `layer.prepare(...)` so the WebGL2 surface always has real pixel dimensions.
  */
 export function OnboardingCurtain({
   run,
@@ -398,8 +552,9 @@ export function OnboardingCurtain({
       return;
     }
 
-    const webgl = layer.prepare(ROLES.short);
+    // Activate BEFORE prepare() so the canvas always has full viewport pixel dimensions.
     wrap.classList.add("active");
+    const webgl = layer.prepare(ROLES.short);
     wrap.classList.toggle("no-webgl", !webgl);
 
     const start = performance.now();
@@ -421,8 +576,6 @@ export function OnboardingCurtain({
       if (state.done) {
         if (!doneCalled) {
           doneCalled = true;
-          // For a pure closing curtain (outro), keep the night sky covering the window while the
-          // window closes or swaps to Settings so there is no 1-frame flash.
           if (run.mode !== "closing") {
             wrap.classList.remove("active");
             wrap.style.setProperty("--curtain-cover", "0");
@@ -447,205 +600,35 @@ export function OnboardingCurtain({
   );
 }
 
-/* ── Act I: Living Translucent Silk-Light Opening ─────────────────────────── */
+/* ── Act I: Pure Typography Over the Living Diagonal Aurora ──────────────── */
 
-function Act1Opening({ onBegin, onSkip }: { onBegin: () => void; onSkip: () => void }) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const hostRef = useRef<HTMLDivElement>(null);
-  const upperPathRef = useRef<SVGPathElement>(null);
-  const lowerPathRef = useRef<SVGPathElement>(null);
-  const irisRef = useRef<SVGEllipseElement>(null);
-  const lashesRef = useRef<SVGGElement>(null);
-
-  const hoverTarget = useRef(0);
-  const blinkStart = useRef<number | null>(null);
-  const nextAutoBlink = useRef<number>(0);
-
-  const triggerHeroBlink = useCallback(() => {
-    if (prefersReducedMotion()) return;
-    const now = performance.now();
-    blinkStart.current = now;
-    nextAutoBlink.current = now + HERO_BLINK.every;
-  }, []);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    const canvas = document.createElement("canvas");
-    host.append(canvas);
-    const layer = new MaterialLayer(canvas, 0.85);
-    const reduced = prefersReducedMotion();
-    const webgl = layer.prepare(ROLES.short);
-    stageRef.current?.classList.toggle("no-webgl", !webgl);
-
-    const began = performance.now();
-    nextAutoBlink.current = began + HERO_BLINK.firstAt;
-    let hover = 0;
-    let raf = 0;
-
-    const applyEyePose = (dip: number) => {
-      // Morph smoothly between an open almond eye (dip = 0) and Blink's curved closed-lid smile (dip = 1).
-      const topCy = 18 + dip * 32; // 18 (arched open) -> 50 (curved smile down)
-      const botCy = 50 - (1 - dip) * 0; // bottom stays at 50, meeting top at dip = 1
-      const dUpper = `M 10 34 C 22 ${topCy.toFixed(2)}, 54 ${topCy.toFixed(2)}, 66 34`;
-      const dLower = `M 10 34 C 22 ${botCy.toFixed(2)}, 54 ${botCy.toFixed(2)}, 66 34`;
-      upperPathRef.current?.setAttribute("d", dUpper);
-      lowerPathRef.current?.setAttribute("d", dLower);
-      if (lowerPathRef.current) lowerPathRef.current.style.opacity = String(Math.max(0, 1 - dip * 1.15));
-      if (irisRef.current) {
-        const irisVis = Math.max(0, 1 - dip * 1.65);
-        irisRef.current.style.opacity = String(irisVis);
-        irisRef.current.setAttribute("ry", (8.5 * Math.max(0.08, 1 - dip)).toFixed(2));
-      }
-      if (lashesRef.current) {
-        lashesRef.current.style.opacity = String(Math.max(0, (dip - 0.35) / 0.65));
-      }
-    };
-
-    const draw = (now: number) => {
-      if (document.hidden) return;
-      const elapsed = Math.max(0, now - began);
-      hover += (hoverTarget.current - hover) * 0.12;
-
-      if (!reduced && now >= nextAutoBlink.current) {
-        blinkStart.current = now;
-        nextAutoBlink.current = now + HERO_BLINK.every;
-      }
-
-      let blinkMs: number | null = null;
-      if (blinkStart.current !== null) {
-        const dt = now - blinkStart.current;
-        if (dt < HERO_BLINK.total) blinkMs = dt;
-        else blinkStart.current = null;
-      }
-
-      const frame = heroLightFrame(elapsed, blinkMs, hover, reduced);
-      const drawn = webgl && layer.render(frame, elapsed);
-      stageRef.current?.classList.toggle("no-webgl", !drawn);
-      applyEyePose(reduced ? 0.15 : heroBlinkDip(blinkMs));
-
-      if (!reduced) raf = window.requestAnimationFrame(draw);
-    };
-
-    draw(began);
-    const onVis = () => {
-      if (!document.hidden && !reduced) {
-        window.cancelAnimationFrame(raf);
-        raf = window.requestAnimationFrame(draw);
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onVis);
-      layer.destroy();
-      host.replaceChildren();
-    };
-  }, []);
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (prefersReducedMotion() || !stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
-    stageRef.current.style.setProperty("--px", px.toFixed(3));
-    stageRef.current.style.setProperty("--py", py.toFixed(3));
-  };
-
-  const handlePointerLeave = () => {
-    stageRef.current?.style.setProperty("--px", "0");
-    stageRef.current?.style.setProperty("--py", "0");
-  };
-
-  const eyeId = useId();
-
+function Act1Opening({
+  headingRef,
+  onBegin,
+  onSkip,
+}: {
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
+  onBegin: () => void;
+  onSkip: () => void;
+}) {
   return (
-    <div
-      ref={stageRef}
-      className="ob-act1"
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
-    >
-      <div ref={hostRef} className="ob-ambient-host" aria-hidden="true" />
-      <div className="ob-ambient-fallback" aria-hidden="true" />
-
+    <div className="ob-act1">
       <div className="ob-hero">
-        <button
-          type="button"
-          tabIndex={0}
-          className="ob-hero-eye-btn"
-          aria-label="Preview a blink"
-          onClick={triggerHeroBlink}
-          onMouseEnter={() => (hoverTarget.current = 0.65)}
-          onMouseLeave={() => (hoverTarget.current = 0)}
-        >
-          <svg className="ob-hero-eye-svg" viewBox="0 0 76 68" aria-hidden="true">
-            <defs>
-              <linearGradient id={`${eyeId}-bg`} x1="0" y1="0" x2="0" y2="68" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stopColor="#080e28" />
-                <stop offset="0.55" stopColor="#14144a" />
-                <stop offset="1" stopColor="#081c38" />
-              </linearGradient>
-              <linearGradient id={`${eyeId}-silk`} x1="0" y1="54" x2="76" y2="12" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stopColor="#2de5b5" stopOpacity="0.9" />
-                <stop offset="0.5" stopColor="#7c5cf6" stopOpacity="0.9" />
-                <stop offset="1" stopColor="#f472d0" stopOpacity="0.88" />
-              </linearGradient>
-              <linearGradient id={`${eyeId}-stroke`} x1="10" y1="22" x2="66" y2="48" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stopColor="#ffffff" />
-                <stop offset="0.6" stopColor="#f5f3ff" />
-                <stop offset="1" stopColor="#b8faea" />
-              </linearGradient>
-              <clipPath id={`${eyeId}-clip`}>
-                <rect width="76" height="68" rx="18" />
-              </clipPath>
-            </defs>
-            <g clipPath={`url(#${eyeId}-clip)`}>
-              <rect width="76" height="68" fill={`url(#${eyeId}-bg)`} />
-              <ellipse cx="24" cy="54" rx="34" ry="20" fill={`url(#${eyeId}-silk)`} opacity="0.48" />
-              <ellipse cx="56" cy="20" rx="28" ry="18" fill={`url(#${eyeId}-silk)`} opacity="0.34" />
-              <g className="ob-eye-glyph" fill="none" stroke={`url(#${eyeId}-stroke)`} strokeLinecap="round" strokeLinejoin="round">
-                <ellipse ref={irisRef} className="ob-eye-iris" cx="38" cy="34" rx="8.5" ry="8.5" fill={`url(#${eyeId}-stroke)`} stroke="none" />
-                <path ref={lowerPathRef} d="M 10 34 C 22 50, 54 50, 66 34" strokeWidth="3.6" />
-                <path ref={upperPathRef} d="M 10 34 C 22 18, 54 18, 66 34" strokeWidth="4.2" />
-                <g ref={lashesRef} style={{ opacity: 0 }} strokeWidth="3.2">
-                  <path d="M 24 44 L 20 51" />
-                  <path d="M 38 47 L 38 55" />
-                  <path d="M 52 44 L 56 51" />
-                </g>
-              </g>
-              <rect x="0.75" y="0.75" width="74.5" height="66.5" rx="17.25" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
-            </g>
-          </svg>
-        </button>
-
-        <h1 className="ob-display">
+        <h1 ref={headingRef} tabIndex={-1} className="ob-display">
           Rest your eyes
           <br />
           without losing flow.
         </h1>
-        <p className="ob-lead">
-          Soft translucent light along your screen edges — reminders you feel, never jarring pop-ups.
-        </p>
 
         <div className="ob-hero-cta">
-          <button
-            type="button"
-            tabIndex={0}
-            className="ob-btn-primary ob-btn-lg ob-hero-primary"
-            onClick={onBegin}
-            onMouseEnter={() => (hoverTarget.current = 1)}
-            onMouseLeave={() => (hoverTarget.current = 0)}
-            onFocus={() => (hoverTarget.current = 0.7)}
-            onBlur={() => (hoverTarget.current = 0)}
-          >
+          <button type="button" tabIndex={0} className="ob-btn-primary ob-btn-lg" onClick={onBegin}>
             <span>See how it works</span>
             <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
               <path d="M2.5 6h7M6.5 2.75L9.75 6 6.5 9.25" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
-          <button type="button" tabIndex={0} className="ob-text-btn ob-hero-skip" onClick={onSkip}>
-            Skip to Settings
+          <button type="button" tabIndex={0} className="ob-text-btn" onClick={onSkip}>
+            Skip tour
           </button>
         </div>
       </div>
@@ -653,10 +636,10 @@ function Act1Opening({ onBegin, onSkip }: { onBegin: () => void; onSkip: () => v
   );
 }
 
-/* ── Act II: the reminders, played on a small screen ─────────────────────── */
+/* ── Act II: The Reminders, Played on a 3D-Tilting Small Screen ──────────── */
 
 function Act2Light(props: {
-  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
   draft: Settings;
   demoKind: DemoKind;
   setDemoKind: (k: DemoKind) => void;
@@ -670,6 +653,26 @@ function Act2Light(props: {
   // The schedule is chosen on the next page; coming back, the preview and its caption follow it.
   const reminder = draft[active.reminder];
   const length = lengthInWords(reminder.durationSecs);
+  const stageWrapRef = useRef<HTMLDivElement>(null);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (prefersReducedMotion() || !stageWrapRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2));
+    const py = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2));
+    stageWrapRef.current.style.setProperty("--tilt-x", `${(-py * 4.2).toFixed(2)}deg`);
+    stageWrapRef.current.style.setProperty("--tilt-y", `${(px * 4.2).toFixed(2)}deg`);
+    stageWrapRef.current.style.setProperty("--sheen-x", `${(px * 42).toFixed(1)}%`);
+    stageWrapRef.current.style.setProperty("--sheen-a", "0.22");
+  };
+
+  const handlePointerLeave = () => {
+    if (!stageWrapRef.current) return;
+    stageWrapRef.current.style.setProperty("--tilt-x", "0deg");
+    stageWrapRef.current.style.setProperty("--tilt-y", "0deg");
+    stageWrapRef.current.style.setProperty("--sheen-x", "0%");
+    stageWrapRef.current.style.setProperty("--sheen-a", "0");
+  };
 
   return (
     <div className="ob-act ob-act2">
@@ -685,8 +688,18 @@ function Act2Light(props: {
         </div>
       </header>
 
-      <div className="ob-stage-wrap">
-        <ReminderPreview kind={demoKind} style={demoStyle} lengthMs={reminder.durationSecs * 1000} />
+      <div ref={stageWrapRef} className="ob-stage-wrap">
+        <div
+          className="ob-stage-deck"
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+        >
+          <div className="ob-stage-floor" aria-hidden="true" />
+          <div className="ob-stage-tilt">
+            <ReminderPreview kind={demoKind} style={demoStyle} lengthMs={reminder.durationSecs * 1000} />
+            <div className="ob-stage-sheen" aria-hidden="true" />
+          </div>
+        </div>
 
         <div className="ob-stage-controls">
           <div className="ob-mini-seg" role="group" aria-label="Choose a reminder to preview">
@@ -715,17 +728,16 @@ function Act2Light(props: {
   );
 }
 
-/* ── Act III: Visual Schedule & Clear Smart-Pause Choices ────────────────── */
+/* ── Act III: R2 Live Interval Steppers, Presets & Behavior Sheet ────────── */
 
 function Act3Schedule(props: {
-  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
   mac: boolean;
   draft: Settings;
   change: (patch: (s: Settings) => Settings) => Promise<boolean>;
 }) {
   const { headingRef, mac, draft, change } = props;
   const currentPreset = matchingPreset(draft);
-  const timeline = useMemo(() => hourTimeline(draft), [draft]);
   const activeFullscreen = FULLSCREEN_OPTIONS.find((o) => o.value === draft.smartPause.fullscreen) ?? FULLSCREEN_OPTIONS[1];
 
   const fullscreenLabel = useId();
@@ -746,22 +758,46 @@ function Act3Schedule(props: {
         </p>
       </header>
 
-      {/* Live 60-minute light cadence strip: updates immediately when you switch presets */}
-      <div className={`ob-timeline ${timeline.minimal ? "is-minimal" : ""}`} aria-hidden="true">
-        <div className="ob-timeline-track">
-          <div className="ob-timeline-rail" />
-          {timeline.ticks.map((tick) => (
-            <span
-              key={`${tick.kind}-${tick.minute}`}
-              className={`ob-tick ob-tick-${tick.kind}`}
-              style={{ left: `${tick.at * 100}%` }}
-            />
-          ))}
-        </div>
-        <div className="ob-timeline-meta">
-          <span className="ob-timeline-summary">{timeline.summary}</span>
-          <span className="ob-timeline-scale">First 60 min</span>
-        </div>
+      {/* R2: Live interactive interval steppers */}
+      <div className="ob-steppers" role="group" aria-label="Reminder intervals">
+        {INTERVAL_STEPPERS.map((st) => {
+          const mins = Math.round(draft[st.key].intervalSecs / 60);
+          const minMins = stepperMinMins(draft, st.key);
+          const lower = st.label.toLowerCase();
+          return (
+            <div key={st.key} className="ob-step-tile">
+              <div className="ob-step-meta">
+                <span className="ob-step-label">
+                  <i className="ob-step-dot" style={{ backgroundColor: st.accent }} aria-hidden="true" />
+                  {st.label}
+                </span>
+                <span className="ob-step-val">{mins} min</span>
+              </div>
+              <div className="ob-step-btns">
+                <button
+                  type="button"
+                  tabIndex={0}
+                  className="ob-step-btn"
+                  aria-label={`Decrease ${lower} interval`}
+                  disabled={mins <= minMins}
+                  onClick={() => void change((s) => stepInterval(s, st.key, -st.stepMins))}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  className="ob-step-btn"
+                  aria-label={`Increase ${lower} interval`}
+                  disabled={mins >= st.maxMins}
+                  onClick={() => void change((s) => stepInterval(s, st.key, st.stepMins))}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="ob-rhythm-grid" role="group" aria-label="Schedule presets">
@@ -874,76 +910,25 @@ function Act3Schedule(props: {
   );
 }
 
-/* ── Act IV: Ready — Where Blink Lives & Bookend Outro ───────────────────── */
+/* ── Act IV: Decluttered Ready Finale ────────────────────────────────────── */
 
 function Act4Ready(props: {
-  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
   mac: boolean;
-  mode: "firstRun" | "tour";
   platform: Platform;
   draft: Settings;
 }) {
-  const { headingRef, mac, mode, platform, draft } = props;
+  const { headingRef, mac, platform, draft } = props;
   const takeKeys = draft.shortcuts.takeBreak ? splitKeycaps(formatAccelerator(draft.shortcuts.takeBreak, platform)) : [];
   const skipKeys = draft.shortcuts.skipBreak ? splitKeycaps(formatAccelerator(draft.shortcuts.skipBreak, platform)) : [];
 
   return (
     <div className="ob-act ob-act4">
-      {/* Realistic translucent macOS menu bar / Windows taskbar preview */}
-      <div className="ob-bar-preview">
-        <div className="ob-sysbar" aria-hidden="true">
-          {mac ? (
-            <>
-              <svg className="ob-sys-icon" viewBox="0 0 18 14" width="15" height="12" fill="none">
-                <path d="M2 5.2a10 10 0 0 1 14 0M4.8 8a6.2 6.2 0 0 1 8.4 0M7.6 10.7a2.3 2.3 0 0 1 2.8 0" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-              </svg>
-              <svg className="ob-sys-icon" viewBox="0 0 22 12" width="19" height="11" fill="none">
-                <rect x="1" y="1.5" width="17" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.25" />
-                <rect x="3" y="3.5" width="11.5" height="5" rx="1" fill="currentColor" />
-                <path d="M19.8 4.2v3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              <span className="ob-sys-highlight">
-                <svg className="ob-sys-eye" viewBox="0 0 24 16" width="16" height="11">
-                  <path d="M 2 8 C 5.5 2.5, 18.5 2.5, 22 8 C 18.5 13.5, 5.5 13.5, 2 8 Z" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" />
-                  <circle cx="12" cy="8" r="3" fill="currentColor" />
-                </svg>
-                <span>19m</span>
-              </span>
-              <span className="ob-sys-clock">Tue 10:42</span>
-            </>
-          ) : (
-            <>
-              <svg className="ob-sys-icon" viewBox="0 0 12 12" width="11" height="11" fill="none">
-                <path d="M2.5 7.5L6 4l3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span className="ob-sys-highlight">
-                <BrandMark className="ob-sys-win-logo" />
-                <span>Blink</span>
-              </span>
-              <svg className="ob-sys-icon" viewBox="0 0 18 14" width="14" height="11" fill="none">
-                <path d="M2 5.2a10 10 0 0 1 14 0M4.8 8a6.2 6.2 0 0 1 8.4 0M7.6 10.7a2.3 2.3 0 0 1 2.8 0" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-              </svg>
-              <span className="ob-sys-clock">10:42</span>
-            </>
-          )}
-        </div>
-        <p className="ob-bar-note">
-          Blink lives quietly in your {mac ? "menu bar" : "notification area"}.
-        </p>
-      </div>
+      <h1 ref={headingRef} tabIndex={-1} className="ob-heading ob-ready-title">
+        Blink is ready.
+      </h1>
 
-      <div className="ob-ready-copy">
-        <h1 ref={headingRef} tabIndex={-1} className="ob-heading ob-center">
-          Blink is ready.
-        </h1>
-        <p className="ob-copy ob-center">
-          {mode === "firstRun"
-            ? `Start Blink to close this window — your first eye break is already counting down in the ${mac ? "menu bar" : "notification area"}.`
-            : `Your changes are already saved. Blink keeps running quietly in your ${mac ? "menu bar" : "notification area"}.`}
-        </p>
-      </div>
-
-      {/* Unified quick-reference strip with individual keycaps */}
+      {/* 3-row quick-reference sheet with individual keycaps */}
       <div className="ob-ref-sheet">
         <div className="ob-ref-row">
           <div className="ob-ref-text">
@@ -951,7 +936,7 @@ function Act4Ready(props: {
             <small>Take a break, pause, or return to Settings</small>
           </div>
           <span className="ob-key-group" aria-hidden="true">
-            <span className="ob-key ob-key-icon">
+            <span className="ob-key">
               {mac ? (
                 <svg viewBox="0 0 24 16" width="15" height="10">
                   <path d="M 2 8 C 5.5 2.5, 18.5 2.5, 22 8 C 18.5 13.5, 5.5 13.5, 2 8 Z" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" />

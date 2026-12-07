@@ -18,7 +18,7 @@ pub mod shortcuts;
 pub mod stats;
 
 pub use hours::{HoursStart, LocalMillis, Weekday, WorkHours};
-pub use ipc::{AppError, ErrorCode, Overview, UpdateStatus};
+pub use ipc::{AppError, ErrorCode, Overview, TourEffect, TourEffectPayload, UpdateStatus};
 pub use layout::{Display, Rect, SurfaceInfo};
 pub use scheduler::{
     Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, IN_USE_AFTER_INPUT_MS,
@@ -86,6 +86,8 @@ pub fn typescript() -> String {
         ErrorCode::decl(&cfg),
         SurfaceInfo::decl(&cfg),
         Rect::decl(&cfg),
+        TourEffect::decl(&cfg),
+        TourEffectPayload::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from the Rust types in crates/core by \

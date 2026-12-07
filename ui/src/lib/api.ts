@@ -14,6 +14,8 @@ import type {
   Overview,
   Settings,
   SurfaceInfo,
+  TourEffect,
+  TourEffectPayload,
   UpdateStatus,
 } from "./bindings";
 
@@ -23,6 +25,8 @@ export type * from "./bindings";
 const EVENT = "blink://event";
 /** `surfaces::PING` in Rust. */
 const PING = "blink://ping";
+/** `surfaces::TOUR_EFFECT` in Rust. */
+const TOUR_EFFECT = "blink://tour-effect";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -39,6 +43,8 @@ export const api = {
   pause: (minutes: number | null) => invoke<void>("pause", { minutes }),
   resume: () => invoke<void>("resume"),
   testBlink: () => invoke<void>("test_blink"),
+  /** Plays a fullscreen onboarding tour effect (`intro` or `outro`) on the light overlays. */
+  playTourEffect: (effect: TourEffect) => invoke<void>("play_tour_effect", { effect }),
   /** Overlay windows only: where this window sits on the desktop. */
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
   /** Overlay windows only: show once the first frame is drawn. */
@@ -71,6 +77,13 @@ export function onBlinkEvent(handler: (event: BlinkEvent) => void): Promise<Unli
  */
 export function onPing(handler: () => void): Promise<UnlistenFn> {
   return listen(PING, handler);
+}
+
+/**
+ * Light overlays only: subscribes to fullscreen onboarding tour effects (`intro` and `outro`).
+ */
+export function onTourEffect(handler: (payload: TourEffectPayload) => void): Promise<UnlistenFn> {
+  return listen<TourEffectPayload>(TOUR_EFFECT, (e) => handler(e.payload));
 }
 
 export function isAppError(err: unknown): err is AppError {
