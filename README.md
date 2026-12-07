@@ -324,6 +324,11 @@ not responding; building new ones`), and a panic is logged without ending the ti
   full. Two apps side by side in one fullscreen Space are not fullscreen. The other way round: on a Mac
   with a notch whose desktop is switched off altogether (Finder's `CreateDesktop` setting), one maximised
   window alone on a desktop looks like a fullscreen Space, and reminders are minimised over it.
+- Windows microphone detection takes an app Windows lists as using the microphone and counts it only while
+  the audio engine has a recording running (a list entry left behind by an app that crashed used to hold
+  reminders back for good). That second check has not yet run on a Windows PC; `Blink.log` names the app
+  and says which way it went ("microphone: …"). An app that really keeps the microphone open all day (a
+  noise filter, a voice chat left connected, a streaming tool) still counts as a call.
 - macOS microphone detection watches the default input device. A headset used for both input and output may count
   as "in use" while audio plays.
 - The end-of-break chime has not been heard on real hardware yet (the Linux test container has no sound

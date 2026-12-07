@@ -1,7 +1,16 @@
 //! Windows: Win32 idle time, the shell's "quiet hours" state for fullscreen apps, and the
-//! privacy registry for microphone use.
+//! privacy registry with the audio engine's sessions for microphone use.
+
+use std::sync::{Mutex, PoisonError};
 
 use tauri::WebviewWindow;
+use windows::Win32::{
+    Media::Audio::{
+        AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionManager2, IMMDevice,
+        IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+    },
+    System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
+};
 use windows_sys::Win32::{
     Foundation::HWND,
     System::SystemInformation::GetTickCount,
@@ -56,25 +65,137 @@ pub fn fullscreen_app_in_front() -> bool {
     )
 }
 
-/// Windows records microphone use per app under the privacy "consent store". An app that has
+/// Whether an app is recording from a microphone right now.
+///
+/// Windows records microphone use per app under the privacy "consent store": an app that has
 /// started but not stopped using the microphone has `LastUsedTimeStop == 0`. Desktop apps are one
-/// level deeper, under `NonPackaged`.
+/// level deeper, under `NonPackaged`. That record alone can't be trusted: an app that crashed, was
+/// ended or lost its microphone while recording never writes its stop time, and would hold the
+/// reminders back until it next records. So a listed app counts only while a recording really
+/// runs on an input device, which the audio engine knows (`recording_runs`). If the engine can't
+/// be asked, the record decides, as it did before.
 pub fn microphone_in_use() -> bool {
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(KEY)
-        .is_ok_and(|key| any_app_using(&key, 2))
+    let mut apps = Vec::new();
+    if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEY) {
+        apps_using(&key, 2, &mut apps);
+    }
+    // An app that updates into a new folder (Discord's `app-1.0.9004`) is listed once per version.
+    apps.sort_unstable();
+    apps.dedup();
+    // Nothing listed: the usual case, and the audio engine isn't asked at all.
+    let recording = (!apps.is_empty()).then(recording_runs);
+    let in_use = matches!(recording, Some(Ok(true) | Err(_)));
+    log_microphone(apps, recording);
+    in_use
 }
 
-fn any_app_using(key: &RegKey, depth: u8) -> bool {
-    key.enum_keys().flatten().any(|name| {
+/// The apps the consent store lists as using the microphone now, by name.
+fn apps_using(key: &RegKey, depth: u8, found: &mut Vec<String>) {
+    for name in key.enum_keys().flatten() {
         let Ok(app) = key.open_subkey(&name) else {
-            return false;
+            continue;
         };
         let start = app.get_value::<u64, _>("LastUsedTimeStart").unwrap_or(0);
         let stop = app.get_value::<u64, _>("LastUsedTimeStop");
-        (start > 0 && matches!(stop, Ok(0))) || (depth > 1 && any_app_using(&app, depth - 1))
-    })
+        if start > 0 && matches!(stop, Ok(0)) {
+            found.push(app_name(&name).to_owned());
+        }
+        if depth > 1 {
+            apps_using(&app, depth - 1, found);
+        }
+    }
+}
+
+/// A desktop app's key is its path with `#` for `\` ("C:#Program Files#Zoom#bin#Zoom.exe"), a
+/// Store app's its package family ("Microsoft.WindowsCamera_8wekyb3d8bbwe").
+fn app_name(key: &str) -> &str {
+    match key.rsplit_once('#') {
+        Some((_, exe)) => exe,
+        None => key.split_once('_').map_or(key, |(name, _)| name),
+    }
+}
+
+/// True while any app has a recording running on any input device: an audio session on a capture
+/// endpoint is "active" exactly while one of its streams runs. This reads the audio engine's
+/// state only and never opens a microphone.
+fn recording_runs() -> windows::core::Result<bool> {
+    thread_local! {
+        // COM for this thread, for good: the ticker thread lives as long as the app does. A
+        // thread that already has COM in another mode can use it as it is, so the result is
+        // not looked at.
+        static COM: () = {
+            // SAFETY: plain call; never balanced by CoUninitialize, the thread keeps COM.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        };
+    }
+    COM.with(|()| ());
+    // SAFETY: COM is initialised on this thread, and every interface is used on it and dropped
+    // before returning.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        for index in 0..devices.GetCount()? {
+            // A device unplugged in the meantime is no reason to give up on the others.
+            if devices
+                .Item(index)
+                .and_then(|device| device_records(&device))
+                .unwrap_or(false)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a stream is running in any of the device's audio sessions.
+///
+/// # Safety
+/// COM must be initialised on the calling thread.
+unsafe fn device_records(device: &IMMDevice) -> windows::core::Result<bool> {
+    // SAFETY: the caller's; a fresh session manager each time, since its list of sessions is
+    // the one from when it was made.
+    unsafe {
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let sessions = manager.GetSessionEnumerator()?;
+        for index in 0..sessions.GetCount()? {
+            if sessions.GetSession(index)?.GetState()? == AudioSessionStateActive {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Says in `Blink.log` who has the microphone, when that changes: "the microphone is in use" is
+/// no help to a tester without the app's name, least of all when Windows got it wrong.
+fn log_microphone(apps: Vec<String>, recording: Option<windows::core::Result<bool>>) {
+    static SAID: Mutex<Option<(Vec<String>, Option<bool>)>> = Mutex::new(None);
+    let now = (
+        apps,
+        recording.as_ref().and_then(|r| r.as_ref().ok().copied()),
+    );
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if said.as_ref() == Some(&now) {
+        return;
+    }
+    let names = now.0.join(", ");
+    match &recording {
+        Some(Ok(true)) => log::info!("microphone: in use by {names}"),
+        Some(Ok(false)) => log::info!(
+            "microphone: Windows lists {names} as using it, but nothing is recording; \
+             not counted"
+        ),
+        Some(Err(err)) => log::warn!(
+            "microphone: Windows lists {names} as using it; the audio engine couldn't be \
+             asked ({err}), so that is taken as true"
+        ),
+        None if said.is_some() => log::info!("microphone: no app is listed as using it any more"),
+        None => {}
+    }
+    *said = Some(now);
 }
 
 /// Overlays are made topmost and click-through by Tauri; nothing extra is needed on Windows.
