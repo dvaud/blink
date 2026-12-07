@@ -14,6 +14,7 @@ import {
   type State,
   type WorkHours,
 } from "../lib/api";
+import { CHIME_OPTIONS, chime } from "../effects/chime";
 import { formatAccelerator, recordKey, speakAccelerator, type Platform } from "./shortcut";
 import { log } from "../lib/log";
 import { BrandMark } from "./BrandMark";
@@ -394,6 +395,18 @@ function Controls(props: {
           hint={minimal ? "Minimised breaks end without one (they may be playing over a film)." : "A soft sound, so you can keep your eyes off the screen."}
           checked={draft.breakEndSound}
           onChange={(breakEndSound) => change((s) => ({ ...s, breakEndSound }))}
+        />
+        <Segmented
+          label="Chime sound"
+          hint={draft.breakEndSound ? "Choose a sound to hear it." : "Not used while “Chime when a break ends” is off."}
+          value={draft.breakEndChime}
+          options={CHIME_OPTIONS}
+          onChange={(breakEndChime) => {
+            void chime(breakEndChime).catch((err) => log.warn(`no chime preview: ${errorMessage(err)}`));
+            if (breakEndChime !== draft.breakEndChime) {
+              void change((s) => ({ ...s, breakEndChime }));
+            }
+          }}
         />
       </Section>
 
@@ -939,7 +952,7 @@ function NumberInput(props: {
 const readable = (n: number) => (n < 0 ? 1_000_000 : Math.min(n, 1_000_000));
 
 /** A choice between a few options, all in view: one of them is pressed. */
-function Segmented<T extends string>(props: { label: string; hint?: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+function Segmented<T extends string>(props: { label: string; hint?: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }) {
   const { label, hint, value, options, onChange } = props;
   const labelId = useId();
   const hintId = useId();

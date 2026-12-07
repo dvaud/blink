@@ -9,13 +9,13 @@
 
 import { log } from "./lib/log";
 import "./styles/overlay.css";
-import { chime } from "./effects/chime";
+import { chime, preloadChime } from "./effects/chime";
 import { ROLES, TIME, applyDesign } from "./effects/design";
 import { breakFrame } from "./effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, errorMessage, formatDuration, onBlinkEvent, type BreakKind } from "./lib/api";
+import { api, errorMessage, formatDuration, onBlinkEvent, type BreakChime, type BreakKind } from "./lib/api";
 import { tipFor } from "./lib/tips";
 
 /** Leave on our own if the end of the break is this late: never stay up over the desktop. */
@@ -49,6 +49,7 @@ interface ActiveBreak {
 let active: ActiveBreak | null = null;
 let leavingAt: number | null = null;
 let chimeAtEnd = false;
+let chimeKind: BreakChime = "kalimba";
 let token = 0;
 
 const setText = (element: HTMLElement, text: string) => {
@@ -73,7 +74,10 @@ async function start(next: ActiveBreak) {
   document.body.classList.toggle("no-webgl", !webgl);
   if (info.primary) {
     void api.getSettings().then((settings) => {
-      if (my === token) chimeAtEnd = settings.breakEndSound;
+      if (my !== token) return;
+      chimeAtEnd = settings.breakEndSound;
+      chimeKind = settings.breakEndChime;
+      if (chimeAtEnd) preloadChime(chimeKind);
     });
   }
 
@@ -145,11 +149,7 @@ function leave(completed: boolean) {
   if (!active || leavingAt !== null) return;
   leavingAt = Date.now();
   if (completed && chimeAtEnd) {
-    try {
-      chime();
-    } catch (err) {
-      log.warn(`no chime: ${errorMessage(err)}`);
-    }
+    void chime(chimeKind).catch((err) => log.warn(`no chime: ${errorMessage(err)}`));
   }
 }
 

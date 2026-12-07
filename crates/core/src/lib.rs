@@ -26,7 +26,8 @@ pub use scheduler::{
     State, Status, TickOutput, Upcoming,
 };
 pub use settings::{
-    FullscreenReminders, ReminderSettings, ReminderStyle, Settings, SettingsError, SmartPause,
+    BreakChime, FullscreenReminders, ReminderSettings, ReminderStyle, Settings, SettingsError,
+    SmartPause,
 };
 pub use shortcuts::{Accelerator, AcceleratorError, ShortcutAction, Shortcuts};
 pub use stats::{DayStats, HistoryDay, Stats};
@@ -55,6 +56,7 @@ pub fn typescript() -> String {
     let decls = [
         // Settings
         Settings::decl(&cfg),
+        BreakChime::decl(&cfg),
         ReminderStyle::decl(&cfg),
         FullscreenReminders::decl(&cfg),
         ReminderSettings::decl(&cfg),

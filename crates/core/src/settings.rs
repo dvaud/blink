@@ -34,6 +34,8 @@ pub struct Settings {
     pub strict_mode: bool,
     /// Play a soft chime when a break has run its full length: eyes are off the screen then.
     pub break_end_sound: bool,
+    /// Which sound plays when a break ends.
+    pub break_end_chime: BreakChime,
     pub smart_pause: SmartPause,
     /// The days and hours in which reminders come by themselves; off by default.
     pub work_hours: WorkHours,
@@ -49,6 +51,21 @@ pub struct Settings {
     /// macOS: show the time to the next break next to the menu bar icon. Without it the icon
     /// alone is shown, and it closes its eye while Blink is paused.
     pub menu_bar_timer: bool,
+}
+
+/// Which sound plays when a break runs its full length.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum BreakChime {
+    /// Light thumb-piano pluck (`A4 → C♯5 → E5`).
+    #[default]
+    Kalimba,
+    /// Warm rosewood marimba rising fifth (`G4 → D5`).
+    Marimba,
+    /// Soft felt-muted upright piano open chord (`F4 → C5 → G5`).
+    FeltPiano,
+    /// Blink's original two-note sine chime (`E5 → A5`).
+    Classic,
 }
 
 /// How a reminder is shown.
@@ -123,6 +140,7 @@ impl Default for Settings {
             snooze_secs: 5 * 60,
             strict_mode: false,
             break_end_sound: true,
+            break_end_chime: BreakChime::default(),
             smart_pause: SmartPause::default(),
             work_hours: WorkHours::default(),
             launch_at_login: false,

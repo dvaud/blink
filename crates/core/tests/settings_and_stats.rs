@@ -1,5 +1,6 @@
 use blink_core::{
-    BreakKind, DayStats, Event, FullscreenReminders, Outcome, ReminderStyle, Settings, Stats,
+    BreakChime, BreakKind, DayStats, Event, FullscreenReminders, Outcome, ReminderStyle, Settings,
+    Stats,
 };
 
 #[test]
@@ -130,6 +131,36 @@ fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
         Settings::from_json(&saved).unwrap().version,
         blink_core::settings::SETTINGS_VERSION
     );
+}
+
+#[test]
+fn break_end_chime_defaults_to_kalimba_and_loads_leniently() {
+    assert_eq!(Settings::default().break_end_chime, BreakChime::Kalimba);
+    // Files from before the chime could be chosen get the new default.
+    assert_eq!(
+        Settings::from_json(r#"{"breakEndSound": true}"#)
+            .unwrap()
+            .break_end_chime,
+        BreakChime::Kalimba
+    );
+    for (chime, expected) in [
+        (BreakChime::Kalimba, "\"breakEndChime\": \"kalimba\""),
+        (BreakChime::Marimba, "\"breakEndChime\": \"marimba\""),
+        (BreakChime::FeltPiano, "\"breakEndChime\": \"feltPiano\""),
+        (BreakChime::Classic, "\"breakEndChime\": \"classic\""),
+    ] {
+        let s = Settings {
+            break_end_chime: chime,
+            ..Settings::default()
+        };
+        let json = s.to_json();
+        assert!(json.contains(expected), "{json}");
+        assert_eq!(Settings::from_json(&json).unwrap(), s);
+    }
+    // An unknown chime falls back to the default without losing other settings.
+    let odd = Settings::from_json(r#"{"breakEndChime": "gong", "strictMode": true}"#).unwrap();
+    assert_eq!(odd.break_end_chime, BreakChime::Kalimba);
+    assert!(odd.strict_mode);
 }
 
 #[test]

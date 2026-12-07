@@ -17,6 +17,11 @@
         "intervalSecs": 300
       }
     },
+    "breakEndChime": {
+      "description": "Which sound plays when a break ends.",
+      "$ref": "#/$defs/BreakChime",
+      "default": "kalimba"
+    },
     "breakEndSound": {
       "description": "Play a soft chime when a break has run its full length: eyes are off the screen then.",
       "type": "boolean",
@@ -121,6 +126,31 @@
     }
   },
   "$defs": {
+    "BreakChime": {
+      "description": "Which sound plays when a break runs its full length.",
+      "oneOf": [
+        {
+          "description": "Light thumb-piano pluck (`A4 → C♯5 → E5`).",
+          "type": "string",
+          "const": "kalimba"
+        },
+        {
+          "description": "Warm rosewood marimba rising fifth (`G4 → D5`).",
+          "type": "string",
+          "const": "marimba"
+        },
+        {
+          "description": "Soft felt-muted upright piano open chord (`F4 → C5 → G5`).",
+          "type": "string",
+          "const": "feltPiano"
+        },
+        {
+          "description": "Blink's original two-note sine chime (`E5 → A5`).",
+          "type": "string",
+          "const": "classic"
+        }
+      ]
+    },
     "FullscreenReminders": {
       "description": "Whether reminders play while a fullscreen app (a film, a game, slides) is in front.",
       "oneOf": [

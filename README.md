@@ -203,7 +203,8 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    word or box), and everything is gone after 3 s. You can click and type through it, and keyboard focus
    stays in your app.
 3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
-   work, and it ends on its own after 20 s with a soft two-note chime (once, also with several monitors). No
+   work, and it ends on its own after 20 s with a soft chime (Kalimba by default, changeable in settings to
+   Marimba, Felt piano or Classic; once, also with several monitors). No
    chime after Skip or Snooze, or with "Chime when a break ends" switched off. A **long break** looks the same
    in other colours, with a ring round the text that swells and settles ("Breathe in" / "Breathe out").
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,

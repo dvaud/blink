@@ -351,15 +351,29 @@ pub fn close_breaks(app: &AppHandle) {
     after_breaks(app, in_settings);
 }
 
-/// Closes the break screens after `delay`, unless a new warning or break has started by then.
-pub fn close_breaks_later(app: &AppHandle, delay: Duration) {
+/// Hides the break screens and hands focus back after `outro`, then destroys them after an extra
+/// `chime_tail` (while a completed break's chime finishes ringing), unless a new warning or break
+/// has started by then.
+pub fn close_breaks_later(app: &AppHandle, outro: Duration, chime_tail: Duration) {
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(delay);
-        if engine::lock(&app).scheduler.current().is_none() {
-            let in_settings = settings_focused(&app);
+        std::thread::sleep(outro);
+        if engine::lock(&app).scheduler.current().is_some() {
+            return;
+        }
+        let in_settings = settings_focused(&app);
+        if chime_tail.is_zero() {
             close_all(&app, BREAK);
             after_breaks(&app, in_settings);
+            return;
+        }
+        for window in windows_with(&app, BREAK) {
+            let _ = window.hide();
+        }
+        after_breaks(&app, in_settings);
+        std::thread::sleep(chime_tail);
+        if engine::lock(&app).scheduler.current().is_none() {
+            close_all(&app, BREAK);
         }
     });
 }

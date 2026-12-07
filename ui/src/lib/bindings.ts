@@ -35,7 +35,11 @@ strictMode: boolean,
 /**
  * Play a soft chime when a break has run its full length: eyes are off the screen then.
  */
-breakEndSound: boolean, smartPause: SmartPause, 
+breakEndSound: boolean, 
+/**
+ * Which sound plays when a break ends.
+ */
+breakEndChime: BreakChime, smartPause: SmartPause, 
 /**
  * The days and hours in which reminders come by themselves; off by default.
  */
@@ -59,6 +63,8 @@ menuBarIcon: boolean,
  * alone is shown, and it closes its eye while Blink is paused.
  */
 menuBarTimer: boolean, };
+
+export type BreakChime = "kalimba" | "marimba" | "feltPiano" | "classic";
 
 export type ReminderStyle = "full" | "minimal";
 

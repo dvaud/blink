@@ -30,6 +30,9 @@ const OVERLAY_ANSWER: Duration = Duration::from_secs(4);
 const OVERLAY_LOAD: Duration = Duration::from_secs(15);
 /// How long the break screens stay after a break, so their fade-out can finish.
 const BREAK_OUTRO: Duration = Duration::from_millis(1500);
+/// Extra time a hidden break screen stays alive after a completed break so the chime's tail
+/// finishes ringing before the webview is destroyed.
+const BREAK_CHIME_TAIL: Duration = Duration::from_millis(2500);
 const TOAST_OUTRO: Duration = Duration::from_millis(400);
 
 pub struct Engine {
@@ -300,7 +303,7 @@ fn dispatch(app: &AppHandle, event: Event) {
         Event::WarningEnded { outcome, .. } => {
             surfaces::close_toast_later(app, TOAST_OUTRO);
             if *outcome != Outcome::Started {
-                surfaces::close_breaks_later(app, Duration::ZERO);
+                surfaces::close_breaks_later(app, Duration::ZERO, Duration::ZERO);
             }
         }
         Event::BreakStarted { minimal: true, .. } => {
@@ -312,7 +315,14 @@ fn dispatch(app: &AppHandle, event: Event) {
             watch_overlays(app, asked, loading, None);
         }
         Event::BreakStarted { .. } => surfaces::ensure_breaks(app),
-        Event::BreakEnded { .. } => surfaces::close_breaks_later(app, BREAK_OUTRO),
+        Event::BreakEnded { outcome, .. } => {
+            let chime_tail = if matches!(outcome, Outcome::Completed | Outcome::WorkedThrough) {
+                BREAK_CHIME_TAIL
+            } else {
+                Duration::ZERO
+            };
+            surfaces::close_breaks_later(app, BREAK_OUTRO, chime_tail);
+        }
         // A pause must not be lost to a crash or a forced shutdown.
         Event::Paused { .. } | Event::Resumed => save_state(app),
     }

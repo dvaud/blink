@@ -28,7 +28,7 @@ const playwrightPath =
   process.env.PLAYWRIGHT ?? join(execSync("npm root -g").toString().trim(), "playwright", "index.mjs");
 const { chromium } = await import(playwrightPath);
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".mp3": "audio/mpeg" };
 const server = createServer(async (req, res) => {
   const path = join(dist, decodeURIComponent(new URL(req.url, "http://x").pathname));
   try {
@@ -53,6 +53,7 @@ const settings = {
   snoozeSecs: 300,
   strictMode: false,
   breakEndSound: true,
+  breakEndChime: "kalimba",
   smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
   workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
@@ -405,6 +406,22 @@ async function checkOnboardingRhythm(page) {
   return failures;
 }
 
+/** Picks another chime sound: the choice is saved and the selected button stays pressed. */
+async function chooseChime(page) {
+  const failures = [];
+  const group = page.getByRole("group", { name: "Chime sound" });
+  const felt = group.getByRole("button", { name: "Felt piano" });
+  await felt.click();
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.breakEndChime)) !== "feltPiano") {
+    failures.push(`choosing Felt piano saved ${await page.evaluate(() => window.__saved.breakEndChime)}`);
+  }
+  if ((await felt.getAttribute("aria-pressed")) !== "true") {
+    failures.push("Felt piano button is not marked pressed after click");
+  }
+  return failures;
+}
+
 const offHours = { state: "offHours", heldBy: "offHours", nextBreak: null, nextBlinkInMs: null, hoursBegin: { day: "mon", minute: 540, inDays: 3 } };
 const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled: true } };
 const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
@@ -412,6 +429,7 @@ const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
+  ["chime-picked", overview(), settings, undefined, chooseChime],
   ["first-run", overview({ busy: false, welcome: true }), settings],
   ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
   ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],

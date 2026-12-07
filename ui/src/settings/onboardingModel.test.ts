@@ -12,6 +12,7 @@ const baseSettings: Settings = {
   snoozeSecs: 300,
   strictMode: false,
   breakEndSound: true,
+  breakEndChime: "kalimba",
   smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
   workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
