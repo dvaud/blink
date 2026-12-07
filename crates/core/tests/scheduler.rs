@@ -1065,12 +1065,22 @@ const IN_CALL: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
     in_call: true,
+    tour: false,
 };
 
 const FULLSCREEN: Signals = Signals {
     idle_ms: 0,
     fullscreen: true,
     in_call: false,
+    tour: false,
+};
+
+/// The welcome tour is showing in the settings window.
+const TOUR: Signals = Signals {
+    idle_ms: 0,
+    fullscreen: false,
+    in_call: false,
+    tour: true,
 };
 
 /// Fullscreen apps get minimal reminders (the default).
@@ -1945,4 +1955,174 @@ fn a_break_ended_by_sleep_is_rested_however_it_began() {
             outcome: Outcome::Completed
         }]
     );
+}
+
+// ── the welcome tour ─────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn the_welcome_tour_holds_every_reminder_and_says_why() {
+    let mut sim = Sim::new(settings());
+    // Long past the blink interval, the eye break's and the long break's.
+    sim.run(40 * MIN, TOUR, false);
+    assert!(sim.take().is_empty());
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Busy);
+    assert_eq!(status.held_by, Some(Hold::Tour));
+    assert_eq!(status.outlasted, None);
+    // The timers stand at zero: what the tour's last page reads is a full interval.
+    assert_eq!(status.next_blink_in_ms, Some(MIN));
+    let next = status.next_break.unwrap();
+    assert_eq!((next.kind, next.in_ms), (BreakKind::Short, 10 * MIN));
+}
+
+#[test]
+fn the_welcome_tour_holds_reminders_over_a_call_or_a_fullscreen_app_too() {
+    let mut sim = Sim::new(never_in_fullscreen());
+    let all = Signals {
+        in_call: true,
+        fullscreen: true,
+        ..TOUR
+    };
+    sim.run(20 * MIN, all, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+}
+
+#[test]
+fn after_the_welcome_tour_every_interval_starts_afresh() {
+    let mut sim = Sim::new(settings());
+    // Some work before the tour: the timers had run, then the tour lasts past every interval.
+    sim.work(50 * SEC);
+    sim.run(15 * MIN, TOUR, false);
+    assert!(sim.take().is_empty());
+    // No backlog when it ends: the first nudge comes one full blink interval later, and the
+    // eye break's warning one full eye-break interval later.
+    let end = sim.now;
+    sim.work(end + 10 * MIN + SEC);
+    let log = sim.take();
+    assert_eq!(kinds(&log[..1]), ["blink"]);
+    assert_eq!(log[0].0, end + MIN);
+    let warning = log
+        .iter()
+        .find(|(_, e)| matches!(e, Event::WarningStarted { .. }))
+        .expect("the eye break is warned about");
+    assert_eq!(warning.0, end + 10 * MIN);
+    assert!(matches!(
+        warning.1,
+        Event::WarningStarted {
+            kind: BreakKind::Short,
+            ..
+        }
+    ));
+    assert_eq!(sim.s.status().held_by, None);
+}
+
+#[test]
+fn the_welcome_tour_withdraws_a_warning_showing_when_it_opens() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    sim.run(12 * MIN, TOUR, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }
+    ));
+    // Not warned about again as soon as the tour ends: the break waits a full interval.
+    let end = sim.now;
+    sim.work(end + 10 * MIN - SEC);
+    assert!(sim.take().is_empty());
+    sim.work(end + 10 * MIN);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn the_welcome_tour_holds_reminders_for_two_hours_at_most() {
+    // A tour left open in a forgotten window must not silence Blink for good.
+    let mut sim = Sim::new(blinks_only());
+    sim.run(MAX_HOLD_MS, TOUR, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+    sim.run(MAX_HOLD_MS + SEC, TOUR, false);
+    let status = sim.s.status();
+    assert_eq!((status.held_by, status.outlasted), (None, Some(Hold::Tour)));
+    assert_eq!(status.state, State::Working);
+    // From then on the timers count, and the reminders play minimised.
+    sim.run(MAX_HOLD_MS + 90 * SEC, TOUR, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["blink"]);
+    assert!(matches!(log[0].1, Event::BlinkNudge { minimal: true, .. }));
+    // The tour closes: full reminders again, and a tour opened anew holds like the first.
+    sim.work(MAX_HOLD_MS + 4 * MIN);
+    let log = sim.take();
+    assert!(!log.is_empty());
+    assert!(
+        log.iter()
+            .all(|(_, e)| matches!(e, Event::BlinkNudge { minimal: false, .. }))
+    );
+    assert_eq!(sim.s.status().outlasted, None);
+    sim.run(MAX_HOLD_MS + 20 * MIN, TOUR, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+}
+
+#[test]
+fn what_the_user_asks_for_still_works_during_the_welcome_tour() {
+    let mut sim = Sim::new(settings());
+    sim.run(5 * MIN, TOUR, false);
+    sim.take();
+    // "Try a nudge on this screen": the full nudge, at once.
+    let now = sim.now;
+    assert_eq!(
+        sim.s.trigger_blink(now),
+        [Event::BlinkNudge {
+            started_at: now,
+            duration_ms: 3 * SEC,
+            minimal: false,
+        }]
+    );
+    // "Take a break now" (the tray, a shortcut): the break starts, full, and runs its course
+    // while the tour stays open.
+    let events = ok(sim.s.take_break(BreakKind::Short, now));
+    assert!(matches!(
+        events[..],
+        [Event::BreakStarted {
+            kind: BreakKind::Short,
+            minimal: false,
+            ..
+        }]
+    ));
+    sim.run(now + 19 * SEC, TOUR, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().state, State::OnBreak);
+    sim.run(now + 21 * SEC, TOUR, false);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    // And then the tour holds again.
+    sim.run(now + 20 * MIN, TOUR, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+}
+
+#[test]
+fn a_restart_during_the_welcome_tour_leaves_nothing_held() {
+    let mut sim = Sim::new(settings());
+    sim.work(5 * MIN);
+    sim.run(10 * MIN, TOUR, false);
+    // The timers saved during the tour stand at zero; a restarted app has no tour open.
+    let snapshot = sim.s.snapshot(sim.now);
+    assert_eq!(
+        (snapshot.blink_ms, snapshot.short_ms, snapshot.long_ms),
+        (0, 0, 0)
+    );
+    let mut restored = Scheduler::restore(settings(), snapshot, sim.now + 5 * SEC);
+    restored.tick(sim.now + 5 * SEC, Signals::default());
+    let status = restored.status();
+    assert_eq!((status.state, status.held_by), (State::Working, None));
+    assert_eq!(status.next_blink_in_ms, Some(MIN));
 }

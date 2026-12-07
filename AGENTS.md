@@ -55,9 +55,13 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
   `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
   `--u`) instead of adding styles, and change the mock-up along with the app.
-- The onboarding's second page plays the reminders on a small screen (`ui/src/settings/ReminderPreview.tsx`).
+- The onboarding's second page plays the reminders one after another on a picture of a screen
+  (`ui/src/settings/ReminderPreview.tsx`), level and as large as the window allows: the nudge, the eye
+  break, the long break, and around again (a tab jumps to one; nothing plays by itself under reduced
+  motion). Its "Full / Minimised" is the real `Settings::style`, and its button plays a real nudge.
   It must show the real thing: the light is the same material (through `MaterialLayer`), the moments come
-  from the frame functions (`previewModel.ts`, with tests), and the break's column and the warning pill
+  from the frame functions at their real pace (`previewModel.ts`, with tests; it shortens only how much is
+  shown, so the eye break's screen closes within about 6 s), and the break's column and the warning pill
   are laid out by rules in `onboarding.css` (`.obs-…`) that repeat the ones in `overlay.css` in the same
   unit. Change those two together, and don't draw a reminder there that the app doesn't draw. A canvas
   whose GPU context was given back (`Material.destroy`) can't be drawn on again: a page that swaps what
@@ -65,6 +69,17 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   canvas once left every preview but the first on its CSS fallback. The screen's width follows from the
   window's height (`--ob-col`), so the page fits the window with its steps in view;
   `settings-preview.mjs` checks both.
+- The welcome tour opens with the desktop closing its eyes: the primary light overlay plays the `intro`
+  (`effects/tourOverlay.ts`, `TOUR_LID`: the lids close, stay closed and opaque for 400 ms, then open), and
+  the settings window shows the tour's first page only while they are closed. The overlay says how it is
+  getting on (`tour_cue`: `started`, `closed`, `skipped`; the shell says `skipped` when no overlay
+  answered), the shell passes it to the settings window (`blink://tour-cue`), and `settings/tourOpening.ts`
+  (pure, with tests) decides: swap under the lids, or fade the tour in when no cue comes in time, the
+  effect was skipped or motion is reduced. Nothing waits for ever. Until then a replayed tour lies unseen
+  over Settings, which stays as it was and can't be used; the reminders are held from the click. The tour
+  fills the window edge to edge (no card, rim or border light; the window is titled "Blink" meanwhile),
+  every page change is the same short leave-then-arrive (`.ob-tx-*`), and page 1's light is a steady
+  band below its buttons that never grows (`onboardingAurora.ts`). `settings-preview.mjs` checks each.
 - The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
   The user removed the "Blink" word that once sat in the lid.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the

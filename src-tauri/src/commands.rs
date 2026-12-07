@@ -5,8 +5,8 @@
 
 use crate::{engine, persist, shortcuts, surfaces, tray, updater};
 use blink_core::{
-    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, TourEffect,
-    UpdateStatus,
+    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, TourCue,
+    TourEffect, UpdateStatus,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -156,6 +156,21 @@ pub async fn test_blink(app: AppHandle) -> CmdResult {
 #[tauri::command]
 pub async fn play_tour_effect(app: AppHandle, effect: TourEffect) {
     surfaces::emit_tour_effect(&app, effect);
+}
+
+/// The primary light overlay says how the `intro` effect is getting on; the settings window
+/// shows the tour's first page while the lids are closed.
+#[tauri::command]
+pub fn tour_cue(app: AppHandle, cue: TourCue) {
+    surfaces::send_tour_cue(&app, cue);
+}
+
+/// The settings window shows the welcome tour (`true`) or no longer does (`false`). Reminders
+/// that would start by themselves wait meanwhile, and their intervals start afresh after it;
+/// `test_blink`, `take_break` and `play_tour_effect` still work.
+#[tauri::command]
+pub fn set_tour_open(app: AppHandle, open: bool) {
+    surfaces::set_tour_open(&app, open);
 }
 
 /// Where the calling overlay window sits on the desktop.

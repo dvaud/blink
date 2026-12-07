@@ -1,8 +1,16 @@
-// What the onboarding's small screen shows at each moment: a reminder played in a loop, from the
-// same frame functions the real windows use (effects/frames.ts), so the preview can't drift from
-// the reminders. A loop is the desktop alone, the reminder from its first frame to its last, and
-// the desktop alone again. Everything runs at its real pace. A break is not played to its end:
-// it leaves after a few seconds, as it does when it is skipped.
+// What the onboarding's small screen shows at each moment: the three reminders played one after
+// another (blink nudge, eye break, long break, and around again), from the same frame functions
+// the real windows use (effects/frames.ts), so the preview can't drift from the reminders. Each
+// pass is the desktop alone for a moment, the reminder from its first frame to its last, and the
+// desktop alone again. Everything in a pass runs at its real pace; what is shortened is only how
+// much of it there is, so the eye break's closed screen is on within about 6 s of landing on the
+// page and a whole round takes under 25 s:
+// - the warning before a full break is the one-second warning the app plays when the warning is
+//   set to its shortest (it is 10 s by default);
+// - a break is not played to its end: it leaves after a few seconds, as it does when it is
+//   skipped (the long break after one whole breath, which ends as the lid lifts);
+// - the minimal eye break, whose hairline runs out with the time, is a break of `MINI_LINE_MS`.
+// With reduced motion nothing plays: the preview is one still picture of the reminder chosen.
 
 import { TIME } from "../effects/design";
 import {
@@ -42,24 +50,34 @@ export interface PreviewMoment {
   column: PreviewColumn | null;
 }
 
+/** The order the reminders play in, and around again. */
+export const SEQUENCE: readonly PreviewKind[] = ["nudge", "short", "long"];
+
+/** The breaks' lengths, from the settings: where their countdowns start. */
+export type PreviewLengths = Record<BreakKind, number>;
+
 /** The desktop alone: before the reminder, and after it. */
-const BEFORE_MS = 600;
-const AFTER_MS = 1400;
-/** The warning before a break: its last seconds (it is longer in the app, and settable). */
-const WARNING_MS = 3000;
+const BEFORE_MS = 250;
+const AFTER_MS = 250;
 /**
- * How long a break stays before it leaves: the eye break long enough to see its line of light
- * run, the long break for the ring's arrival and one whole breath.
+ * The warning before a full break: the shortest one the app plays (the setting is in whole
+ * seconds, from 1). Its pill slides in, counts its one second, and the lid closes.
+ */
+export const WARNING_MS = 1000;
+/**
+ * How long a break stays before it leaves: the eye break long enough to see its count and its line
+ * of light run, the long break for the ring's arrival and one whole breath, the last of which is
+ * breathed out as the lid lifts.
  */
 const SHOWN_MS: Record<BreakKind, number> = {
-  short: 8000,
-  long: TIME.breakIn.ring + TIME.breath.in + TIME.breath.out,
+  short: 5000,
+  long: TIME.breakIn.ring + TIME.breath.in + TIME.breath.out - BREAK_OUT_MS,
 };
 /**
  * The minimal eye break is its hairline running out, so it is played to the end, in this time:
  * with no count on screen, nothing says how long it took.
  */
-const MINI_LINE_MS = 10_000;
+const MINI_LINE_MS = 8000;
 /** With reduced motion a break is one still picture: the break this long after it started. */
 const STILL_MS = 1000;
 
@@ -68,8 +86,8 @@ const EMPTY: PreviewMoment = { frame: NOTHING, pill: null, column: null };
 
 const shown = (kind: BreakKind, lengthMs: number) => Math.min(SHOWN_MS[kind], lengthMs);
 
-/** How long one pass of the loop takes. `lengthMs`: the break's length, from the settings. */
-export function previewLoopMs(kind: PreviewKind, style: PreviewStyle, lengthMs: number): number {
+/** How long one pass of a reminder takes. `lengthMs`: the break's length, from the settings. */
+export function previewPassMs(kind: PreviewKind, style: PreviewStyle, lengthMs: number): number {
   let reminder: number;
   if (kind === "nudge") reminder = TIME.nudge.total;
   else if (style === "minimal") reminder = kind === "short" ? MINI_LINE_MS : shown(kind, lengthMs) + BREAK_OUT_MS;
@@ -77,8 +95,49 @@ export function previewLoopMs(kind: PreviewKind, style: PreviewStyle, lengthMs: 
   return BEFORE_MS + reminder + AFTER_MS;
 }
 
+const passOf = (kind: PreviewKind, style: PreviewStyle, lengths: PreviewLengths) =>
+  previewPassMs(kind, style, kind === "nudge" ? 0 : lengths[kind]);
+
+/** How long a whole round of the three reminders takes. */
+export function previewCycleMs(style: PreviewStyle, lengths: PreviewLengths): number {
+  return SEQUENCE.reduce((sum, kind) => sum + passOf(kind, style, lengths), 0);
+}
+
+/** The reminder that plays after `kind`. */
+export function nextInSequence(kind: PreviewKind): PreviewKind {
+  return SEQUENCE[(SEQUENCE.indexOf(kind) + 1) % SEQUENCE.length];
+}
+
+/** Where the preview is in its sequence. */
+export interface PreviewPlace {
+  kind: PreviewKind;
+  /** How far into this reminder's pass. */
+  ms: number;
+  /** How many passes came before this one since the sequence started: each starts afresh. */
+  pass: number;
+}
+
 /**
- * The preview `ms` into a pass of its loop. With `reduced` (the OS's "reduce motion") it is one
+ * Where the preview is `ms` after it started playing `from` from its start, the reminders then
+ * following one another in `SEQUENCE` order.
+ */
+export function sequenceAt(from: PreviewKind, style: PreviewStyle, ms: number, lengths: PreviewLengths): PreviewPlace {
+  const first = SEQUENCE.indexOf(from);
+  const cycle = previewCycleMs(style, lengths);
+  const t = Math.max(0, ms);
+  let left = t % cycle;
+  const rounds = Math.floor(t / cycle);
+  for (let i = 0; i < SEQUENCE.length; i++) {
+    const kind = SEQUENCE[(first + i) % SEQUENCE.length];
+    const pass = passOf(kind, style, lengths);
+    if (left < pass || i === SEQUENCE.length - 1) return { kind, ms: Math.min(left, pass - 1), pass: rounds * SEQUENCE.length + i };
+    left -= pass;
+  }
+  return { kind: from, ms: 0, pass: 0 }; // unreachable: the loop returns on its last reminder
+}
+
+/**
+ * The preview `ms` into a pass of a reminder. With `reduced` (the OS's "reduce motion") it is one
  * still picture of the reminder, whatever `ms` is.
  */
 export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, lengthMs: number, reduced: boolean): PreviewMoment {

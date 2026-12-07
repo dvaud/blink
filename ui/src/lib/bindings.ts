@@ -183,7 +183,7 @@ hoursBegin: HoursStart | null, };
 
 export type State = "working" | "idle" | "busy" | "paused" | "offHours" | "warning" | "onBreak";
 
-export type Hold = "fullscreen" | "call" | "offHours";
+export type Hold = "fullscreen" | "call" | "offHours" | "tour";
 
 export type HoursStart = { day: Weekday, 
 /**
@@ -221,7 +221,11 @@ fullscreen: boolean,
 /**
  * The microphone is in use (a call or meeting).
  */
-inCall: boolean, };
+inCall: boolean, 
+/**
+ * The welcome tour is showing in the settings window.
+ */
+tour: boolean, };
 
 export type DayStats = { blinkNudges: number, 
 /**
@@ -320,3 +324,5 @@ export type TourEffectPayload = { effect: TourEffect,
  * `windows`, `macos` or `linux`.
  */
 platform: string, };
+
+export type TourCue = "started" | "closed" | "skipped";

@@ -19,11 +19,12 @@
 
 use crate::{engine, platform, shortcuts};
 use blink_core::layout::{self, Display, Rect, SurfaceInfo};
-use blink_core::{PhaseKind, TourEffect, TourEffectPayload};
+use blink_core::{PhaseKind, TourCue, TourEffect, TourEffectPayload};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -64,11 +65,37 @@ impl Welcome {
     }
 }
 
+/// The settings window said it shows the welcome tour (`set_tour_open`). Reminders wait while it
+/// does (`Hold::Tour`): the ticker passes [`tour_showing`] to the scheduler as a signal.
+#[derive(Default)]
+pub struct Tour(AtomicBool);
+
+/// The settings page shows the welcome tour (`true`) or no longer does (`false`). Cleared by the
+/// shell too when the window is destroyed or its page loads again, so a page that died with the
+/// tour open can't leave the reminders held.
+pub fn set_tour_open(app: &AppHandle, open: bool) {
+    if app.state::<Tour>().0.swap(open, Ordering::Relaxed) != open {
+        log::info!("welcome tour {}", if open { "opened" } else { "closed" });
+    }
+}
+
+/// The welcome tour is open in a settings window that can be seen: one that is hidden or
+/// minimised holds nothing (it shows nothing to explain a reminder away).
+pub fn tour_showing(app: &AppHandle) -> bool {
+    app.state::<Tour>().0.load(Ordering::Relaxed)
+        && app
+            .get_webview_window(SETTINGS)
+            .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+}
+
 /// The event the nudge overlays answer with `surface_alive`.
 const PING: &str = "blink://ping";
 /// The event that triggers fullscreen onboarding tour effects (`intro` / `outro`) on the light
 /// overlays.
 pub const TOUR_EFFECT: &str = "blink://tour-effect";
+/// The event that tells the settings window how the `intro` effect is getting on (`TourCue`): it
+/// shows the tour's first page while the lids are closed.
+pub const TOUR_CUE: &str = "blink://tour-cue";
 /// How long a tour effect waits for a freshly created primary nudge overlay to finish loading.
 const TOUR_OVERLAY_WAIT: Duration = Duration::from_millis(1500);
 
@@ -304,6 +331,18 @@ pub fn ping_nudges(app: &AppHandle) {
 fn send_tour_effect(app: &AppHandle, payload: &TourEffectPayload) {
     if let Err(err) = app.emit(TOUR_EFFECT, payload) {
         log::warn!("could not emit tour effect {:?}: {err}", payload.effect);
+        if payload.effect == TourEffect::Intro {
+            send_tour_cue(app, TourCue::Skipped);
+        }
+    }
+}
+
+/// Passes a cue of the `intro` effect on to the settings window, which waits for the lids to close
+/// before it shows the tour (and shows it with a plain fade when they won't).
+pub fn send_tour_cue(app: &AppHandle, cue: TourCue) {
+    log::debug!("tour intro: {cue:?}");
+    if let Err(err) = app.emit_to(SETTINGS, TOUR_CUE, cue) {
+        log::warn!("could not pass the tour cue {cue:?} on: {err}");
     }
 }
 
@@ -330,10 +369,13 @@ pub fn emit_tour_effect(app: &AppHandle, effect: TourEffect) {
             // refreshes while we wait for the primary overlay to answer.
             ping_nudges(&thread_app);
             if !primary_nudge_alive(&thread_app, started, TOUR_OVERLAY_WAIT) {
-                log::debug!(
+                log::info!(
                     "skipping tour effect {:?}: primary overlay did not answer in time",
                     thread_payload.effect
                 );
+                if thread_payload.effect == TourEffect::Intro {
+                    send_tour_cue(&thread_app, TourCue::Skipped);
+                }
                 return;
             }
             send_tour_effect(&thread_app, &thread_payload);
@@ -565,6 +607,13 @@ pub fn open_settings(app: &AppHandle) {
         // Over a break it is shown only once it is above the break screens, or macOS could
         // switch away from the break's fullscreen Space to show an ordinary window.
         .visible(!covered)
+        // A page that loads (again) has no tour open until it says so: after a reload, or a
+        // web process macOS ended, the old page's word no longer holds.
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                set_tour_open(window.app_handle(), false);
+            }
+        })
         .build();
     match built {
         Ok(window) => {
@@ -573,6 +622,8 @@ pub fn open_settings(app: &AppHandle) {
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     handle.state::<Welcome>().0.store(false, Ordering::Relaxed);
+                    // Nor may a closed window keep the reminders held for its tour.
+                    set_tour_open(&handle, false);
                     in_dock(&handle, false);
                     let handle = handle.clone();
                     std::thread::spawn(move || shortcuts::set_recording(&handle, false));

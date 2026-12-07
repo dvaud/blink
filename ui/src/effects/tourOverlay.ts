@@ -8,9 +8,26 @@ import type { TourEffect } from "../lib/bindings";
 import { TOKENS, rgb } from "./design";
 import { clamp01, easeInOutCubic, easeOutCubic, segment } from "./timeline";
 
+/**
+ * The `intro`'s lids, in ms from its first frame on screen: they close over the desktop, stay
+ * closed and opaque for `openMs - closedMs` (the settings window shows the tour's first page
+ * meanwhile, on the `closed` cue the overlay sends at `closedMs`), and open on the tour.
+ */
+export const TOUR_LID = {
+  /** The lids start to close (the line of light is still pouring round the edges). */
+  closeMs: 300,
+  /** They meet: from here nothing of the desktop shows. The overlay sends `closed`. */
+  closedMs: 1100,
+  /** They start to part. */
+  openMs: 1500,
+  /** How long before `openMs` a `closed` cue may still be sent: the settings window needs the
+   *  time to swap its page (the cue's trip through the shell, one render). Later, it is `skipped`. */
+  cueMarginMs: 150,
+} as const;
+
 /** Total playback duration of each tour effect, in milliseconds. */
 export const TOUR_DURATION_MS: Record<TourEffect, number> = {
-  intro: 2100,
+  intro: 2400,
   outro: 2800,
 };
 
@@ -33,6 +50,8 @@ export interface TourUniforms {
   aperture: number;
   /** Night depth behind the closing eyelids (intro). */
   deep: number;
+  /** The closed lids cover the whole screen opaquely, seam included (intro, 1 while they are closed). */
+  seal: number;
   /** Outro aurora contraction: 0 = wide diagonal gas, 1 = slender twin braided S-ribbons. */
   morph: number;
   /** Outro ribbon packet position along the axis toward `target` (0.42 -> 1.10). */
@@ -63,6 +82,7 @@ export const TOUR_OFF: TourUniforms = {
   close: 0,
   aperture: 0,
   deep: 0,
+  seal: 0,
   morph: 0,
   travel: 0.42,
   streamA: 0,
@@ -102,19 +122,19 @@ export function tourEffectFrame(
     return { u: base, done: true };
   }
 
-  const p = clamp01(ms / duration);
-
   if (effect === "intro") {
-    // 0.00..0.30: perimeter hairline pours around screen, handing off cleanly to the edge rim.
-    const pourP = easeOutCubic(segment(p, 0.0, 0.3));
-    const hair = p < 0.42 ? 1 - segment(p, 0.3, 0.42) : 0;
+    const { closeMs, closedMs, openMs } = TOUR_LID;
+    // 0..600 ms: the hairline pours round the screen, handing over to the edge rim.
+    const pourP = easeOutCubic(segment(ms, 0, 600));
+    const hair = 1 - segment(ms, 600, 900);
     const spent = 1 - pourP;
-    const edge = 0.85 * segment(p, 0.0, 0.22) * (1 - segment(p, 0.78, 1.0));
-    // 0.14..0.52: curved volumetric almond silk eyelids close softly (no prism kiss).
-    const close = easeInOutCubic(segment(p, 0.14, 0.52));
-    // 0.54..1.00: almond portal parts open.
-    const aperture = easeInOutCubic(segment(p, 0.54, 1.0));
-    const deep = clamp01(close * 0.88) * (1 - aperture * 0.25);
+    const edge = 0.85 * segment(ms, 0, 460) * (1 - segment(ms, openMs + 400, duration));
+    // 300..1100 ms: the lids close; 1100..1500 ms: closed; 1500..2400 ms: they part.
+    const close = easeInOutCubic(segment(ms, closeMs, closedMs));
+    const aperture = easeInOutCubic(segment(ms, openMs, duration));
+    const deep = close * (1 - aperture * 0.25);
+    // Opaque over the last of the closing and the whole time they are closed.
+    const seal = smootherstep(segment(ms, closedMs - 200, closedMs)) * (1 - smootherstep(segment(ms, openMs, openMs + 150)));
 
     return {
       u: {
@@ -125,10 +145,13 @@ export function tourEffectFrame(
         close,
         aperture,
         deep,
+        seal,
       },
       done: false,
     };
   }
+
+  const p = clamp01(ms / duration);
 
   // Outro (2800 ms): O2-C wide diagonal aurora -> O2-A twin braided ribbons -> impact -> O2-B dual perimeter race.
   // 0.00..0.18: wide diagonal gaseous aurora (uMorph = 0) fades cleanly in over the desktop.
@@ -169,7 +192,7 @@ precision highp float;
 
 uniform vec2 uRes;
 uniform float uT;
-uniform float uEdge, uHair, uSpent, uClose, uAperture, uDeep;
+uniform float uEdge, uHair, uSpent, uClose, uAperture, uDeep, uSeal;
 uniform float uMorph, uTravel, uStreamA, uImpact, uRaceP, uRaceA;
 uniform vec2 uTarget;
 uniform vec3 uLead, uBody, uFringe, uNight;
@@ -316,6 +339,13 @@ void main() {
       float Al = mix(At, ad, uDeep);
       C = Cl + C * (1.0 - Al);
       A = Al + A * (1.0 - Al);
+
+      // Closed: the night with the lids' light in it covers every pixel, the seam included,
+      // so nothing behind shows through while the settings window changes its page.
+      if (uSeal > 0.001) {
+        C = mix(C, dc, uSeal);
+        A = mix(A, 1.0, uSeal);
+      }
     }
   }
 
@@ -431,6 +461,7 @@ interface UniformLocations {
   close: WebGLUniformLocation | null;
   aperture: WebGLUniformLocation | null;
   deep: WebGLUniformLocation | null;
+  seal: WebGLUniformLocation | null;
   morph: WebGLUniformLocation | null;
   travel: WebGLUniformLocation | null;
   streamA: WebGLUniformLocation | null;
@@ -546,6 +577,7 @@ export class TourOverlay {
         close: u("uClose"),
         aperture: u("uAperture"),
         deep: u("uDeep"),
+        seal: u("uSeal"),
         morph: u("uMorph"),
         travel: u("uTravel"),
         streamA: u("uStreamA"),
@@ -597,6 +629,7 @@ export class TourOverlay {
     gl.uniform1f(loc.close, u.close);
     gl.uniform1f(loc.aperture, u.aperture);
     gl.uniform1f(loc.deep, u.deep);
+    gl.uniform1f(loc.seal, u.seal);
     gl.uniform1f(loc.morph, u.morph);
     gl.uniform1f(loc.travel, u.travel);
     gl.uniform1f(loc.streamA, u.streamA);

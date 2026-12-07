@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Settings } from "../lib/api";
+import type { Settings, Status } from "../lib/api";
 import {
-  FULLSCREEN_OPTIONS,
   INTERVAL_STEPPERS,
-  RHYTHM_PRESETS,
+  PACES,
+  STEP_META,
+  applyPace,
+  firstReminderLine,
   matchingPreset,
+  spanInWords,
   nextStep,
   previousStep,
   stepInterval,
@@ -47,26 +50,114 @@ describe("onboarding step navigation", () => {
   });
 });
 
-describe("schedule presets", () => {
-  it("matches each preset after applying it", () => {
-    for (const preset of RHYTHM_PRESETS) {
-      const next = preset.apply(baseSettings);
-      expect(matchingPreset(next)).toBe(preset.id);
+describe("pace", () => {
+  it("matches each pace after applying it", () => {
+    for (const pace of PACES) {
+      expect(matchingPreset(applyPace(baseSettings, pace.id))).toBe(pace.id);
     }
   });
 
-  it("returns null for customised intervals", () => {
+  it("returns null (custom) for intervals that match no pace", () => {
     const custom = { ...baseSettings, shortBreak: { ...baseSettings.shortBreak, intervalSecs: 900 } };
     expect(matchingPreset(custom)).toBeNull();
   });
+
+  it("returns null when a reminder of a pace's intervals is off", () => {
+    const off = { ...baseSettings, longBreak: { ...baseSettings.longBreak, enabled: false } };
+    expect(matchingPreset(off)).toBeNull();
+    expect(matchingPreset(applyPace(off, "classic"))).toBe("classic");
+  });
+
+  it("neither reads nor sets the reminder style", () => {
+    const minimal: Settings = { ...baseSettings, style: "minimal" };
+    expect(matchingPreset(minimal)).toBe("classic");
+    for (const pace of PACES) expect(applyPace(minimal, pace.id).style).toBe("minimal");
+  });
+
+  it("sets only the intervals and turns the reminders on, keeping durations", () => {
+    const own: Settings = { ...baseSettings, shortBreak: { enabled: false, intervalSecs: 900, durationSecs: 40 } };
+    const spaced = applyPace(own, "spaced");
+    expect(spaced.blink).toEqual({ enabled: true, intervalSecs: 480, durationSecs: 3 });
+    expect(spaced.shortBreak).toEqual({ enabled: true, intervalSecs: 1800, durationSecs: 40 });
+    expect(spaced.longBreak).toEqual({ enabled: true, intervalSecs: 5400, durationSecs: 300 });
+    expect(spaced.smartPause).toBe(own.smartPause);
+  });
+
+  it("keeps an interval longer than a long custom duration", () => {
+    const long: Settings = { ...baseSettings, longBreak: { enabled: true, intervalSecs: 7200, durationSecs: 3600 } };
+    expect(applyPace(long, "classic").longBreak.intervalSecs).toBe(3660);
+  });
+
+  it("offers no style among the paces", () => {
+    expect(PACES.map((p) => p.title)).toEqual(["20-20-20", "Spaced out"]);
+  });
 });
 
-describe("fullscreen options", () => {
-  it("provides a plain-English hint for every fullscreen option", () => {
-    expect(FULLSCREEN_OPTIONS.map((o) => o.value)).toEqual(["never", "minimal", "always"]);
-    for (const opt of FULLSCREEN_OPTIONS) {
-      expect(opt.hint.length).toBeGreaterThan(10);
-    }
+describe("footer", () => {
+  it("reads Continue on the pages before the last, so the button keeps its width", () => {
+    expect(STEP_META.light.nextLabel).toBe("Continue");
+    expect(STEP_META.rhythm.nextLabel).toBe("Continue");
+  });
+});
+
+describe("first reminder line", () => {
+  const touring: Status = {
+    state: "busy",
+    heldBy: "tour",
+    outlasted: null,
+    pausedUntil: null,
+    current: null,
+    nextBreak: { kind: "short", inMs: 1_200_000 },
+    nextBlinkInMs: 300_000,
+    hoursBegin: null,
+  };
+  const now = 1_000_000;
+
+  it("names the blink nudge's interval when the nudge is on", () => {
+    expect(firstReminderLine(baseSettings, touring, now)).toBe("Your first blink nudge comes in 5 minutes.");
+    const slow = { ...baseSettings, blink: { ...baseSettings.blink, intervalSecs: 60 } };
+    expect(firstReminderLine(slow, touring, now)).toBe("Your first blink nudge comes in 1 minute.");
+  });
+
+  it("names the soonest break when the nudge is off", () => {
+    const noBlink = { ...baseSettings, blink: { ...baseSettings.blink, enabled: false } };
+    expect(firstReminderLine(noBlink, touring, now)).toBe("Your first eye break comes in 20 minutes.");
+    const onlyLong = { ...noBlink, shortBreak: { ...noBlink.shortBreak, enabled: false }, longBreak: { ...noBlink.longBreak, intervalSecs: 5400 } };
+    expect(firstReminderLine(onlyLong, touring, now)).toBe("Your first long break comes in 1 hour 30 minutes.");
+  });
+
+  it("says when every reminder is off", () => {
+    const off = (r: Settings["blink"]) => ({ ...r, enabled: false });
+    const none = { ...baseSettings, blink: off(baseSettings.blink), shortBreak: off(baseSettings.shortBreak), longBreak: off(baseSettings.longBreak) };
+    expect(firstReminderLine(none, touring, now)).toBe("All reminders are off. You can turn them on in Settings.");
+  });
+
+  it("promises no time while paused", () => {
+    const paused: Status = { ...touring, state: "paused", heldBy: null, pausedUntil: now + 25 * 60_000 };
+    expect(firstReminderLine(baseSettings, paused, now)).toBe("Blink is paused for another 25 minutes. Reminders come back when the pause ends.");
+    expect(firstReminderLine(baseSettings, { ...paused, pausedUntil: null }, now)).toBe("Blink is paused until you resume it.");
+  });
+
+  it("says when the work hours begin while outside them", () => {
+    const off: Status = { ...touring, state: "offHours", heldBy: "offHours", nextBreak: null, nextBlinkInMs: null };
+    expect(firstReminderLine(baseSettings, { ...off, hoursBegin: { day: "mon", minute: 540, inDays: 0 } }, now, "en-GB")).toBe(
+      "You are outside your work hours, so reminders start at 09:00.",
+    );
+    expect(firstReminderLine(baseSettings, { ...off, hoursBegin: { day: "tue", minute: 540, inDays: 1 } }, now, "en-GB")).toBe(
+      "You are outside your work hours, so reminders start tomorrow at 09:00.",
+    );
+    expect(firstReminderLine(baseSettings, { ...off, hoursBegin: { day: "mon", minute: 540, inDays: 3 } }, now, "en-GB")).toBe(
+      "You are outside your work hours, so reminders start on Mon 09:00.",
+    );
+    expect(firstReminderLine(baseSettings, off, now)).toBe("You are outside your work hours, so reminders start when they begin.");
+  });
+
+  it("writes spans in words", () => {
+    expect(spanInWords(30)).toBe("30 seconds");
+    expect(spanInWords(60)).toBe("1 minute");
+    expect(spanInWords(3600)).toBe("1 hour");
+    expect(spanInWords(7200)).toBe("2 hours");
+    expect(spanInWords(3660)).toBe("1 hour 1 minute");
   });
 });
 
@@ -135,7 +226,7 @@ describe("interval steppers", () => {
     expect(next.style).toBe("minimal");
   });
 
-  it("clears classic/gentle preset match on custom interval and re-matches classic when stepped back", () => {
+  it("clears the pace on a custom interval and matches it again when stepped back", () => {
     expect(matchingPreset(baseSettings)).toBe("classic");
 
     const nudged = stepInterval(baseSettings, "shortBreak", 5);
@@ -144,8 +235,8 @@ describe("interval steppers", () => {
     const restored = stepInterval(nudged, "shortBreak", -5);
     expect(matchingPreset(restored)).toBe("classic");
 
-    const gentle = RHYTHM_PRESETS.find((p) => p.id === "gentle")!.apply(baseSettings);
-    expect(matchingPreset(gentle)).toBe("gentle");
-    expect(matchingPreset(stepInterval(gentle, "blink", -1))).toBeNull();
+    const spaced = applyPace(baseSettings, "spaced");
+    expect(matchingPreset(spaced)).toBe("spaced");
+    expect(matchingPreset(stepInterval(spaced, "blink", -1))).toBeNull();
   });
 });

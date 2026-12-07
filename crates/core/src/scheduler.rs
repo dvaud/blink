@@ -33,6 +33,12 @@
 //! time away count as always. Like a pause, this is the user's own choice and no signal, so it
 //! holds for as long as it says ([`MAX_HOLD_MS`] is for signals). Whatever the user asks for by
 //! hand works at any time. The caller passes the local time in ([`Scheduler::tick_local`]).
+//!
+//! While the welcome tour is showing ([`Signals::tour`]) nothing starts by itself either: the tour
+//! explains the reminders and plays them on request, and a real one going off in the middle would
+//! only confuse. The timers stand at zero meanwhile, so the first reminder after the tour comes a
+//! full interval after it ended, as the tour's last page says. The tour is a signal from a window
+//! that may be left open, so its hold ends after [`MAX_HOLD_MS`] like the others.
 
 use crate::hours::{HoursStart, LocalMillis};
 use crate::settings::{FullscreenReminders, ReminderSettings, ReminderStyle, Settings};
@@ -92,6 +98,8 @@ pub struct Signals {
     pub fullscreen: bool,
     /// The microphone is in use (a call or meeting).
     pub in_call: bool,
+    /// The welcome tour is showing in the settings window.
+    pub tour: bool,
 }
 
 /// How a warning or break ended.
@@ -188,6 +196,9 @@ pub enum Hold {
     /// Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:
     /// it holds for as long as it says, and is never `outlasted`.
     OffHours,
+    /// The welcome tour is showing ([`Signals::tour`]). The timers stand at zero meanwhile, so
+    /// every interval starts afresh when it ends.
+    Tour,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -494,7 +505,10 @@ impl Scheduler {
         self.fullscreen = signals.fullscreen && attended;
         // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
         // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
-        let reason = if in_call {
+        // The tour comes first: whatever else would hold the reminders, its timers start afresh.
+        let reason = if signals.tour {
+            Some(Hold::Tour)
+        } else if in_call {
             Some(Hold::Call)
         } else if self.fullscreen && smart.fullscreen == FullscreenReminders::Never {
             Some(Hold::Fullscreen)
@@ -541,7 +555,11 @@ impl Scheduler {
             self.unconfirmed = 0;
         }
 
-        if off {
+        // While the tour holds the reminders, the timers stand at zero too (as outside the
+        // hours): the first reminder after it comes a full interval after it ended, with no
+        // backlog. Not once the hold is outlasted: then they count, and play minimised.
+        let touring = self.held_by == Some(Hold::Tour);
+        if off || touring {
             // Outside the hours the timers stand at zero on every tick (during a break, away or
             // paused too), so every interval starts fresh when the hours begin.
             self.elapsed = Elapsed::default();
@@ -663,7 +681,7 @@ impl Scheduler {
             // Screen time all the same: only the reminders keep to the hours.
             return out;
         }
-        if !begun {
+        if !begun && !touring {
             self.elapsed.blink += dt;
             self.elapsed.short += dt;
             self.elapsed.long += dt;

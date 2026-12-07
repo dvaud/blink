@@ -411,13 +411,123 @@ async function hideIcon(page) {
   return failures;
 }
 
-/** Waits for any onboarding step transition or eyelid curtain to finish settling. */
+/** Waits for the tour's opening, a page change or an eyelid curtain to finish settling. */
 async function settleOnboarding(page) {
   await page.waitForFunction(
-    () => !document.querySelector(".ob-transitioning") && !document.querySelector(".ob-curtain.active"),
-    { timeout: 3000 },
+    () =>
+      !document.querySelector(".ob-transitioning, .ob-root.is-opening, .ob-root.is-revealing") &&
+      !document.querySelector(".ob-curtain.active"),
+    { timeout: 4000 },
   );
   await page.waitForTimeout(80);
+}
+
+/** The chrome the tour no longer has: the logo and name under the title bar, and a ✕ next to Skip. */
+async function checkNoCrumb(page, label) {
+  const failures = [];
+  if (await page.locator(".ob-brand-crumb, .ob-mini-logo, .ob-close-btn").count()) failures.push(`${label}: the tour still shows its logo crumb or ✕ button`);
+  if (await page.getByRole("button", { name: "Close welcome" }).count()) failures.push(`${label}: the tour still has a Close welcome button`);
+  return failures;
+}
+
+/** The tour fills the window edge to edge: no inset card, no rounded corners, no border or glow. */
+async function checkFillsWindow(page, label) {
+  const found = await page.evaluate(() => {
+    const root = document.querySelector(".ob-root");
+    const r = root.getBoundingClientRect();
+    const css = getComputedStyle(root);
+    const host = document.querySelector(".ob-aurora-host").getBoundingClientRect();
+    return {
+      rect: [r.left, r.top, r.width, r.height].map(Math.round),
+      host: [host.left, host.top, host.width, host.height].map(Math.round),
+      w: document.documentElement.clientWidth,
+      h: window.innerHeight,
+      radius: css.borderTopLeftRadius,
+      border: css.borderTopWidth,
+      shadow: css.boxShadow,
+      card: root.classList.contains("card"),
+    };
+  });
+  const failures = [];
+  const [x, y, w, h] = found.rect;
+  if (x !== 0 || y !== 0 || w !== found.w || h < found.h) failures.push(`${label}: the tour is ${JSON.stringify(found.rect)}, not the whole ${found.w} × ${found.h} window`);
+  if (JSON.stringify(found.host) !== JSON.stringify(found.rect)) failures.push(`${label}: the tour's light covers ${JSON.stringify(found.host)}, not the tour`);
+  if (found.radius !== "0px" || found.border !== "0px" || found.shadow !== "none" || found.card) failures.push(`${label}: the tour is drawn as a card (radius ${found.radius}, border ${found.border}, shadow ${found.shadow})`);
+  return failures;
+}
+
+/** On the narrowest window, "Skip" stands clear of the centred heading under it. */
+async function checkSkipClear(page, label) {
+  const found = await page.evaluate(() => {
+    const skip = [...document.querySelectorAll(".ob-top button")].find((b) => b.textContent.trim() === "Skip");
+    const heading = document.querySelector(".ob-content .ob-heading");
+    if (!skip || !heading) return null;
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const a = skip.getBoundingClientRect();
+    const b = range.getBoundingClientRect();
+    return { skipBottom: Math.round(a.bottom), headingTop: Math.round(b.top), overlap: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom };
+  });
+  if (!found) return [`${label}: no Skip button or heading to compare`];
+  if (found.overlap || found.headingTop - found.skipBottom < 4) return [`${label}: Skip (bottom ${found.skipBottom}) runs into the heading (top ${found.headingTop})`];
+  return [];
+}
+
+/**
+ * Changes the page with `go` and watches every frame until it has settled: never two headings,
+ * the heading, the footer's button and the top bar change in the same frame, and only while the
+ * page is out of sight.
+ */
+async function watchPageChange(page, go, label) {
+  await page.evaluate(() => {
+    const frames = (window.__frames = []);
+    const opacity = (el) => {
+      let o = 1;
+      for (let e = el; e && e !== document.documentElement; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+      return o;
+    };
+    const sample = () => {
+      const headings = [...document.querySelectorAll(".ob-content h1")];
+      const content = document.querySelector(".ob-content");
+      frames.push({
+        headings: headings.length,
+        visible: headings.filter((h) => opacity(h) > 0.05).length,
+        text: headings.map((h) => h.textContent.trim()).join("|"),
+        label: (document.querySelector(".ob-footer-right")?.textContent ?? "").trim(),
+        skip: Boolean([...document.querySelectorAll(".ob-top button")].length),
+        content: content ? opacity(content) : 0,
+        busy: Boolean(document.querySelector(".ob-transitioning")),
+      });
+      if (frames.length < 400) window.__frameLoop = requestAnimationFrame(sample);
+    };
+    window.__frameLoop = requestAnimationFrame(sample);
+  });
+  await go();
+  await settleOnboarding(page);
+  const frames = await page.evaluate(() => {
+    cancelAnimationFrame(window.__frameLoop);
+    return window.__frames;
+  });
+  const failures = [];
+  if (frames.some((f) => f.headings > 1 || f.visible > 1)) failures.push(`${label}: two pages' headings were in the window at once`);
+  // Under reduced motion the page simply changes.
+  if (await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    if (frames.some((f) => f.busy || f.content < 0.99)) failures.push(`${label}: the page faded or moved under reduced motion`);
+    return failures;
+  }
+  for (let i = 1; i < frames.length; i++) {
+    const [a, b] = [frames[i - 1], frames[i]];
+    if (a.text === b.text) {
+      if (a.label !== b.label || a.skip !== b.skip) failures.push(`${label}: the footer or top bar changed before the page did`);
+      continue;
+    }
+    if (b.content > 0.15) failures.push(`${label}: the next page arrived already visible (opacity ${b.content.toFixed(2)})`);
+  }
+  const changes = frames.filter((f, i) => i > 0 && f.text !== frames[i - 1].text).length;
+  if (changes !== 1) failures.push(`${label}: the heading changed ${changes} times`);
+  const busyMs = frames.filter((f) => f.busy).length * (1000 / 60);
+  if (busyMs > 700) failures.push(`${label}: the page change took about ${Math.round(busyMs)} ms`);
+  return [...new Set(failures)];
 }
 
 /** Asserts that an onboarding page fits the default window with zero vertical scrolling. */
@@ -446,6 +556,49 @@ async function checkOnboardingHero(page) {
     failures.push("Act I must not render .ob-lead");
   }
   failures.push(...(await checkNoOverflow(page, "Act I")));
+  failures.push(...(await checkNoCrumb(page, "Act I")));
+  failures.push(...(await checkFillsWindow(page, "Act I")));
+  return failures;
+}
+
+/**
+ * The opening on the first run: the window shows the tour's night alone until the desktop's lids
+ * say they are closed, and the whole first page at once when they do.
+ */
+async function checkOpeningUnderLid(page) {
+  const failures = [];
+  await page.waitForTimeout(700);
+  const before = await page.evaluate(() => ({
+    root: Boolean(document.querySelector(".ob-root")),
+    page: Boolean(document.querySelector(".ob-act1, .ob-content, .ob-top")),
+    light: getComputedStyle(document.querySelector(".ob-aurora-host")).opacity,
+    intro: window.__invoked.filter((c) => c.cmd === "play_tour_effect" && c.args?.effect === "intro").length,
+  }));
+  if (!before.root) failures.push("the first run shows no tour before the lids close");
+  if (before.page) failures.push("the tour's first page is in the window before the lids closed");
+  // Drawn and composited already (so it is there at once when the lids open), but not to be seen.
+  if (Number(before.light) > 0.02) failures.push(`the tour's light shows (opacity ${before.light}) before the lids closed`);
+  if (before.intro !== 1) failures.push(`the tour asked for the intro ${before.intro} times`);
+  await page.evaluate(() => window.__closeLid());
+  await page.waitForTimeout(60);
+  const after = await page.evaluate(() => ({
+    page: Boolean(document.querySelector(".ob-act1 h1")) && Boolean([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Skip tour")),
+    fading: Boolean(document.querySelector(".ob-root.is-revealing")),
+    light: getComputedStyle(document.querySelector(".ob-aurora-host")).opacity,
+  }));
+  if (!after.page) failures.push("the first page did not appear when the lids closed");
+  if (after.fading) failures.push("the first page faded in under the closed lids instead of being there at once");
+  if (after.light !== "1") failures.push(`the tour's light is not there (opacity ${after.light}) when the lids open`);
+  return failures;
+}
+
+/** Without any word from the desktop effect, the tour fades in on its own, and soon. */
+async function checkOpeningFallback(page) {
+  const failures = [];
+  await page.waitForTimeout(1200);
+  if (await page.locator(".ob-act1").count()) failures.push("the first page appeared before the lids could have closed, with no cue");
+  await page.waitForSelector(".ob-act1", { timeout: 3000 }).catch(() => failures.push("the first page never appeared without a cue from the desktop effect"));
+  await settleOnboarding(page);
   return failures;
 }
 
@@ -454,20 +607,31 @@ function onboardingStep(target, extra, { checkFit = true } = {}) {
   return async (page) => {
     const failures = [];
     await settleOnboarding(page);
+    const narrow = (await page.evaluate(() => window.innerWidth)) <= 520;
+    const onPage = async (name) => {
+      failures.push(...(await checkNoCrumb(page, `the ${name} page`)));
+      failures.push(...(await checkFillsWindow(page, `the ${name} page`)));
+      if (narrow && name !== "ready") failures.push(...(await checkSkipClear(page, `the narrow ${name} page`)));
+    };
     if (target !== "blink") {
-      await page.getByRole("button", { name: /See how it works/ }).click();
+      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /See how it works/ }).click(), "page 1 -> 2")));
       await page.waitForSelector(".ob-act2", { timeout: 3000 });
-      await settleOnboarding(page);
+      await onPage("light");
     }
     if (target === "rhythm" || target === "ready") {
-      await page.getByRole("button", { name: /Set your schedule/ }).click();
+      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 2 -> 3")));
       await page.waitForSelector(".ob-act3", { timeout: 3000 });
-      await settleOnboarding(page);
+      await onPage("rhythm");
     }
     if (target === "ready") {
-      await page.getByRole("button", { name: /^Continue$/ }).click();
+      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 3 -> 4")));
       await page.waitForSelector(".ob-act4", { timeout: 3000 });
-      await settleOnboarding(page);
+      await onPage("ready");
+      // And back: the same transition the other way.
+      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: "Back" }).click(), "page 4 -> 3")));
+      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 3 -> 4 again")));
+      const focused = await page.evaluate(() => document.activeElement?.matches(".ob-act4 .ob-heading") ?? false);
+      if (!focused) failures.push("the keyboard is not on the new page's heading after a page change");
     }
     if (checkFit) failures.push(...(await checkNoOverflow(page, `onboarding ${target}`)));
     if (extra) failures.push(...(await extra(page)));
@@ -477,51 +641,255 @@ function onboardingStep(target, extra, { checkFit = true } = {}) {
 
 async function checkOnboardingDemo(page) {
   const failures = [];
-  const before = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
-  await page.getByRole("button", { name: /Try a nudge on your screen/ }).click();
-  await page.waitForTimeout(150);
-  const after = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
-  if (after <= before) {
-    failures.push("Try a nudge on your screen did not invoke test_blink");
+  if (await page.locator(".ob-head-row, .ob-caption").count()) {
+    failures.push("Act II must not render .ob-head-row or .ob-caption");
   }
-  await page.getByRole("button", { name: /Eye break/ }).click();
-  // The preview plays the warning first; the screenshot is of the break screen.
-  await page.waitForTimeout(6500);
-  if ((await page.locator(".ob-screen .obs-count").textContent()) !== "0:18") failures.push("the preview's eye break is not counting down from the settings' 20 seconds");
+  // The screen is the page: at least 70% of the window's width.
+  const share = await page.evaluate(() => document.querySelector(".ob-screen").getBoundingClientRect().width / window.innerWidth);
+  if (share < 0.7) failures.push(`the preview spans ${Math.round(share * 100)}% of the window's width`);
+  if (await page.locator(".ob-stage-tilt, .ob-stage-sheen, .ob-stage-floor").count()) failures.push("the preview still tilts");
+  // It plays the reminders one after another by itself: the nudge, then the eye break.
+  if ((await page.getByRole("button", { name: /^Blink nudge/, pressed: true }).count()) !== 1) failures.push("the preview does not start with the nudge");
+  if (!(await page.getByRole("button", { name: /^Blink nudge every 5 min$/ }).count())) failures.push("the nudge's tab does not say how often it comes");
+  await page.waitForTimeout(4500);
+  if ((await page.getByRole("button", { name: /^Eye break/, pressed: true }).count()) !== 1) failures.push("the preview did not go on to the eye break by itself");
+
+  // The style switch is the real setting.
+  const style = page.getByRole("group", { name: "Reminder style" });
+  await style.getByRole("button", { name: "Minimised" }).click();
+  await page.waitForTimeout(300);
+  if ((await page.evaluate(() => window.__saved.style)) !== "minimal") failures.push("Minimised did not save style: minimal");
+  if (!(await page.locator('.ob-screen[data-style="minimal"]').count())) failures.push("the preview did not follow the style set");
+  await style.getByRole("button", { name: "Full" }).click();
+  await page.waitForTimeout(300);
+  if ((await page.evaluate(() => window.__saved.style)) !== "full") failures.push("Full did not save style: full");
+
+  // A real nudge, from the button.
+  const tests = () => page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
+  const before = await tests();
+  await page.getByRole("button", { name: "Try a nudge on this screen" }).click();
+  await page.waitForTimeout(150);
+  if ((await tests()) <= before) failures.push("Try a nudge on this screen did not invoke test_blink");
+  if (!(await page.getByRole("button", { name: "Sent to your screen" }).count())) failures.push("Try a nudge on this screen does not say it was sent");
+  if ((await page.getByRole("button", { name: /^Blink nudge/, pressed: true }).count()) !== 1) failures.push("trying a nudge did not play the nudge on the preview");
+
+  await page.getByRole("button", { name: /^Eye break/ }).click();
+  // The preview plays its one-second warning first; the screenshot is of the break screen.
+  await page.waitForTimeout(3500);
+  const count = (await page.locator(".ob-screen .obs-count").textContent()) ?? "";
+  if (!/^0:1[6-9]$/.test(count)) {
+    failures.push(`the preview's eye break is not counting down from the settings' 20 seconds (got ${JSON.stringify(count)})`);
+  }
   if (await page.locator(".ob-screen.no-webgl").count()) failures.push("the preview fell back to CSS after another reminder was picked");
   failures.push(...(await checkNoOverflow(page, "the page with the preview")));
   return failures;
 }
 
+/** The top of the page's heading, in pixels from the top of the window. */
+const headingTop = (page) => page.evaluate(() => Math.round(document.querySelector(".ob-content .ob-heading").getBoundingClientRect().top));
+
+/** Where the page's heading and the steppers stand, to see that nothing moved. */
+const rhythmLayout = (page) =>
+  page.evaluate(() => {
+    const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top);
+    return { heading: top(".ob-act3 .ob-heading"), steppers: top(".ob-steppers") };
+  });
+
+/** Act III: one decision, the pace. It applies intervals only, Custom follows the steppers, and nothing moves. */
 async function checkOnboardingRhythm(page) {
   const failures = [];
-  if (await page.locator(".ob-timeline").count()) {
-    failures.push("Act III must not render .ob-timeline");
+  for (const gone of [".ob-timeline", ".ob-rhythm-grid", ".ob-sheet"]) {
+    if (await page.locator(gone).count()) failures.push(`Act III must not render ${gone}`);
   }
-  await page.getByRole("button", { name: "Increase eye break interval" }).click();
+  for (const name of ["Remind over fullscreen apps", "Hold reminders during calls", "Launch Blink at login"]) {
+    if (await page.getByText(name).count()) failures.push(`Act III must not show "${name}"`);
+  }
+  if (/—/.test((await page.locator(".ob-act3").textContent()) ?? "")) failures.push("Act III uses an em dash");
+  const pace = page.getByRole("group", { name: "Pace" });
+  const pressed = async () => (await pace.getByRole("button", { pressed: true }).allTextContents()).join(",");
+  if ((await pressed()) !== "20-20-20") failures.push(`the default settings show pace ${await pressed()}, not 20-20-20`);
+  const start = await rhythmLayout(page);
+
+  // Custom is what the steppers make, not a choice: pressing it changes nothing.
+  await pace.getByRole("button", { name: "Custom" }).click({ force: true });
+  await page.waitForTimeout(200);
+  if ((await pressed()) !== "20-20-20") failures.push("pressing Custom changed the pace");
+
+  await page.getByRole("button", { name: "Longer eye break interval" }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) {
-    failures.push("Increase eye break interval stepper did not save 25 min (1500 s)");
-  }
-  await page.getByRole("button", { name: /Spaced out/ }).click();
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) failures.push("Longer eye break interval did not save 25 min (1500 s)");
+  if ((await pressed()) !== "Custom") failures.push(`after a stepper the pace shows ${await pressed()}, not Custom`);
+  const custom = await rhythmLayout(page);
+
+  // The pace keeps the style chosen on page 2.
+  await page.evaluate(() => (window.__saved.style = "minimal"));
+  await pace.getByRole("button", { name: "Spaced out" }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) {
-    failures.push("Spaced out preset did not save 30 min eye break interval");
+  const saved = await page.evaluate(() => window.__saved);
+  if (saved.shortBreak.intervalSecs !== 1800 || saved.blink.intervalSecs !== 480 || saved.longBreak.intervalSecs !== 5400) failures.push("Spaced out did not save 8 / 30 / 90 min");
+  if ((await pressed()) !== "Spaced out") failures.push(`after Spaced out the pace shows ${await pressed()}`);
+  const spaced = await rhythmLayout(page);
+
+  await pace.getByRole("button", { name: "20-20-20" }).click();
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.blink.intervalSecs)) !== 300) failures.push("20-20-20 did not save a 5 min blink nudge");
+  for (const [what, at] of [["Custom", custom], ["Spaced out", spaced], ["20-20-20", await rhythmLayout(page)]]) {
+    if (at.heading !== start.heading || at.steppers !== start.steppers) {
+      failures.push(`the page moved when the pace became ${what}: heading ${start.heading} -> ${at.heading}, steppers ${start.steppers} -> ${at.steppers}`);
+    }
   }
-  const fsGroup = page.getByRole("group", { name: "Remind over fullscreen apps" });
-  if ((await fsGroup.count()) !== 1) failures.push("missing Remind over fullscreen apps group");
-  await fsGroup.getByRole("button", { name: "Never" }).click();
+  return failures;
+}
+
+/** Every page after the first puts its heading at the same height, centred in the window. */
+async function checkHeadingAnchor(page) {
+  const failures = [];
+  const seen = {};
+  // How far the heading's text is from the window's centre.
+  const centre = () =>
+    page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".ob-content .ob-heading"));
+      const text = range.getBoundingClientRect();
+      return Math.round(text.left + text.width / 2 - window.innerWidth / 2);
+    });
+  await settleOnboarding(page);
+  await page.getByRole("button", { name: /See how it works/ }).click();
+  await page.waitForSelector(".ob-act2", { timeout: 3000 });
+  await settleOnboarding(page);
+  for (const [step, sel] of [["light", ".ob-act3"], ["rhythm", ".ob-act4"], ["ready", null]]) {
+    seen[step] = await headingTop(page);
+    const off = await centre();
+    if (Math.abs(off) > 2) failures.push(`the ${step} page's heading is ${off}px off the window's centre`);
+    if (sel) {
+      await page.getByRole("button", { name: /^Continue$/ }).click();
+      await page.waitForSelector(sel, { timeout: 3000 });
+      await settleOnboarding(page);
+    }
+  }
+  if (new Set(Object.values(seen)).size !== 1) failures.push(`the headings stand at different heights: ${JSON.stringify(seen)}`);
+  return failures;
+}
+
+/** Act IV: says truthfully when the first reminder comes, where Blink lives, and starts at login. */
+function checkOnboardingReady(expected, place = "menu bar") {
+  return async (page) => {
+    const failures = [];
+    const line = ((await page.locator(".ob-act4 .ob-copy").textContent()) ?? "").trim();
+    if (typeof expected === "string" ? line !== expected : !expected.test(line)) failures.push(`Act IV says ${JSON.stringify(line)}, not ${JSON.stringify(expected)}`);
+    const lives = `Blink lives in your ${place}`;
+    if (!(await page.getByText(lives).count())) failures.push(`Act IV does not say "${lives}"`);
+    if (await page.locator(".ob-key .ob-tray-icon, .ob-key svg").count()) failures.push("the tray icon is drawn as a key cap");
+    if ((await page.locator(".ob-act4 kbd.ob-key").count()) < 2) failures.push("Act IV lost its shortcut key caps");
+    const login = page.getByRole("switch", { name: "Launch Blink at login" });
+    await login.focus();
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(250);
+    if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) failures.push("Launch Blink at login on the last page was not saved");
+    const colour = await login.evaluate((el) => getComputedStyle(el.nextElementSibling).backgroundColor);
+    if (colour !== "rgb(124, 92, 246)") failures.push(`the login switch is ${colour} when on, not the settings window's violet`);
+    // Back off, so the screenshot shows the setting as it was, without a focus ring.
+    await login.focus();
+    await page.keyboard.press("Space");
+    await login.blur();
+    await page.waitForTimeout(250);
+    if ((await page.getByRole("button", { name: "Start Blink" }).count()) !== 1 || (await page.getByRole("button", { name: "Open Settings" }).count()) !== 1) {
+      failures.push("the first run's last page does not offer Start Blink and Open Settings");
+    }
+    return failures;
+  };
+}
+
+/** Replayed from Settings, the last page has one way out: Done. */
+async function checkReplayedTour(page) {
+  const failures = [];
+  await page.locator('.sidebar [data-page="general"]').click();
   await page.waitForTimeout(150);
-  if (!(await fsGroup.textContent())?.includes("Waits until you leave")) {
-    failures.push("choosing Never did not update the fullscreen explanation");
-  }
-  await fsGroup.getByRole("button", { name: "Minimised" }).click();
-  await page.waitForTimeout(150);
-  await page.getByRole("switch", { name: "Launch Blink at login" }).focus();
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) {
-    failures.push("Launch Blink at login in onboarding was not saved");
+  const calls = (cmd) => page.evaluate((cmd) => window.__invoked.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  await page.getByRole("button", { name: "Open tour" }).click();
+  await page.waitForTimeout(400);
+  // While the lids close, Settings stays as it is, unusable; the reminders are held already.
+  const closing = await page.evaluate(() => ({
+    settings: Boolean(document.querySelector(".pane main > *")),
+    inert: document.querySelector(".app")?.inert === true,
+    page: Boolean(document.querySelector(".ob-act1, .ob-content")),
+    hidden: getComputedStyle(document.querySelector(".ob-root")).opacity,
+  }));
+  if (!closing.settings) failures.push("Settings went away before the lids closed");
+  if (!closing.inert) failures.push("Settings can still be used while the lids close");
+  if (closing.page) failures.push("the replayed tour's first page is in the window before the lids closed");
+  if (Number(closing.hidden) > 0.02) failures.push(`the replayed tour shows over Settings (opacity ${closing.hidden}) before the lids closed`);
+  if (!(await calls("set_tour_open")).some((a) => a.open === true)) failures.push("the reminders are not held from the click on Open tour");
+  await page.getByRole("button", { name: "Open tour" }).click({ timeout: 300 }).then(
+    () => failures.push("Open tour could be clicked a second time while the lids closed"),
+    () => {},
+  );
+  if ((await calls("play_tour_effect")).filter((a) => a.effect === "intro").length !== 1) failures.push("the replay did not ask for the intro exactly once");
+  await page.evaluate(() => window.__closeLid());
+  await page.waitForTimeout(60);
+  const open = await page.evaluate(() => ({
+    settings: Boolean(document.querySelector(".pane")),
+    page: Boolean(document.querySelector(".ob-act1 h1")),
+    focused: document.activeElement?.matches(".ob-act1 h1") ?? false,
+  }));
+  if (open.settings || !open.page) failures.push("the replayed tour did not take the window over when the lids closed");
+  if (!open.focused) failures.push("the keyboard is not on the replayed tour's heading");
+  if (!(await calls("plugin:window|set_title")).some((a) => a.value === "Blink")) failures.push("the window is not titled Blink while the tour shows");
+  failures.push(...(await onboardingStep("ready")(page)));
+  const buttons = await page.locator(".ob-footer-right button").allTextContents();
+  if (buttons.map((b) => b.trim()).join(",") !== "Done") failures.push(`the replayed tour ends with ${JSON.stringify(buttons)}, not one Done button`);
+  failures.push(...(await watchCurtain(page, () => page.getByRole("button", { name: "Done" }).click())));
+  const titles = (await calls("plugin:window|set_title")).map((a) => a.value);
+  if (titles.at(-1) !== "Blink Settings") failures.push(`the window's title is ${JSON.stringify(titles.at(-1))} after the tour, not Blink Settings`);
+  return failures;
+}
+
+/**
+ * Leaves the tour for Settings through the curtain, watching every frame: while a curtain is up,
+ * nothing of the page (its scrollbar included) is drawn above it.
+ */
+async function watchCurtain(page, go) {
+  await page.evaluate(() => {
+    const frames = (window.__curtainFrames = []);
+    const sample = () => {
+      const curtains = [...document.querySelectorAll(".ob-curtain.active")];
+      if (curtains.length) {
+        // Hit-testing skips what takes no clicks: let the curtain take them for a moment.
+        for (const c of curtains) c.style.pointerEvents = "auto";
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const points = [[2, 2], [w - 2, 2], [w - 2, h / 2], [w - 2, h - 2], [2, h - 2], [w / 2, h / 2]];
+        const covered = points.every(([x, y]) => document.elementFromPoint(x, y)?.closest(".ob-curtain.active"));
+        for (const c of curtains) c.style.pointerEvents = "";
+        const html = getComputedStyle(document.documentElement);
+        frames.push({ covered, overflow: html.overflowY, scrollbar: html.scrollbarWidth, gutter: window.innerWidth - document.documentElement.clientWidth });
+      }
+      window.__curtainLoop = requestAnimationFrame(sample);
+    };
+    window.__curtainLoop = requestAnimationFrame(sample);
+  });
+  await go();
+  await page.waitForFunction(() => document.querySelector(".pane") && !document.querySelector(".ob-curtain.active"), { timeout: 4000 });
+  const frames = await page.evaluate(() => {
+    cancelAnimationFrame(window.__curtainLoop);
+    return window.__curtainFrames;
+  });
+  const failures = [];
+  // Headless Chromium draws the lids in software, a few frames a second.
+  if (frames.length < 3) failures.push(`the curtain was seen in only ${frames.length} frames`);
+  if (frames.some((f) => !f.covered)) failures.push("something of the page was above the curtain while it was up");
+  if (frames.some((f) => f.overflow !== "hidden" || f.scrollbar !== "none" || f.gutter > 0)) failures.push("the page's scrollbar could show over the curtain");
+  return failures;
+}
+
+/** Page 1 at about 1, 6 and 15 seconds after it appears: its light stays as it was. */
+async function capturePage1(page) {
+  const failures = [];
+  await settleOnboarding(page);
+  const t0 = Date.now();
+  for (const at of [1, 6, 15]) {
+    await page.waitForTimeout(Math.max(0, t0 + at * 1000 - Date.now()));
+    await page.screenshot({ path: join(out, `first-run-page1-${at}s.png`) });
   }
   return failures;
 }
@@ -555,6 +923,8 @@ async function chooseChime(page) {
   return failures;
 }
 
+/** While the tour shows, the scheduler holds the reminders (`Hold::Tour`). */
+const touring = { state: "busy", heldBy: "tour", nextBreak: { kind: "short", inMs: 1_200_000 }, nextBlinkInMs: 300_000 };
 const offHours = { state: "offHours", heldBy: "offHours", nextBreak: null, nextBlinkInMs: null, hoursBegin: { day: "mon", minute: 540, inDays: 3 } };
 const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled: true } };
 const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
@@ -571,12 +941,21 @@ const states = [
   ["sidebar-keys", overview(), settings, undefined, sidebarKeys],
   ["chime-picked", overview(), settings, undefined, on("breaks", chooseChime)],
   ["first-run", overview({ busy: false, welcome: true }), settings, undefined, checkOnboardingHero],
+  ["first-run-opening", overview({ busy: false, welcome: true }), settings, undefined, checkOpeningUnderLid, "dark", { cues: "hold" }],
+  ["first-run-no-cue", overview({ busy: false, welcome: true }), settings, undefined, checkOpeningFallback, "dark", { cues: "none" }],
+  ["first-run-page1-light", overview({ busy: false, welcome: true }), settings, undefined, capturePage1],
   ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
   ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],
-  ["onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready")],
-  ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows" }), settings, undefined, onboardingStep("ready")],
+  ["onboarding-ready", overview({ busy: false, welcome: true, status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady("Your first blink nudge comes in 5 minutes."))],
+  ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows", status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady("Your first blink nudge comes in 5 minutes.", "notification area"))],
+  ["onboarding-ready-off-hours", overview({ busy: false, welcome: true, status: { ...offHours, hoursBegin: { day: "tue", minute: 540, inDays: 1 } } }), hoursSettings, undefined, onboardingStep("ready", checkOnboardingReady(/^You are outside your work hours, so reminders start tomorrow at 9:00\sAM\.$/))],
+  ["onboarding-ready-no-blink", overview({ busy: false, welcome: true, status: touring }), { ...settings, blink: { ...settings.blink, enabled: false } }, undefined, onboardingStep("ready", checkOnboardingReady("Your first eye break comes in 20 minutes."))],
+  ["onboarding-headings", overview({ busy: false, welcome: true, status: touring }), settings, undefined, checkHeadingAnchor],
+  ["onboarding-replay", overview({ status: touring }), settings, undefined, checkReplayedTour, "dark", { cues: "hold" }],
   ["onboarding-outro", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", checkOnboardingOutro)],
   ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light", undefined, { checkFit: false })],
+  ["onboarding-narrow-rhythm", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("rhythm", checkOnboardingRhythm, { checkFit: false })],
+  ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready", undefined, { checkFit: false })],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
@@ -622,7 +1001,7 @@ const states = [
   ["more-contrast", overview(), settings, undefined, on("general", contrastAndMotion), "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["more-contrast-overview", overview(), settings, undefined, undefined, "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["light-more-contrast", overview({ busy: false, welcome: false }), settings, undefined, on("general", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
-  ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
+  ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
 ];
 
 const browser = await chromium.launch();
@@ -630,12 +1009,12 @@ const report = [];
 // One state by name (`node scripts/settings-preview.mjs light-page-general`), or all of them.
 const only = process.argv.slice(2);
 // The window's size as it opens (`surfaces::open_settings`).
-for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = "dark", media = {}] of states.filter(([name]) => only.length === 0 || only.includes(name))) {
+for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = "dark", { cues = "lid", ...media } = {}] of states.filter(([name]) => only.length === 0 || only.includes(name))) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 2, colorScheme: scheme, ...media });
   const errors = [];
   page.on("pageerror", (e) => errors.push(process.env.STACK ? e.stack : e.message));
   await page.addInitScript(
-    ({ ov, st, weeks }) => {
+    ({ ov, st, weeks, cues }) => {
       let saved = structuredClone(st);
       let recording = false;
       window.__saved = saved;
@@ -694,7 +1073,17 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
             case "record_shortcut":
               recording = args.active;
               return null;
+            // The light overlay's cues for the intro (nudge.ts): `lid` plays them at the real
+            // pace, `hold` keeps the lids closing until a check calls `__closeLid`, `none` never answers.
             case "play_tour_effect":
+              if (args.effect === "intro" && cues !== "none") {
+                const cue = (c) => window.__emit("blink://tour-cue", c);
+                window.__closeLid = () => cue("closed");
+                setTimeout(() => {
+                  cue("started");
+                  if (cues === "lid") setTimeout(() => cue("closed"), 1100);
+                }, 80);
+              }
               return null;
             case "plugin:event|listen": {
               const id = next++;
@@ -707,7 +1096,7 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
         },
       };
     },
-    { ov, st, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
+    { ov, st, cues, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
   await page.waitForSelector(".pane main > *, .ob-root");

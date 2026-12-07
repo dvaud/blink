@@ -142,6 +142,11 @@
           "description": "Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:\nit holds for as long as it says, and is never `outlasted`.",
           "type": "string",
           "const": "offHours"
+        },
+        {
+          "description": "The welcome tour is showing ([`Signals::tour`]). The timers stand at zero meanwhile, so\nevery interval starts afresh when it ends.",
+          "type": "string",
+          "const": "tour"
         }
       ]
     },

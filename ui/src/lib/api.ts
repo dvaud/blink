@@ -14,6 +14,7 @@ import type {
   Overview,
   Settings,
   SurfaceInfo,
+  TourCue,
   TourEffect,
   TourEffectPayload,
   UpdateStatus,
@@ -27,6 +28,8 @@ const EVENT = "blink://event";
 const PING = "blink://ping";
 /** `surfaces::TOUR_EFFECT` in Rust. */
 const TOUR_EFFECT = "blink://tour-effect";
+/** `surfaces::TOUR_CUE` in Rust. */
+const TOUR_CUE = "blink://tour-cue";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -45,6 +48,10 @@ export const api = {
   testBlink: () => invoke<void>("test_blink"),
   /** Plays a fullscreen onboarding tour effect (`intro` or `outro`) on the light overlays. */
   playTourEffect: (effect: TourEffect) => invoke<void>("play_tour_effect", { effect }),
+  /** Primary light overlay only: how the `intro` effect is getting on, for the settings window. */
+  tourCue: (cue: TourCue) => invoke<void>("tour_cue", { cue }),
+  /** Settings window: the welcome tour shows (`true`) or no longer does; reminders wait while it shows. */
+  setTourOpen: (open: boolean) => invoke<void>("set_tour_open", { open }),
   /** Overlay windows only: where this window sits on the desktop. */
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
   /** Overlay windows only: show once the first frame is drawn. */
@@ -84,6 +91,15 @@ export function onPing(handler: () => void): Promise<UnlistenFn> {
  */
 export function onTourEffect(handler: (payload: TourEffectPayload) => void): Promise<UnlistenFn> {
   return listen<TourEffectPayload>(TOUR_EFFECT, (e) => handler(e.payload));
+}
+
+/**
+ * Settings window only: how the desktop's `intro` effect is getting on (`started`, `closed`,
+ * `skipped`). The tour's first page appears while the lids are closed. Subscribe before asking for
+ * the effect, so no cue is missed.
+ */
+export function onTourCue(handler: (cue: TourCue) => void): Promise<UnlistenFn> {
+  return listen<TourCue>(TOUR_CUE, (e) => handler(e.payload));
 }
 
 export function isAppError(err: unknown): err is AppError {

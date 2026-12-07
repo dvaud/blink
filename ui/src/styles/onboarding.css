@@ -2,7 +2,7 @@
 
 /* Every onboarding act (I–IV) lives on Blink's continuous night sky (#060916) in both Light
    and Dark appearances so the persistent WebGL2 aurora never resets or flashes between steps. */
-.card.ob-root {
+.ob-root {
   --ob-bg: #060916;
   --ink: #f5f3ff;
   --ink-soft: rgb(228 226 250 / 0.78);
@@ -12,13 +12,17 @@
   --edge: rgb(196 204 255 / 0.14);
   --edge-subtle: rgb(196 204 255 / 0.09);
   --edge-strong: rgb(196 204 255 / 0.28);
-  --card-shine: rgb(255 255 255 / 0.11);
-  --switch-off: rgb(255 255 255 / 0.18);
-  --switch-on: var(--accent-2);
+  /* The switch as the settings window draws it (.app in settings.css), so one setting looks the same in both. */
+  --switch-off: rgb(255 255 255 / 0.16);
+  --switch-on: #7c5cf6;
+  /* Where the heading of Acts II–IV stands: the same distance from the top of the window on each. */
+  --ob-head-top: 46px;
   /* The Act II preview screen is as large as the window lets it be with the whole page still in
-     view, the steps at the bottom included: its width follows from the height left for it, and
-     defining --ob-col on the root keeps Act II at its exact width while exiting. */
-  --ob-col: clamp(340px, calc((100vh - 358px) * 1.6 + 8px), 720px);
+     view, the steps at the bottom included: its width follows from the height left for it once
+     the heading, the controls under it and the footer have theirs (about 250px), and defining
+     --ob-col on the root keeps Act II at its exact width while exiting. At the window's default
+     size (880 × 660) that is 664px, three quarters of the window's width. */
+  --ob-col: clamp(340px, calc((100vh - 250px) * 1.6 + 8px), 980px);
   --ob-sheet: rgb(255 255 255 / 0.048);
   --ob-sheet-hover: rgb(255 255 255 / 0.088);
   --ob-sheet-active: rgb(255 255 255 / 0.13);
@@ -46,7 +50,7 @@
 }
 
 @media (prefers-contrast: more) {
-  .card.ob-root {
+  .ob-root {
     --ink: #ffffff;
     --ink-soft: #ffffff;
     --ob-line: rgb(255 255 255 / 0.55);
@@ -54,31 +58,23 @@
     --ob-key-line: rgb(255 255 255 / 0.65);
   }
 
-  .card.ob-root .ob-aurora-host,
-  .card.ob-root .ob-aurora-fallback {
+  .ob-root .ob-aurora-host,
+  .ob-root .ob-aurora-fallback {
     opacity: 0;
-  }
-
-  .card.ob-root .ob-rhythm-option.active {
-    border-color: #ffffff;
-  }
-
-  .card.ob-root .ob-rhythm-cadence {
-    color: #ffffff;
   }
 }
 
 /* Combined outro: dissolve the onboarding UI cleanly as the desktop aurora takes over. */
-.card.ob-root.is-exiting .ob-top,
-.card.ob-root.is-exiting .ob-content,
-.card.ob-root.is-exiting .ob-footer {
+.ob-root.is-exiting .ob-top,
+.ob-root.is-exiting .ob-content,
+.ob-root.is-exiting .ob-footer {
   opacity: 0;
   transform: scale(0.975);
   pointer-events: none;
   transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.card.ob-root button:active {
+.ob-root button:active {
   transform: none;
 }
 
@@ -104,7 +100,7 @@
     radial-gradient(460px 240px at 88% 24%, rgb(244 114 208 / 0.16), transparent 68%);
 }
 
-.card.ob-root.no-webgl .ob-aurora-fallback {
+.ob-root.no-webgl .ob-aurora-fallback {
   display: block;
 }
 
@@ -124,6 +120,17 @@
 .ob-curtain.active {
   visibility: visible;
   opacity: 1;
+}
+
+/* The page's own scrollbar is drawn above everything fixed on it, the curtain included: while a
+   curtain is up there is none (and nothing to scroll). */
+html.ob-curtain-on {
+  overflow: hidden;
+  scrollbar-width: none;
+}
+
+html.ob-curtain-on::-webkit-scrollbar {
+  display: none;
 }
 
 .ob-curtain-host,
@@ -149,6 +156,9 @@
 
 /* ── Top chrome ──────────────────────────────────────────────────────────── */
 
+/* The window's own title bar names it ("Blink" while the tour shows): under it there is only the
+   way out, "Skip", top right on pages 2 and 3. It stands clear of the heading below it
+   (--ob-head-top), also at the narrowest window. */
 .ob-top {
   position: absolute;
   top: 0;
@@ -157,55 +167,8 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 14px 22px 4px;
-  min-height: 46px;
-}
-
-.ob-brand-crumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ob-mini-logo {
-  width: 22px;
-  height: 22px;
-  display: block;
-  border-radius: 5.5px;
-}
-
-.ob-crumb-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-
-.ob-top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ob-close-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ob-sheet);
-  border: 1px solid var(--ob-line);
-  box-shadow: none;
-  color: var(--ink-soft);
-}
-
-.ob-close-btn:hover {
-  background: var(--ob-sheet-hover);
-  border-color: var(--ob-line-strong);
-  color: var(--ink);
+  justify-content: flex-end;
+  padding: 10px 18px 0;
 }
 
 /* ── Shared controls ─────────────────────────────────────────────────────── */
@@ -258,7 +221,7 @@
   color: var(--ink);
 }
 
-/* ── Stage viewport & multi-plane 3D layers ──────────────────────────────── */
+/* ── The page shown ──────────────────────────────────────────────────────── */
 
 .ob-content {
   position: relative;
@@ -266,32 +229,16 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  perspective: 1000px;
-  transform-style: preserve-3d;
-  overflow: hidden;
 }
 
-.ob-stage-layer {
+.ob-page {
   flex: 1;
   display: flex;
   flex-direction: column;
   width: 100%;
-  transform-style: preserve-3d;
 }
 
-.ob-stage-layer.is-exiting {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.ob-stage-layer.is-entering {
-  position: relative;
-  z-index: 2;
-}
-
-/* ── Act I: Icon-free, subtitle-free Awakening over the living aurora ────── */
+/* ── Act I: the headline and its two buttons, over a calm band of light ──── */
 
 .ob-act1 {
   position: relative;
@@ -300,12 +247,6 @@
   align-items: center;
   justify-content: center;
   padding: 56px 36px 48px;
-  transform-style: preserve-3d;
-}
-
-.ob-stage-layer.is-exiting .ob-display,
-.ob-stage-layer.is-exiting .ob-hero-cta {
-  animation: none;
 }
 
 .ob-hero {
@@ -325,46 +266,40 @@
   font-weight: 600;
   letter-spacing: -0.038em;
   color: var(--ink);
-  animation: ob-hero-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+.ob-display:focus { outline: none; }
+.ob-display:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 6px; border-radius: 4px; }
 
 .ob-hero-cta {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  animation: ob-hero-in 480ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
-}
-
-@keyframes ob-hero-in {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 /* ── Shared layout for Acts II–IV ────────────────────────────────────────── */
 
+/* Every page's heading stands at the same height (--ob-head-top), centred, with its column
+   centred under it. The content hangs from the top rather than being centred in the window, so
+   nothing moves when a control changes what is under it. */
 .ob-act {
   flex: 1;
   max-width: 616px;
   width: 100%;
   margin: 0 auto;
-  padding: 46px 26px 10px;
+  padding: var(--ob-head-top) 26px 10px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 15px;
-  transform-style: preserve-3d;
 }
 
 .ob-act-head {
   display: grid;
+  justify-items: center;
   gap: 6px;
+  text-align: center;
 }
 
 .ob-heading {
@@ -386,91 +321,24 @@
   color: var(--ink-soft);
 }
 
-/* ── Act II: the reminders, played on a small 3D-tilting screen ──────────── */
+/* ── Act II: the reminders, played on a large, level screen ─────────────── */
 
 .ob-act2 {
   max-width: calc(var(--ob-col) + 52px);
   gap: 14px;
 }
 
-.ob-stage-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  perspective: 920px;
-  transform-style: preserve-3d;
-  --tilt-x: 0deg;
-  --tilt-y: 0deg;
-  --sheen-x: 0%;
-  --sheen-a: 0;
-}
-
-.ob-stage-deck {
+/* The screen holder: level and still, so the picture is the reminders as they are. */
+.ob-stage {
   position: relative;
-  transform-style: preserve-3d;
-}
-
-/* Colour-synced ambient underglow beneath the bezel (teal/violet for nudge & short, violet/pink for long). */
-.ob-stage-floor {
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  bottom: -14px;
-  height: 22px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgb(45 229 181 / 0.44), rgb(124 92 246 / 0.28) 54%, transparent 76%);
-  filter: blur(11px);
-  opacity: 0.68;
-  pointer-events: none;
-  transform: translateZ(-24px);
-  transition: background 320ms ease, opacity 280ms ease;
-}
-
-.card.ob-root.demo-long .ob-stage-floor {
-  background: radial-gradient(ellipse at center, rgb(124 92 246 / 0.48), rgb(244 114 208 / 0.34) 54%, transparent 76%);
-}
-
-/* 3D tilt carrier around <ReminderPreview /> (T3-A dolly + T3-C cursor tracking). */
-.ob-stage-tilt {
-  position: relative;
-  transform-style: preserve-3d;
-  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-
-/* Subtle traveling glass specular sheen across the monitor surface. */
-.ob-stage-sheen {
-  position: absolute;
-  inset: 4px;
-  border-radius: 9px;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 6;
-}
-
-.ob-stage-sheen::after {
-  content: "";
-  position: absolute;
-  inset: -30%;
-  background: linear-gradient(
-    112deg,
-    transparent 36%,
-    rgb(255 255 255 / 0.2) 48%,
-    rgb(45 229 181 / 0.16) 53%,
-    transparent 64%
-  );
-  opacity: var(--sheen-a, 0);
-  transform: translateX(var(--sheen-x, 0%));
-  transition: opacity 260ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* The display's bezel. */
 .ob-stage-frame {
   padding: 4px;
   border-radius: 13px;
-  background: linear-gradient(155deg, rgb(255 255 255 / 0.22), rgb(124 92 246 / 0.14) 50%, rgb(45 229 181 / 0.18));
-  box-shadow: 0 22px 54px rgb(0 0 0 / 0.58);
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.5);
 }
 
 /* The screen (ReminderPreview.tsx): 16:10, the shape the reminders were designed on. Everything
@@ -811,13 +679,17 @@
   .obs-pill .obs-btn { color: var(--ink); }
 }
 
-/* Under the screen: which reminder plays, and in which style. */
+/* Under the screen: which reminder plays (and how often it comes), the reminder style, which is
+   the real setting, and a real nudge to try. */
 .ob-stage-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 10px;
+}
+
+.ob-stage-controls .ob-demo-tabs {
+  margin-right: auto;
 }
 
 .ob-mini-seg {
@@ -854,87 +726,116 @@
   font-weight: 600;
 }
 
-/* The line under the heading, with the way to see a real nudge on the real screen. */
-.ob-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+/* A reminder's tab: its name, and how often it comes, from the settings. */
+.ob-demo-tabs button {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  padding: 5px 11px;
+  text-align: left;
 }
 
-.ob-live-btn {
-  padding: 5px 12px;
-  border-radius: 999px;
+.ob-demo-name {
+  font-size: 12px;
+}
+
+.ob-demo-every {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A plain secondary button in the segmented controls' look. Both labels share one cell, so the
+   button keeps its width when the second shows. */
+.ob-try-btn {
+  display: inline-grid;
+  padding: 7px 12px;
   border: 1px solid var(--ob-line);
+  border-radius: 10px;
   background: var(--ob-sheet);
   box-shadow: none;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
 }
 
-.ob-live-btn:hover {
+.ob-try-btn > span {
+  grid-area: 1 / 1;
+}
+
+.ob-try-btn > .is-hidden {
+  visibility: hidden;
+}
+
+.ob-try-btn:hover {
   background: var(--ob-sheet-hover);
   border-color: var(--ob-line-strong);
 }
 
-.ob-caption {
-  margin: 0;
-  /* Room for two lines, so the page keeps its height from one reminder to the next. */
-  min-height: 3em;
+/* ── Act III: one decision, the pace ────────────────────────────────────── */
+
+.ob-act3 {
+  max-width: 600px;
+  gap: 34px;
+}
+
+/* The pace, and one line about it in a slot of fixed height, so nothing under it moves. */
+.ob-pace-block {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.ob-pace button {
+  min-width: 96px;
+  padding: 6px 14px;
   font-size: 12.5px;
-  line-height: 1.5;
+}
+
+/* Custom is not picked here: it is what the steppers make. Until then it stands back. */
+.ob-pace .ob-pace-custom[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.ob-pace .ob-pace-custom[aria-disabled="true"]:hover {
+  background: transparent;
   color: var(--ink-soft);
 }
 
-.ob-caption strong {
-  color: var(--ink);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── Act III: R2 Live Interval Steppers, Presets & Behavior Sheet ────────── */
-
-.ob-act3 {
-  gap: 12px;
-}
-
-.ob-act3 .ob-copy {
-  text-wrap: balance;
+.ob-pace-hint {
+  margin: 0;
+  height: 1.45em;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  text-align: center;
 }
 
 .ob-steppers {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
+  gap: 10px;
   transform-style: preserve-3d;
 }
 
+/* A reminder's interval: its name, the interval large, and the buttons that change it. */
 .ob-step-tile {
-  padding: 9px 11px;
+  display: grid;
+  gap: 6px;
+  padding: 16px 16px 14px;
   border-radius: 12px;
   background: var(--ob-sheet);
   border: 1px solid var(--ob-line);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ob-step-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
 }
 
 .ob-step-label {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -948,29 +849,31 @@
 }
 
 .ob-step-val {
-  font-size: 15px;
+  font-size: 26px;
   font-weight: 600;
   line-height: 1.2;
+  letter-spacing: -0.01em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .ob-step-btns {
-  display: inline-flex;
-  gap: 4px;
-  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .ob-step-btn {
-  width: 24px;
-  height: 24px;
+  height: 30px;
   padding: 0;
   border-radius: 7px;
   border: 1px solid var(--ob-line);
   background: rgb(255 255 255 / 0.06);
   box-shadow: none;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 1;
   display: inline-flex;
@@ -989,197 +892,16 @@
   cursor: default;
 }
 
-.ob-rhythm-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
-  transform-style: preserve-3d;
-}
-
-.ob-rhythm-option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  gap: 4px;
-  padding: 11px 12px;
-  border-radius: 13px;
-  background: var(--ob-sheet);
-  border: 1px solid var(--ob-line);
-  box-shadow: none;
-}
-
-.ob-rhythm-option:hover {
-  background: var(--ob-sheet-hover);
-  border-color: var(--ob-line-strong);
-}
-
-.ob-rhythm-option.active {
-  background: rgb(45 229 181 / 0.09);
-  border-color: rgb(45 229 181 / 0.72);
-  box-shadow: inset 0 1px 0 var(--card-shine);
-}
-
-.ob-rhythm-top {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.ob-radio {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--ob-line-strong);
-  position: relative;
-}
-
-.ob-radio.checked {
-  border-color: var(--accent-2);
-}
-
-.ob-radio.checked::after {
-  content: "";
-  position: absolute;
-  inset: 2.5px;
-  border-radius: 50%;
-  background: var(--accent-2);
-}
-
-.ob-rhythm-option strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.ob-rhythm-cadence {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--accent-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.ob-rhythm-option small {
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.35;
-  color: var(--ink-soft);
-}
-
-/* Unified grouped behavior sheet */
-.ob-sheet {
-  border-radius: 14px;
-  background: var(--ob-sheet);
-  border: 1px solid var(--ob-line);
-  overflow: hidden;
-}
-
-.ob-sheet-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--ob-line);
-}
-
-.ob-sheet-row:first-child {
-  border-top: 0;
-}
-
-.ob-sheet-toggle {
-  cursor: pointer;
-}
-
-.ob-sheet-toggle:hover {
-  background: var(--ob-sheet-hover);
-}
-
-.ob-row-lead {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.ob-row-icon {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ob-key-bg);
-  border: 1px solid var(--ob-line);
-  color: var(--ink);
-}
-
-.ob-row-text {
-  display: grid;
-  gap: 2px;
-}
-
-.ob-row-text strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.ob-row-text small {
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: var(--ink-soft);
-}
-
-.ob-switch-wrap {
-  padding: 0;
-}
-
-.card.ob-root .toggle input:checked + .switch {
-  box-shadow: none;
-}
-
-.card.ob-root .toggle input:checked + .switch::after {
-  background: #05161c;
-}
-
-@media (prefers-contrast: more) {
-  .card.ob-root .toggle .switch {
-    background: rgb(255 255 255 / 0.28);
-    box-shadow: inset 0 0 0 1px #ffffff;
-  }
-
-  .card.ob-root .toggle input:checked + .switch {
-    background: #2de5b5;
-    box-shadow: inset 0 0 0 1px #ffffff;
-  }
-
-  .card.ob-root .toggle input:checked + .switch::after {
-    background: #05161c;
-  }
-}
-
-/* ── Act IV: Decluttered Ready Finale ────────────────────────────────────── */
+/* ── Act IV: where Blink lives and what happens next ────────────────────── */
 
 .ob-act4 {
-  align-items: center;
-  gap: 26px;
+  max-width: 560px;
+  gap: 34px;
 }
 
-.ob-ready-title {
-  font-size: 34px;
-  line-height: 1.1;
-  letter-spacing: -0.035em;
-  text-align: center;
-}
-
-/* Unified 3-row quick-reference sheet with tactile keycaps */
+/* Where Blink lives, the shortcuts, and starting at login: rows in one panel. */
 .ob-ref-sheet {
-  width: 100%;
-  max-width: 500px;
-  border-radius: 15px;
+  border-radius: 14px;
   background: var(--ob-sheet);
   border: 1px solid var(--ob-line);
   overflow: hidden;
@@ -1190,12 +912,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 13px 16px;
+  min-height: 64px;
+  padding: 12px 16px;
   border-top: 1px solid var(--ob-line);
 }
 
 .ob-ref-row:first-child {
   border-top: 0;
+}
+
+.ob-ref-toggle {
+  cursor: pointer;
 }
 
 .ob-ref-text {
@@ -1211,7 +938,22 @@
 
 .ob-ref-text small {
   font-size: 11.5px;
+  line-height: 1.38;
   color: var(--ink-soft);
+}
+
+/* The icon as it shows in the menu bar or the notification area: no key cap around it. */
+.ob-tray-icon {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--ink);
+}
+
+.ob-tray-logo {
+  width: 18px;
+  height: 18px;
+  display: block;
+  border-radius: 4px;
 }
 
 .ob-key-group {
@@ -1238,11 +980,32 @@
   box-shadow: 0 1px 0 var(--ob-line);
 }
 
-.ob-sys-win-logo {
-  width: 15px;
-  height: 15px;
-  display: block;
-  border-radius: 3.5px;
+/* The switch moves as the settings window's does: no overshoot. */
+.ob-root .toggle .switch {
+  transition: background 150ms ease;
+}
+
+.ob-root .toggle .switch::after {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
+  transition: transform 150ms ease;
+}
+
+.ob-root .toggle input:focus-visible + .switch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-contrast: more) {
+  .ob-root .toggle .switch {
+    box-shadow: inset 0 0 0 1px #ffffff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-root .toggle .switch,
+  .ob-root .toggle .switch::after {
+    transition: none;
+  }
 }
 
 /* ── Bottom navigation bar ───────────────────────────────────────────────── */
@@ -1306,509 +1069,91 @@
   background: var(--accent-2);
 }
 
-/* ── Choreographed Multi-Plane Act Transitions ───────────────────────────── */
+/* ── Changing the page ───────────────────────────────────────────────────── */
 
-/* 1. Act I -> Act II (T3-A 3D Camera Dolly-Out) */
-.tx-blink-light .ob-brand-crumb,
-.tx-blink-light .ob-top .ob-text-btn,
-.tx-blink-light .ob-footer {
-  animation: ob-chrome-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+/* One transition for every page change (Onboarding.tsx, PAGE_OUT_MS and PAGE_IN_MS): the page
+   leaves completely, then the next arrives, the top bar and the footer with it, so two pages are
+   never on screen together. Forward and back differ only in direction (--ob-tx-dir). */
+.ob-root.ob-tx-out :is(.ob-top, .ob-content, .ob-footer) {
+  opacity: 0;
+  transform: translateX(calc(var(--ob-tx-dir, 1) * -14px));
+  /* Gone a little before the next page comes (PAGE_OUT_MS), so nothing of it is left to cut. */
+  transition: opacity 130ms cubic-bezier(0.4, 0, 1, 1), transform 130ms cubic-bezier(0.4, 0, 1, 1);
+  pointer-events: none;
 }
 
-.tx-blink-light .is-exiting .ob-hero {
-  animation: ob-t3-hero-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+.ob-root.ob-tx-in :is(.ob-top, .ob-content, .ob-footer) {
+  animation: ob-page-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-blink-light .is-entering .ob-stage-tilt {
-  animation: ob-t3-dolly-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
-}
-
-.tx-blink-light .is-entering .ob-stage-sheen::after {
-  animation: ob-t3-sheen 400ms cubic-bezier(0.4, 0, 0.2, 1) 210ms both;
-}
-
-.tx-blink-light .is-entering .ob-stage-floor {
-  animation: ob-fade-in 380ms ease-out 220ms both;
-}
-
-.tx-blink-light .is-entering .ob-act-head {
-  animation: ob-slide-down-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
-}
-
-.tx-blink-light .is-entering .ob-stage-controls,
-.tx-blink-light .is-entering .ob-caption {
-  animation: ob-slide-up-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
-}
-
-@keyframes ob-t3-hero-out {
-  from {
-    opacity: 1;
-    transform: translateZ(0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateZ(-110px) scale(0.88);
-  }
-}
-
-@keyframes ob-t3-dolly-in {
-  0% {
-    opacity: 0;
-    transform: scale(1.48) rotateX(8deg);
-  }
-  28% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) rotateX(0deg);
-  }
-}
-
-@keyframes ob-t3-sheen {
-  0% {
-    opacity: 0;
-    transform: translateX(-115%);
-  }
-  45% {
-    opacity: 0.72;
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(115%);
-  }
-}
-
-/* 2. Act II -> Act III (S1-A Multi-Plane Fly-Through) */
-.tx-light-rhythm .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-light-rhythm .is-exiting .ob-stage-controls,
-.tx-light-rhythm .is-exiting .ob-caption {
-  animation: ob-s1-peel-down 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-light-rhythm .is-exiting .ob-stage-tilt {
-  animation: ob-s1-mon-recede 340ms cubic-bezier(0.4, 0, 0.2, 1) 30ms forwards;
-}
-
-.tx-light-rhythm .is-exiting .ob-stage-floor {
-  animation: ob-fade-out 200ms ease-out forwards;
-}
-
-.tx-light-rhythm .is-entering .ob-act-head {
-  animation: ob-s1-head-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
-}
-
-.tx-light-rhythm .is-entering .ob-step-tile {
-  animation: ob-s1-plane-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 190ms; }
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 225ms; }
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 260ms; }
-
-.tx-light-rhythm .is-entering .ob-rhythm-option {
-  animation: ob-s1-card-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 230ms; }
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 270ms; }
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 310ms; }
-
-.tx-light-rhythm .is-entering .ob-sheet {
-  animation: ob-s1-sheet-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 290ms both;
-}
-
-/* 3. Act III -> Act IV (Multi-Plane Depth Transition) */
-.tx-rhythm-ready .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-rhythm-ready .is-exiting .ob-sheet {
-  animation: ob-s1-peel-down 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-rhythm-ready .is-exiting .ob-steppers,
-.tx-rhythm-ready .is-exiting .ob-rhythm-grid {
-  animation: ob-a3-cards-out 300ms cubic-bezier(0.4, 0, 0.2, 1) 25ms forwards;
-}
-
-.tx-rhythm-ready .is-entering .ob-ready-title {
-  animation: ob-a4-head-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
-}
-
-.tx-rhythm-ready .is-entering .ob-ref-sheet {
-  animation: ob-a4-sheet-in 350ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
-}
-
-.tx-rhythm-ready .is-entering .ob-ref-row {
-  animation: ob-slide-up-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(1) { animation-delay: 280ms; }
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(2) { animation-delay: 325ms; }
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(3) { animation-delay: 370ms; }
-
-/* 4. Reverse Multi-Plane Transitions (Back) */
-
-/* Act III -> Act II */
-.tx-rhythm-light .is-exiting .ob-act-head {
-  animation: ob-rev-head-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-rhythm-light .is-exiting .ob-steppers,
-.tx-rhythm-light .is-exiting .ob-rhythm-grid {
-  animation: ob-rev-planes-out 260ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-.tx-rhythm-light .is-exiting .ob-sheet {
-  animation: ob-rev-sheet-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-rhythm-light .is-entering .ob-stage-tilt {
-  animation: ob-rev-mon-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
-}
-
-.tx-rhythm-light .is-entering .ob-stage-floor {
-  animation: ob-fade-in 320ms ease-out 240ms both;
-}
-
-.tx-rhythm-light .is-entering .ob-act-head {
-  animation: ob-slide-down-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
-}
-
-.tx-rhythm-light .is-entering .ob-stage-controls,
-.tx-rhythm-light .is-entering .ob-caption {
-  animation: ob-slide-up-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
-}
-
-/* Act IV -> Act III */
-.tx-ready-rhythm .is-exiting .ob-ready-title {
-  animation: ob-rev-head-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-ready-rhythm .is-exiting .ob-ref-sheet {
-  animation: ob-rev-sheet-out 260ms cubic-bezier(0.4, 0, 0.2, 1) 20ms forwards;
-}
-
-.tx-ready-rhythm .is-entering .ob-act-head {
-  animation: ob-slide-down-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
-}
-
-.tx-ready-rhythm .is-entering .ob-step-tile {
-  animation: ob-rev-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 180ms; }
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 210ms; }
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 240ms; }
-
-.tx-ready-rhythm .is-entering .ob-rhythm-option {
-  animation: ob-rev-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 210ms; }
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 245ms; }
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 280ms; }
-
-.tx-ready-rhythm .is-entering .ob-sheet {
-  animation: ob-slide-up-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 250ms both;
-}
-
-/* Act II -> Act I */
-.tx-light-blink .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-light-blink .is-exiting .ob-stage-controls,
-.tx-light-blink .is-exiting .ob-caption {
-  animation: ob-s1-peel-down 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-light-blink .is-exiting .ob-stage-floor {
-  animation: ob-fade-out 180ms ease-out forwards;
-}
-
-.tx-light-blink .is-exiting .ob-stage-tilt {
-  animation: ob-t3-dolly-out 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-.tx-light-blink .is-entering .ob-hero {
-  animation: ob-t3-hero-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
-}
-
-/* 5. Step-dot Jump Transition */
-.tx-jump .is-exiting .ob-act,
-.tx-jump .is-exiting .ob-act1 {
-  animation: ob-jump-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.tx-jump .is-entering .ob-act,
-.tx-jump .is-entering .ob-act1 {
-  animation: ob-jump-in 300ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both;
-}
-
-@keyframes ob-chrome-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes ob-t3-hero-in {
+@keyframes ob-page-in {
   from {
     opacity: 0;
-    transform: translateZ(-110px) scale(0.88);
+    transform: translateX(calc(var(--ob-tx-dir, 1) * 14px));
   }
   to {
     opacity: 1;
-    transform: translateZ(0) scale(1);
+    transform: none;
   }
 }
 
-@keyframes ob-t3-dolly-out {
-  from {
-    opacity: 1;
-    transform: scale(1) rotateX(0deg);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.36) rotateX(7deg);
-  }
+/* ── The opening ─────────────────────────────────────────────────────────── */
+
+/* Until the desktop's lids are closed (Onboarding.tsx, tourOpening.ts) the tour has no page: the
+   first run shows its night alone, and a replay lies unseen over Settings, which stays as it is.
+   Under the closed lids it appears at once; otherwise it fades in. */
+.ob-root.is-opening :is(.ob-aurora-host, .ob-aurora-fallback) {
+  /* Not 0: the light is drawn and composited before the page shows, so it is there at once when
+     the lids open (at 0 the first composite came, slowly, at the swap). 1% of it can't be seen. */
+  opacity: 0.01;
 }
 
-@keyframes ob-rev-head-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, -18px, -40px) scale(0.96);
-  }
+.ob-root.over-settings {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
 }
 
-@keyframes ob-rev-planes-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 18px, -120px) scale(0.88);
-  }
+.ob-root.over-settings.is-opening {
+  /* Unseen over Settings (1%, for the same reason as the light above). */
+  opacity: 0.01;
+  pointer-events: none;
 }
 
-@keyframes ob-rev-sheet-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 28px, -50px) scale(0.94);
-  }
+.ob-root.over-settings.is-revealing {
+  animation: ob-reveal 220ms ease-out both;
 }
 
-@keyframes ob-rev-mon-in {
+.ob-root.is-revealing:not(.over-settings) :is(.ob-aurora-host, .ob-aurora-fallback, .ob-top, .ob-content) {
+  animation: ob-reveal 220ms ease-out both;
+}
+
+@keyframes ob-reveal {
   from {
     opacity: 0;
-    transform: translate3d(0, 14px, -220px) scale(0.8) rotateX(8deg);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1) rotateX(0deg);
-  }
-}
-
-@keyframes ob-rev-card-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -10px, 70px) scale(1.06);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-s1-peel-up {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, -38px, 60px) scale(1.06);
-  }
-}
-
-@keyframes ob-s1-peel-down {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 38px, 65px) scale(1.06);
-  }
-}
-
-@keyframes ob-s1-mon-recede {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1) rotateX(0deg);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 14px, -260px) scale(0.76) rotateX(10deg);
-  }
-}
-
-@keyframes ob-s1-head-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -22px, 28px) scale(1.03);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-s1-plane-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, -110px) scale(0.9);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-s1-card-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 22px, -90px) scale(0.9);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-s1-sheet-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 28px, -40px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-a3-cards-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 0, -220px) scale(0.82);
-  }
-}
-
-@keyframes ob-a4-head-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -16px, -90px) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-a4-sheet-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 24px, -50px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes ob-slide-down-in {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes ob-slide-up-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes ob-fade-in {
-  from { opacity: 0; }
-  to { opacity: 0.68; }
-}
-
-@keyframes ob-fade-out {
-  from { opacity: 0.68; }
-  to { opacity: 0; }
-}
-
-@keyframes ob-jump-out {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-}
-
-@keyframes ob-jump-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ob-display,
-  .ob-hero-cta,
-  .ob-stage-tilt,
-  .ob-stage-sheen::after {
+  .ob-root.ob-tx-out :is(.ob-top, .ob-content, .ob-footer),
+  .ob-root.ob-tx-in :is(.ob-top, .ob-content, .ob-footer) {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+
+  .ob-stage {
     animation: none;
     transform: none;
     transition: none;
   }
 
-  .card.ob-root.is-exiting .ob-top,
-  .card.ob-root.is-exiting .ob-content,
-  .card.ob-root.is-exiting .ob-footer {
+  .ob-root.is-exiting .ob-top,
+  .ob-root.is-exiting .ob-content,
+  .ob-root.is-exiting .ob-footer {
     transition: none;
     transform: none;
   }
@@ -1817,14 +1162,20 @@
 /* ── Narrow viewport ─────────────────────────────────────────────────────── */
 
 @media (max-width: 520px) {
-  .ob-top { padding: 14px 16px 4px; }
+  .ob-top { padding: 10px 12px 0; }
   .ob-act1 { padding: 56px 20px 44px; }
   .ob-display { font-size: 32px; }
-  .ob-act { padding: 50px 16px 16px; gap: 15px; }
-  .ob-steppers,
-  .ob-rhythm-grid { grid-template-columns: 1fr; }
-  .ob-sheet-row,
-  .ob-ref-row { flex-direction: column; align-items: flex-start; }
+  .ob-root { --ob-head-top: 50px; }
+  .ob-act { padding: var(--ob-head-top) 16px 16px; }
+  .ob-steppers { grid-template-columns: 1fr; }
+  .ob-step-tile { grid-template-columns: 1fr auto; align-items: center; }
+  .ob-step-label { grid-column: 1 / -1; }
+  .ob-step-val { font-size: 20px; }
+  .ob-step-btns { grid-template-columns: 34px 34px; margin-top: 0; }
+  .ob-pace-hint { height: 2.9em; }
+  .ob-stage-controls .ob-demo-tabs { flex: 1 1 100%; margin-right: 0; }
+  .ob-demo-tabs button { flex: 1; }
+  .ob-try-btn { flex: 1; justify-items: center; }
   .ob-footer {
     grid-template-columns: 1fr 1fr;
     row-gap: 12px;

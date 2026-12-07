@@ -20,7 +20,7 @@ import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } 
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
-import { TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
+import { TOUR_LID, TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
 import {
   api,
   onBlinkEvent,
@@ -28,6 +28,7 @@ import {
   onTourEffect,
   type BreakKind,
   type SurfaceInfo,
+  type TourCue,
   type TourEffect,
 } from "./lib/api";
 
@@ -90,6 +91,8 @@ interface TourPlay {
   triggeredAt: number;
   startedAt: number | null;
   frames: number;
+  /** The `intro`'s last cue to the settings window; `closed` and `skipped` are final. */
+  cue: TourCue | null;
 }
 
 let nudge: Nudge | null = null;
@@ -255,9 +258,22 @@ function resetReminderVisuals() {
   document.body.classList.remove("no-webgl");
 }
 
+/**
+ * Tells the settings window how the `intro` is getting on: it shows the tour's first page while
+ * the lids are closed (`closed`), or fades it in when they won't close (`skipped`). Only the
+ * primary overlay plays the tour, so only it speaks.
+ */
+function tourCue(play: TourPlay | null, cue: TourCue) {
+  if (!play || play.effect !== "intro" || !info?.primary) return;
+  if (play.cue === "closed" || play.cue === "skipped" || play.cue === cue) return;
+  play.cue = cue;
+  void api.tourCue(cue).catch((err) => log.warn(`could not send the tour cue ${cue}: ${err instanceof Error ? err.message : String(err)}`));
+}
+
 /** Immediately cancels any running tour effect so real reminders always win. */
 function cancelTour() {
   if (!tour) return;
+  tourCue(tour, "skipped");
   tour = null;
   tourOverlay.destroy();
 }
@@ -271,18 +287,28 @@ function drawTour(now: number, onScreen = true): boolean {
     tour.frames += 1;
     if (tour.startedAt === null && (tour.frames >= FRAMES_BEFORE_PLAYING || now - tour.triggeredAt >= 500)) {
       tour.startedAt = now;
+      tourCue(tour, "started");
     }
     ms = tour.startedAt === null ? 0 : now - tour.startedAt;
   }
   const frame = tourEffectFrame(tour.effect, ms, tour.platform, reduced);
   if (frame.done) {
     log.info(`tour ${tour.effect} finished (${tour.frames} frames)`);
+    tourCue(tour, "skipped");
     tour = null;
     return false;
   }
   if (!tourOverlay.render(frame.u, 20 + ms / 1000)) {
+    tourCue(tour, "skipped");
     tour = null;
     return false;
+  }
+  // Drawn closed: the settings window may swap its page now. A frame that came too late to
+  // leave it time (no animation frames for a while) says so instead, and the tour fades in.
+  if (onScreen && ms >= TOUR_LID.closedMs) {
+    const inTime = ms <= TOUR_LID.openMs - TOUR_LID.cueMarginMs;
+    if (!inTime && tour.cue !== "closed") log.warn(`tour intro: the lids' closed frame came ${Math.round(ms - TOUR_LID.closedMs)} ms late`);
+    tourCue(tour, inTime ? "closed" : "skipped");
   }
   return true;
 }
@@ -317,6 +343,7 @@ async function play() {
         }
       } else if (tour) {
         if (!info.primary || prefersReducedMotion()) {
+          tourCue(tour, "skipped");
           tour = null;
           continue;
         }
@@ -327,6 +354,7 @@ async function play() {
           log.error(`tour overlay shader: ${err instanceof Error ? err.message : String(err)}`);
         }
         if (!ready) {
+          tourCue(tour, "skipped");
           tour = null;
           continue;
         }
@@ -337,6 +365,7 @@ async function play() {
           await animate((now) => drawTour(now));
         } catch (err) {
           log.error(`drawing tour effect failed: ${err instanceof Error ? err.message : String(err)}`);
+          tourCue(tour, "skipped");
           tour = null;
         } finally {
           tourOverlay.destroy();
@@ -392,15 +421,24 @@ async function init() {
     if (event.type === "breakEnded") endRest();
   });
   await onTourEffect((payload) => {
-    // Real reminders always take precedence over tour effects.
-    if (rest || warning || nudge || prefersReducedMotion()) return;
-    tour = {
+    const next: TourPlay = {
       effect: payload.effect,
       platform: payload.platform,
       triggeredAt: Date.now(),
       startedAt: null,
       frames: 0,
+      cue: null,
     };
+    // Real reminders always take precedence over tour effects.
+    if (rest || warning || nudge || prefersReducedMotion()) {
+      void (async () => {
+        info ??= await api.surfaceInfo().catch(() => null);
+        tourCue(next, "skipped");
+      })();
+      return;
+    }
+    // One replacing another that is playing starts over; the cues are the new one's.
+    tour = next;
     void play();
   });
   await onPing(() => void api.surfaceAlive().catch(() => {}));

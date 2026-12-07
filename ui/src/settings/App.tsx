@@ -86,12 +86,14 @@ const HOLD_REASON: Record<Hold, Note> = {
   fullscreen: { text: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
   call: { text: "Reminders wait while the microphone is in use. To get them anyway, turn off “Hold reminders during calls”.", page: "smartPause" },
   offHours: { text: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask.", page: "hours" },
+  tour: { text: "Reminders wait while the welcome tour is open, and start afresh when it closes." },
 };
 
 /** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours: they are no signal. */
 const OUTLASTED_REASON: Partial<Record<Hold, Note>> = {
   fullscreen: { text: "A fullscreen app has been in front for over 2 hours. Reminders play minimised until it no longer is.", page: "reminders" },
   call: { text: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.", page: "smartPause" },
+  tour: { text: "The welcome tour has been open for over 2 hours. Reminders play minimised until it closes." },
 };
 
 /** The settings kept under "Advanced" are away from their defaults. */
@@ -107,6 +109,16 @@ function describeProblems(fields: SettingsError[]): string {
  * one is a new object, so putting one away with OK never hides a later one with the same text.
  */
 type Notice = { text: string } | null;
+
+/** The settings window's title (`surfaces::open_settings`), and its title while the tour fills it. */
+const SETTINGS_TITLE = "Blink Settings";
+const TOUR_TITLE = "Blink";
+
+function setWindowTitle(title: string) {
+  void getCurrentWindow()
+    .setTitle(title)
+    .catch((err) => log.warn(`could not title the window ${JSON.stringify(title)}: ${errorMessage(err)}`));
+}
 
 /** The window's settings queue, so a close can wait for it (see `closeWhenSaved`). */
 let activeQueue: SettingsQueue<Settings> | null = null;
@@ -186,6 +198,11 @@ export function App() {
   const [welcomed, setWelcomed] = useState(false);
   /** Opened manually via "Welcome tour" in General settings. */
   const [tourOpen, setTourOpen] = useState(false);
+  /**
+   * The replayed tour's first page is on screen. Until then Settings stays as it is (and can't be
+   * used) while the desktop's lids close over it; the tour appears under them.
+   */
+  const [tourShown, setTourShown] = useState(false);
   /** Lifts the silk eyelid over Settings after leaving the tour through the closing curtain. */
   const [revealRun, setRevealRun] = useState<{ id: number; mode: "opening" } | null>(null);
   /** The page shown; the window opens on the overview. */
@@ -244,42 +261,72 @@ export function App() {
   const strictBreak = current?.strict === true && current.phase === "break";
 
   const showOnboarding = Boolean(draft && overview && (tourOpen || (overview.welcome && !welcomed)));
+  /** The tour fills the window: the first run's from the start, a replayed one once it is shown. */
+  const tourOnScreen = showOnboarding && (!tourOpen || tourShown);
 
-  if (showOnboarding && draft && overview) {
+  // Reminders wait while the tour shows (`Hold::Tour`), and their intervals start afresh after it.
+  // A replay holds them from the click on, while the lids close.
+  useEffect(() => {
+    if (!showOnboarding) return;
+    void api.setTourOpen(true).catch((err) => log.warn(`could not hold reminders for the tour: ${errorMessage(err)}`));
+    return () => void api.setTourOpen(false).catch((err) => log.warn(`could not end the tour's hold: ${errorMessage(err)}`));
+  }, [showOnboarding]);
+
+  // The window is titled "Blink" while the tour fills it, "Blink Settings" (`surfaces.rs`) otherwise.
+  useEffect(() => {
+    if (!tourOnScreen) return;
+    setWindowTitle(TOUR_TITLE);
+    return () => setWindowTitle(SETTINGS_TITLE);
+  }, [tourOnScreen]);
+
+  const notices = (inSettings: boolean) => (
+    <footer className={shownNotice ? "show" : ""}>
+      <span className="notice" role="alert">{shownNotice?.text}</span>
+      {shownNotice && (
+        <button
+          tabIndex={0}
+          onClick={() => {
+            setFailure(null);
+            setDismissed(notice);
+            // The button goes away: keep the keyboard where the problem is (or at the top).
+            if (inSettings) (document.querySelector<HTMLElement>("main [aria-invalid=true]") ?? headline.current ?? title.current)?.focus();
+          }}
+        >
+          OK
+        </button>
+      )}
+    </footer>
+  );
+
+  const onboarding =
+    showOnboarding && draft && overview ? (
+      <Onboarding
+        overview={overview}
+        draft={draft}
+        mode={tourOpen ? "tour" : "firstRun"}
+        change={change}
+        onTestBlink={() => void act(api.testBlink)}
+        onPlayTourEffect={(effect) => void api.playTourEffect(effect).catch((err) => log.warn(`could not play the tour's ${effect}: ${errorMessage(err)}`))}
+        onShown={() => setTourShown(true)}
+        onOpenSettings={(viaCurtain = false) => {
+          if (viaCurtain) setRevealRun({ id: Date.now(), mode: "opening" });
+          setWelcomed(true);
+          setTourOpen(false);
+          setTourShown(false);
+          // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
+          window.requestAnimationFrame(() => headline.current?.focus());
+        }}
+        onStartBlink={() => {
+          void getCurrentWindow().close();
+        }}
+      />
+    ) : null;
+
+  if (tourOnScreen) {
     return (
       <>
-        <Onboarding
-          overview={overview}
-          draft={draft}
-          mode={tourOpen ? "tour" : "firstRun"}
-          change={change}
-          onTestBlink={() => act(api.testBlink)}
-          onPlayTourEffect={(effect) => void api.playTourEffect(effect).catch(() => {})}
-          onOpenSettings={(viaCurtain = false) => {
-            if (viaCurtain) setRevealRun({ id: Date.now(), mode: "opening" });
-            setWelcomed(true);
-            setTourOpen(false);
-            // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
-            window.requestAnimationFrame(() => headline.current?.focus());
-          }}
-          onStartBlink={() => {
-            void getCurrentWindow().close();
-          }}
-        />
-        <footer className={shownNotice ? "show" : ""}>
-          <span className="notice" role="alert">{shownNotice?.text}</span>
-          {shownNotice && (
-            <button
-              tabIndex={0}
-              onClick={() => {
-                setFailure(null);
-                setDismissed(notice);
-              }}
-            >
-              OK
-            </button>
-          )}
-        </footer>
+        {onboarding}
+        {notices(false)}
       </>
     );
   }
@@ -293,7 +340,10 @@ export function App() {
   const shown = PAGES.find((p) => p.id === page)!;
 
   return (
-    <div className="app">
+    <>
+      {/* A replayed tour, hidden over Settings until the desktop's lids have closed. */}
+      {onboarding}
+      <div className="app" inert={onboarding !== null || undefined}>
       {revealRun && <OnboardingCurtain run={revealRun} onFinished={() => setRevealRun(null)} />}
       <div className="sky" aria-hidden="true">
         <i />
@@ -342,23 +392,9 @@ export function App() {
         </main>
       </div>
 
-      <footer className={shownNotice ? "show" : ""}>
-        <span className="notice" role="alert">{shownNotice?.text}</span>
-        {shownNotice && (
-          <button
-            tabIndex={0}
-            onClick={() => {
-              setFailure(null);
-              setDismissed(notice);
-              // The button goes away: keep the keyboard where the problem is (or at the top).
-              (document.querySelector<HTMLElement>("main [aria-invalid=true]") ?? headline.current ?? title.current)?.focus();
-            }}
-          >
-            OK
-          </button>
-        )}
-      </footer>
-    </div>
+      {notices(true)}
+      </div>
+    </>
   );
 }
 

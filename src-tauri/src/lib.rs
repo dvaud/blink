@@ -91,6 +91,8 @@ pub fn run() {
             commands::resume,
             commands::test_blink,
             commands::play_tour_effect,
+            commands::tour_cue,
+            commands::set_tour_open,
             commands::surface_info,
             commands::surface_show,
             commands::surface_hide,
@@ -143,6 +145,7 @@ pub fn run() {
             let shortcuts = scheduler.settings().shortcuts.clone();
             app.manage(surfaces::Surfaces::default());
             app.manage(surfaces::Welcome::new(first_run));
+            app.manage(surfaces::Tour::default());
             app.manage(shortcuts::Registered::default());
             engine::start(&handle, scheduler, stats);
             updater::start(&handle);

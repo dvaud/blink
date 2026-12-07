@@ -174,6 +174,7 @@ fn log_state(logged: &mut Logged, status: &Status) {
             "reminders were held for two hours ({}); they play minimised until that ends",
             match outlasted {
                 Some(Hold::Call) => "the microphone is in use",
+                Some(Hold::Tour) => "the welcome tour is open",
                 _ => "a fullscreen app is in front",
             }
         );
@@ -194,6 +195,9 @@ fn log_state(logged: &mut Logged, status: &Status) {
         }
         (State::Busy, Some(Hold::Call)) => {
             log::info!("state: holding reminders, the microphone is in use");
+        }
+        (State::Busy, Some(Hold::Tour)) => {
+            log::info!("state: holding reminders, the welcome tour is open");
         }
         (State::Idle, _) => log::info!("state: away, timers stopped"),
         (State::Working, _) => log::info!("state: active"),
@@ -217,7 +221,11 @@ fn run_ticker(app: &AppHandle) {
     loop {
         std::thread::sleep(TICK);
         survive(|| {
-            let signals = sampler.sample();
+            let signals = Signals {
+                // Asked outside the engine lock: it asks the settings window whether it is shown.
+                tour: surfaces::tour_showing(app),
+                ..sampler.sample()
+            };
             let status = {
                 let mut engine = lock(app);
                 let now = now_ms();

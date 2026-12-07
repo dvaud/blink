@@ -1,5 +1,5 @@
 use blink_core::layout::{self, DESKTOP_ICON_LAYER, Display, Rect, ScreenWindow};
-use blink_core::{AppError, CommandError, ErrorCode, SettingsError};
+use blink_core::{AppError, CommandError, ErrorCode, SettingsError, TourCue};
 
 fn display(x: f64, y: f64, width: f64, height: f64, primary: bool) -> Display {
     Display {
@@ -86,6 +86,19 @@ fn errors_serialize_with_a_code_for_the_pages() {
     let json = serde_json::to_value(&invalid).unwrap();
     assert_eq!(json["code"], "invalidSettings");
     assert_eq!(json["fields"][0]["field"], "snoozeSecs");
+}
+
+/// The tour's cues travel from the overlay through the shell to the settings window as plain words.
+#[test]
+fn tour_cues_travel_as_words_both_ways() {
+    for (cue, word) in [
+        (TourCue::Started, "started"),
+        (TourCue::Closed, "closed"),
+        (TourCue::Skipped, "skipped"),
+    ] {
+        assert_eq!(serde_json::to_value(cue).unwrap(), word);
+        assert_eq!(serde_json::from_value::<TourCue>(word.into()).unwrap(), cue);
+    }
 }
 
 // ── is the app in front fullscreen? ────────────────────────────────────────────────────────────

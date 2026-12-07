@@ -1,100 +1,71 @@
-// Continuous WebGL2 aurora backdrop for onboarding Acts I-IV.
+// The tour's light: one WebGL2 canvas behind all four pages (it never resets between them).
 //
-// Act I ("blink"): a translucent silk veil sweeps downward until its bottom lip arrives at y = 0.84,
-// then hands off seamlessly (zero early pop-in) into a 60%-liquid / 40%-gas ribbon pool that slowly,
-// non-linearly creeps over 10 full seconds into Blink's diagonal BrandMark S-curve aurora (60% gas /
-// 40% liquid).
-//
-// Acts II-IV: the same diagonal logo aurora stays alive as the continuous dark cinema sky, softening
-// behind the UI, zooming smoothly during transitions, shifting subtly toward violet/pink during a
-// Long break preview, and dialing down to a crisp minimal perimeter hairline when minimal is active.
+// Page 1: a calm, low band of light along the bottom of the window, under the headline and its
+// buttons. It is there from the moment the page shows, drifts slowly and never grows: a ceiling
+// keeps every bit of it below the button group, so "Skip tour" always sits on the dark.
+// Pages 2 to 4: the same light rises into Blink's diagonal S-curve (the app icon's) as a faint sky
+// behind the page, dimmer in the minimal style, shifting toward violet and pink while the long
+// break plays on page 2. No border, rim or hairline: the tour fills the window edge to edge.
 
 import { TOKENS, rgb } from "../effects/design";
-import { clamp01, easeInOutCubic, easeOutCubic, segment } from "../effects/timeline";
+import { clamp01 } from "../effects/timeline";
 import type { OnboardingStep } from "./onboardingModel";
 
 export interface AuroraState {
   step: OnboardingStep;
   minimal: boolean;
   demoKind: "nudge" | "short" | "long";
-  /** Smooth 1.0..1.35 zoom factor during T3-A / S1-A transitions. */
-  zoom: number;
   /** 0..1 fade-out as the window dissolves into the desktop outro. */
   outroFade: number;
 }
 
-export interface AwakeningFrame {
-  /** 0..1 downward silk curtain lip progress (`y` reaches 0.84 before landing pool appears). */
-  curtainP: number;
-  /** 0..1 opacity of the falling silk curtain. */
-  curtainA: number;
-  /** 0..1 opacity of the bottom liquid/gas logo aurora (strictly 0 until curtain lip reaches y=0.84!). */
-  auroraA: number;
-  /** 0..1 organic creep from horizontal bottom ribbon (0) to diagonal BrandMark S-curve (1) over 10 seconds. */
-  shape: number;
-  /** 0.40 (60% liquid / 40% gas at landing) -> 0.60 (60% gas / 40% liquid settled). */
-  gas: number;
-  /** Soft perimeter hairline strength. */
-  edge: number;
-}
-
-export const AWAKENING_TIMING = {
-  /** Brief lead-in (ms) so desktop intro eyelids begin closing before the interior silk veil sweeps down. */
-  veilDelayMs: 320,
-  /** Falling translucent silk veil duration (ms), sweeping across 320..1670ms. */
-  veilMs: 1350,
-  /** When the horizontal pool begins appearing (strictly after falling lip reaches y=0.84). */
-  handoffStartMs: 1440,
-  handoffEndMs: 1700,
-  /** Non-linear organic creep duration from horizontal pool to diagonal logo aurora (10 full seconds!). */
-  meltStartMs: 1770,
-  meltDurationMs: 10_000,
+/** Page 1's light, steady for as long as the page shows. */
+export const FIRST_PAGE_LIGHT = {
+  /** How strong the band is. */
+  strength: 0.62,
+  /** Its look: 0 a liquid ribbon, 1 a gas; in between, soft-edged. */
+  gas: 0.42,
+  /**
+   * Nothing of it shows above this height (0 the top of the window, 1 the bottom); it fades in
+   * over `ceilingSoft` below. The hero's button group ends at about 0.65 of the window's height.
+   */
+  ceiling: 0.68,
+  ceilingSoft: 0.12,
 } as const;
 
-/**
- * Non-linear 10 s organic creep: gentle hesitant departure, warm breathy swell, and an ultra-long
- * asymptotic settle into Blink's diagonal logo S-curve. Monotonic across `0..1`.
- */
-export function organicCreep(t: number): number {
-  const x = clamp01(t);
-  const warped = 1 - Math.pow(1 - Math.pow(x, 1.45), 2.6);
-  const breathRipple = Math.sin(x * Math.PI * 2.5) * Math.sin(x * Math.PI) * 0.032;
-  return clamp01(warped + breathRipple);
+/** Pages 2 to 4: the faint sky. */
+export const SKY_LIGHT = {
+  strength: 0.46,
+  minimalStrength: 0.16,
+  gas: 0.6,
+} as const;
+
+/** What the shader draws, from the mixes the canvas eases between pages. */
+export interface AuroraLevels {
+  /** Overall strength, 0..1. */
+  strength: number;
+  /** 0 the horizontal band along the bottom, 1 the diagonal S-curve. */
+  shape: number;
+  gas: number;
+  /** Nothing above this height (it is far above the window on pages 2 to 4). */
+  ceiling: number;
 }
 
 /**
- * Pure keyframe math for the Act I awakening sequence at `elapsedMs`.
- * Under `reduced`, immediately returns the calm settled diagonal logo aurora.
+ * The light for `act` (0 on page 1, 1 on pages 2 to 4, in between while the page changes) and
+ * `minimal` (0..1). Time plays no part in it: the light drifts in the shader but never grows.
  */
-export function awakeningParams(elapsedMs: number, reduced: boolean): AwakeningFrame {
-  if (reduced) {
-    return {
-      curtainP: 1,
-      curtainA: 0,
-      auroraA: 1,
-      shape: 1,
-      gas: 0.6,
-      edge: 0.42,
-    };
-  }
-
-  const ms = Math.max(0, elapsedMs);
-  const { veilDelayMs, veilMs, handoffStartMs, handoffEndMs, meltStartMs, meltDurationMs } = AWAKENING_TIMING;
-
-  const curtainP = easeInOutCubic(segment(ms, veilDelayMs, veilDelayMs + veilMs));
-  const curtainIn = easeOutCubic(segment(ms, veilDelayMs, veilDelayMs + 340));
-  const curtainOut = 1 - easeInOutCubic(segment(ms, handoffStartMs, handoffEndMs));
-  const curtainA = curtainIn * curtainOut * 0.92;
-
-  // Strictly 0 until the falling silk lip has physically reached y = 0.84.
-  const auroraA = ms <= handoffStartMs ? 0 : easeInOutCubic(segment(ms, handoffStartMs, handoffEndMs));
-
-  const creepLin = segment(ms, meltStartMs, meltStartMs + meltDurationMs);
-  const shape = organicCreep(creepLin);
-  const gas = 0.4 + 0.2 * shape;
-  const edge = 0.4 + 0.22 * curtainA;
-
-  return { curtainP, curtainA, auroraA, shape, gas, edge };
+export function auroraLevels(act: number, minimal: number): AuroraLevels {
+  const a = clamp01(act);
+  const sky = SKY_LIGHT.strength + (SKY_LIGHT.minimalStrength - SKY_LIGHT.strength) * clamp01(minimal);
+  const mix = (x: number, y: number) => x + (y - x) * a;
+  return {
+    strength: mix(FIRST_PAGE_LIGHT.strength, sky),
+    shape: a,
+    gas: mix(FIRST_PAGE_LIGHT.gas, SKY_LIGHT.gas),
+    // From just under the buttons to well above the window.
+    ceiling: mix(FIRST_PAGE_LIGHT.ceiling, -1),
+  };
 }
 
 const VERTEX_SHADER = `#version 300 es
@@ -107,14 +78,11 @@ const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
 uniform float uT;
-uniform float uEdge;
-uniform float uHair;
-uniform float uSweep;
-uniform float uSweepA;
 uniform float uLiquid;
 uniform float uShape;
 uniform float uGas;
-uniform float uZoom;
+uniform float uCeil;
+uniform float uCeilSoft;
 uniform float uLong;
 uniform float uTide;
 uniform float uOutro;
@@ -156,7 +124,6 @@ void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   uv.y = 1.0 - uv.y;
   float asp = uRes.x / max(1.0, uRes.y);
-  vec2 p = vec2(uv.x * asp, uv.y);
   float t = uT;
 
   vec3 C = vec3(0.0);
@@ -167,70 +134,14 @@ void main() {
   vec3 body = mix(uBody, uFringe, uLong * 0.72);
   vec3 fringe = mix(uFringe, uLead, uLong * 0.45);
 
-  vec2 hs = vec2(asp * 0.5, 0.5);
-  vec2 q = (uv - 0.5) * vec2(asp, 1.0);
-  float dT = q.y + hs.y;
-  float dS = hs.x - abs(q.x);
-  float dB = hs.y - q.y;
-
-  float wave = fbm(vec2(p.x * 1.4 + t * 0.14, t * 0.16));
-  float rays = smoothstep(0.18, 0.84, fbm(vec2(p.x * 7.2 + fbm(vec2(p.x * 1.2, t * 0.08)) * 3.0, uv.y * 0.65 - t * 0.14)));
-  vec3 night = uNight * mix(0.45, 1.15, uv.y);
-  vec3 tint = mix(lead, body, smoothstep(0.0, 1.0, uv.y * 0.88 + (wave - 0.5) * 0.55));
-
-  // 1. Crisp minimal perimeter hairline (active when minimal style is chosen)
-  if (uHair > 0.001) {
-    float eH = abs(-0.007 * log(max(1e-30, exp(-dT / 0.007) + exp(-dS / 0.007) + exp(-dB / 0.007))));
-    float rim = exp(-eH / 0.0038);
-    float glow = exp(-eH / 0.014) * 0.34;
-    vec3 hc = mix(tint, vec3(1.0), rim * 0.34);
-    float ha = clamp(uHair * (rim * 0.92 + glow), 0.0, 1.0);
-    C = hc * ha + C * (1.0 - ha);
-    A = ha + A * (1.0 - ha);
-  }
-
-  // 2. Soft volumetric edge rim
-  if (uEdge > 0.001) {
-    float eRim = abs(-0.022 * log(max(1e-30, exp(-dT / 0.022) + exp(-dS / 0.022) + exp(-dB / 0.022))));
-    float e = max(0.0, -0.06 * log(max(1e-30, exp(-dT / 0.06) + exp(-dS / 0.06) + exp(-dB / 0.06))));
-    float rim = exp(-eRim / 0.006);
-    float glow = (exp(-e / 0.036) * 0.44 + exp(-e / 0.105) * 0.14) * (0.72 + 0.45 * rays);
-    vec3 ec = mix(tint, vec3(1.0), rim * 0.32);
-    float ba = clamp(uEdge * 0.22 * exp(-e / 0.075), 0.0, 1.0);
-    C = night * ba + C * (1.0 - ba);
-    A = ba + A * (1.0 - ba);
-    float ea = clamp(uEdge * (rim * 0.9 + glow), 0.0, 1.0);
-    C = ec * ea + C * (1.0 - ea);
-    A = ea + A * (1.0 - ea);
-  }
-
-  // 3. Falling translucent silk veil drifting downward until its lip reaches y = 0.84
-  if (uSweepA > 0.001) {
-    float nx = (uv.x - 0.5) * 2.0;
-    float archBow = (1.0 - nx * nx) * 0.075 * (1.0 - uSweep);
-    float drift = (fbm(vec2(uv.x * 2.8 + t * 0.22, uv.y * 1.6 - t * 0.18)) - 0.5) * 0.14;
-    float lipY = mix(-0.10, 0.84, uSweep) + archBow + drift * uSweep;
-    float bandTop = mix(-0.22, 0.52, pow(max(uSweep, 0.0001), 1.3));
-    float inBand = smoothstep(bandTop - 0.20, bandTop + 0.16, uv.y) * (1.0 - smoothstep(lipY - 0.12, lipY + 0.14, uv.y));
-    float veilNorm = (uv.y - lipY) / 0.095;
-    float softVeil = exp(-(veilNorm * veilNorm)) * (0.65 + 0.55 * rays);
-    vec3 sc = uv.x < 0.5
-      ? mix(lead, body, smoothstep(0.05, 0.52, uv.x))
-      : mix(body, fringe, smoothstep(0.46, 0.94, uv.x));
-    float sa = clamp(uSweepA * (inBand * 0.34 * (0.65 + 0.55 * rays) + softVeil * 0.48), 0.0, 1.0);
-    C = sc * sa + C * (1.0 - sa);
-    A = sa + A * (1.0 - sa);
-  }
-
-  // 4. Liquid-to-Gas Spectrum Aurora:
-  //    uShape (0 -> 1) creeps over 10 s from the horizontal pool into Blink's diagonal logo S-curve.
-  //    uGas moves from 0.40 (60% liquid / 40% gas) to 0.60 (60% gas / 40% liquid).
+  // The light: a horizontal band along the bottom (uShape 0, page 1) or Blink's diagonal S-curve
+  // (uShape 1, pages 2 to 4), more liquid or more gas (uGas).
   if (uLiquid > 0.001) {
     float g = clamp(uGas, 0.0, 1.0);
     float sh = clamp(uShape, 0.0, 1.0);
     float rise = uTide * 0.62;
 
-    vec2 suv = (uv - 0.5) / max(0.4, uZoom) + 0.5;
+    vec2 suv = uv;
     vec2 sp = vec2(suv.x * asp, suv.y);
 
     vec2 warp = vec2(
@@ -300,6 +211,11 @@ void main() {
     ac = c1 * a1 + ac * (1.0 - a1);
     aa = a1 + aa * (1.0 - a1);
 
+    // Nothing above the ceiling (page 1: below the buttons).
+    float underCeil = smoothstep(uCeil, uCeil + uCeilSoft, uv.y);
+    ac *= underCeil;
+    aa *= underCeil;
+
     C = ac + C * (1.0 - aa);
     A = aa + A * (1.0 - aa);
   }
@@ -322,14 +238,11 @@ const MAX_PIXELS = 320_000;
 interface Uniforms {
   res: WebGLUniformLocation | null;
   t: WebGLUniformLocation | null;
-  edge: WebGLUniformLocation | null;
-  hair: WebGLUniformLocation | null;
-  sweep: WebGLUniformLocation | null;
-  sweepA: WebGLUniformLocation | null;
   liquid: WebGLUniformLocation | null;
   shape: WebGLUniformLocation | null;
   gas: WebGLUniformLocation | null;
-  zoom: WebGLUniformLocation | null;
+  ceil: WebGLUniformLocation | null;
+  ceilSoft: WebGLUniformLocation | null;
   long: WebGLUniformLocation | null;
   tide: WebGLUniformLocation | null;
   outro: WebGLUniformLocation | null;
@@ -373,7 +286,6 @@ export class OnboardingAurora {
     step: "blink",
     minimal: false,
     demoKind: "nudge",
-    zoom: 1,
     outroFade: 0,
   };
 
@@ -381,7 +293,6 @@ export class OnboardingAurora {
   private actMix = 0;
   private minimalMix = 0;
   private longMix = 0;
-  private zoomCur = 1;
   private outroCur = 0;
 
   private started = false;
@@ -467,14 +378,11 @@ export class OnboardingAurora {
     this.loc = {
       res: u("uRes"),
       t: u("uT"),
-      edge: u("uEdge"),
-      hair: u("uHair"),
-      sweep: u("uSweep"),
-      sweepA: u("uSweepA"),
       liquid: u("uLiquid"),
       shape: u("uShape"),
       gas: u("uGas"),
-      zoom: u("uZoom"),
+      ceil: u("uCeil"),
+      ceilSoft: u("uCeilSoft"),
       long: u("uLong"),
       tide: u("uTide"),
       outro: u("uOutro"),
@@ -550,7 +458,6 @@ export class OnboardingAurora {
       act: inCinemaActs ? 1 : 0,
       minimal: inCinemaActs && this.state.minimal ? 1 : 0,
       long: this.state.step === "light" && this.state.demoKind === "long" ? 1 : 0,
-      zoom: Math.max(0.5, Math.min(2.0, this.state.zoom)),
       outro: clamp01(this.state.outroFade),
     };
   }
@@ -561,7 +468,6 @@ export class OnboardingAurora {
     this.actMix = target.act;
     this.minimalMix = target.minimal;
     this.longMix = target.long;
-    this.zoomCur = target.zoom;
     this.outroCur = target.outro;
   }
 
@@ -597,48 +503,29 @@ export class OnboardingAurora {
       this.actMix = approach(this.actMix, target.act, dtSec, 5.5);
       this.minimalMix = approach(this.minimalMix, target.minimal, dtSec, 6.5);
       this.longMix = approach(this.longMix, target.long, dtSec, 5.0);
-      this.zoomCur = approach(this.zoomCur, target.zoom, dtSec, 14.0);
       this.outroCur = approach(this.outroCur, target.outro, dtSec, 14.0);
     }
 
     const elapsedMs = Math.max(0, now - this.startedAt);
     const tSec = reduced ? TIME_OFFSET_SEC : TIME_OFFSET_SEC + elapsedMs / 1000;
-    const aw = awakeningParams(elapsedMs, reduced);
-
-    const mix = (a: number, b: number, k: number) => a + (b - a) * k;
-    const breath = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(tSec);
-
-    const curtainP = aw.curtainP;
-    const curtainA = aw.curtainA * (1 - this.actMix);
-    const shape = mix(aw.shape, 1, this.actMix);
-    const gas = mix(aw.gas, 0.6, this.actMix);
-    const skyAuroraA = mix(0.46, 0.16, this.minimalMix);
-    const auroraA = mix(aw.auroraA, skyAuroraA, this.actMix);
-    const act1Edge = aw.edge + (reduced ? 0 : 0.06 * breath);
-    const skyEdge = mix(0.18, 0.04, this.minimalMix);
-    const edge = mix(act1Edge, skyEdge, this.actMix);
-    const hair = this.minimalMix * 0.62;
+    const levels = auroraLevels(this.actMix, this.minimalMix);
     const tide = this.outroCur * 0.42;
 
     const [w, h] = this.resizeBuffer();
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (this.outroCur >= 0.999) return;
-    if (edge <= 0.001 && hair <= 0.001 && curtainA <= 0.001 && auroraA <= 0.001) return;
+    if (this.outroCur >= 0.999 || levels.strength <= 0.001) return;
 
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.uniform2f(loc.res, w, h);
     gl.uniform1f(loc.t, tSec);
-    gl.uniform1f(loc.edge, edge);
-    gl.uniform1f(loc.hair, hair);
-    gl.uniform1f(loc.sweep, curtainP);
-    gl.uniform1f(loc.sweepA, curtainA);
-    gl.uniform1f(loc.liquid, auroraA);
-    gl.uniform1f(loc.shape, shape);
-    gl.uniform1f(loc.gas, gas);
-    gl.uniform1f(loc.zoom, this.zoomCur);
+    gl.uniform1f(loc.liquid, levels.strength);
+    gl.uniform1f(loc.shape, levels.shape);
+    gl.uniform1f(loc.gas, levels.gas);
+    gl.uniform1f(loc.ceil, levels.ceiling);
+    gl.uniform1f(loc.ceilSoft, FIRST_PAGE_LIGHT.ceilingSoft);
     gl.uniform1f(loc.long, this.longMix);
     gl.uniform1f(loc.tide, tide);
     gl.uniform1f(loc.outro, this.outroCur);

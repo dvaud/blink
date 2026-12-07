@@ -549,6 +549,7 @@ impl Harness {
             idle_ms: self.mono - self.last_input,
             fullscreen: self.fullscreen,
             in_call: self.in_call,
+            tour: false,
         }
     }
 

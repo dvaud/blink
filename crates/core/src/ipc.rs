@@ -85,6 +85,21 @@ pub struct TourEffectPayload {
     pub platform: &'static str,
 }
 
+/// How the desktop's `intro` effect is getting on, sent to the settings window as
+/// `blink://tour-cue`: the tour's first page appears while the lids are closed over the desktop.
+/// The primary light overlay sends them (`tour_cue`); the shell sends `skipped` itself when the
+/// overlay never got the effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TourCue {
+    /// The effect's first frame is on screen; the lids close a fixed time later.
+    Started,
+    /// The lids are closed: nothing of the desktop shows until they open again.
+    Closed,
+    /// The lids will not close (no overlay, a reminder took over, reduced motion, an error).
+    Skipped,
+}
+
 /// Machine-readable reason a command failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

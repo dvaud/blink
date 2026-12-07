@@ -364,6 +364,7 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
             match status.held_by {
                 Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is in front",
                 Some(Hold::Call) => "Holding reminders: the microphone is in use",
+                Some(Hold::Tour) => "Holding reminders: the welcome tour is open",
                 Some(Hold::OffHours) | None => "Holding reminders",
             }
             .into(),

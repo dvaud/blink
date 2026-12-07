@@ -59,8 +59,13 @@ if [ "$mode" = first-run ]; then
   expect "no panic" not grep -q "panicked" "$out/stdout-1-first-launch.log" "$out/stdout-2-second-launch.log"
   expect "no errors logged" not grep -q "\]\[ERROR\]" "$out/Blink.log"
   expect "the first launch writes the settings" grep -q '"shortBreak"' "$out/settings.json"
-  expect "the first launch opens settings" grep -q '"Blink Settings"' "$out/1-first-launch.windows.txt"
-  expect "the second launch doesn't" not grep -q '"Blink Settings"' "$out/2-second-launch.windows.txt"
+  # The settings window is titled "Blink" while the welcome tour fills it, as on a first run, and
+  # "Blink Settings" otherwise. The light overlays are named "Blink" too, but have the display's size.
+  settings_window='"Blink( Settings)?": \("blink" "Blink"\) +880x660'
+  expect "the first launch opens settings" grep -Eq "$settings_window" "$out/1-first-launch.windows.txt"
+  expect "with the welcome tour, which holds the reminders" grep -q "holding reminders, the welcome tour is open" "$out/Blink.log"
+  expect "and the tour's first page is shown" grep -Eq "welcome tour (shown under the closed lids|fades in)" "$out/Blink.log"
+  expect "the second launch doesn't" not grep -Eq "$settings_window" "$out/2-second-launch.windows.txt"
   exit "$failed"
 fi
 # Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it. The minimal style

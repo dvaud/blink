@@ -40,6 +40,7 @@ fn main() {
                 idle_ms,
                 fullscreen: false,
                 in_call,
+                tour: false,
             },
         );
         for event in out.events {

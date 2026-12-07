@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   TOUR_DURATION_MS,
+  TOUR_LID,
   TOUR_OFF,
   TOUR_TARGETS,
   tourEffectFrame,
@@ -34,49 +35,64 @@ describe("tourEffectFrame — reduced motion", () => {
 
 describe("tourEffectFrame — intro", () => {
   const D = TOUR_DURATION_MS.intro;
-  const at = (p: number, platform = "macos") => tourEffectFrame("intro", p * D, platform, false);
+  const at = (ms: number, platform = "macos") => tourEffectFrame("intro", ms, platform, false);
+  const { closeMs, closedMs, openMs, cueMarginMs } = TOUR_LID;
 
-  it("uses a 2100 ms unhurried duration for the desktop intro eyelids", () => {
-    expect(TOUR_DURATION_MS.intro).toBe(2100);
-  });
-
-  it("pours the perimeter hairline around the screen over 0..0.30 and hands off cleanly", () => {
+  it("pours the hairline round the screen first, handing over to the edge rim", () => {
     const start = at(0);
     expect(start.done).toBe(false);
     expect(start.u.hair).toBe(1);
     expect(start.u.spent).toBe(1);
     expect(start.u.close).toBe(0);
-    expect(start.u.aperture).toBe(0);
+    expect(start.u.seal).toBe(0);
 
-    const midPour = at(0.15);
-    expect(midPour.u.spent).toBeLessThan(0.5);
-    expect(midPour.u.spent).toBeGreaterThan(0);
-
-    const poured = at(0.3);
-    expect(poured.u.spent).toBeCloseTo(0);
-    expect(poured.u.hair).toBeCloseTo(1);
-    expect(poured.u.edge).toBeCloseTo(0.85);
-
-    expect(at(0.45).u.hair).toBe(0);
+    expect(at(300).u.spent).toBeGreaterThan(0);
+    expect(at(300).u.spent).toBeLessThan(0.5);
+    expect(at(600).u.spent).toBeCloseTo(0);
+    expect(at(600).u.edge).toBeCloseTo(0.85);
+    expect(at(900).u.hair).toBe(0);
   });
 
-  it("closes the curved almond silk eyelids softly over 0.14..0.52", () => {
-    expect(at(0.13).u.close).toBe(0);
-    const mid = at(0.33);
-    expect(mid.u.close).toBeCloseTo(0.5, 2);
-    expect(mid.u.aperture).toBe(0);
-
-    const closed = at(0.52);
-    expect(closed.u.close).toBeCloseTo(1);
-    expect(closed.u.aperture).toBe(0);
-    expect(closed.u.deep).toBeCloseTo(0.88);
+  it("closes the lids from closeMs to closedMs", () => {
+    expect(at(closeMs).u.close).toBe(0);
+    expect(at((closeMs + closedMs) / 2).u.close).toBeCloseTo(0.5, 2);
+    expect(at(closedMs).u.close).toBe(1);
+    // Not yet opaque while the lids are still well apart: the desktop shows between them.
+    expect(at((closeMs + closedMs) / 2).u.seal).toBe(0);
   });
 
-  it("parts the almond portal open over 0.54..1.0 and finishes at duration", () => {
-    expect(at(0.54).u.aperture).toBe(0);
-    expect(at(0.77).u.aperture).toBeCloseTo(0.5, 2);
-    expect(at(0.99).u.aperture).toBeGreaterThan(0.98);
-    expect(at(0.99).u.edge).toBeLessThan(0.06);
+  it("is opaque from the moment the lids meet until they part, seam included", () => {
+    for (let ms = closedMs; ms <= openMs; ms += 10) {
+      const { u } = at(ms);
+      expect(u.close, `at ${ms} ms`).toBe(1);
+      expect(u.aperture, `at ${ms} ms`).toBe(0);
+      expect(u.deep, `at ${ms} ms`).toBe(1);
+      expect(u.seal, `at ${ms} ms`).toBe(1);
+    }
+  });
+
+  it("holds the closed lids long enough to hide the swap", () => {
+    expect(openMs - closedMs).toBeGreaterThanOrEqual(300);
+  });
+
+  it("puts the swap inside the hold: the cue at closedMs, the latest one still before the lids part", () => {
+    // The overlay sends `closed` at closedMs, and no later than openMs - cueMarginMs.
+    expect(closedMs).toBeGreaterThan(closeMs);
+    expect(at(closedMs).u.seal).toBe(1);
+    const latest = openMs - cueMarginMs;
+    expect(latest).toBeGreaterThan(closedMs);
+    expect(at(latest).u.seal).toBe(1);
+    // What is left of the hold after the latest cue is the settings window's time to swap.
+    expect(cueMarginMs).toBeGreaterThanOrEqual(100);
+  });
+
+  it("parts the lids after the hold and finishes at its duration", () => {
+    expect(at(openMs + 75).u.seal).toBeGreaterThan(0);
+    expect(at(openMs + 75).u.seal).toBeLessThan(1);
+    expect(at(openMs + 150).u.seal).toBe(0);
+    expect(at((openMs + D) / 2).u.aperture).toBeCloseTo(0.5, 2);
+    expect(at(D - 20).u.aperture).toBeGreaterThan(0.98);
+    expect(at(D - 20).u.edge).toBeLessThan(0.06);
 
     const end = tourEffectFrame("intro", D, "macos", false);
     expect(end.done).toBe(true);
@@ -193,6 +209,7 @@ describe("tourEffectFrame — outro", () => {
       expect(u.close).toBe(0);
       expect(u.aperture).toBe(0);
       expect(u.deep).toBe(0);
+      expect(u.seal).toBe(0);
     }
   });
 });

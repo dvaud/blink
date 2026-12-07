@@ -1,10 +1,10 @@
 //! Blink's core: everything that decides *when* to remind the user, with no UI or OS code.
 //!
 //! The app shell feeds the [`Scheduler`] a clock reading, the offset of local time from it (for
-//! the user's [`WorkHours`]) and the latest [`Signals`] (idle time, fullscreen, call) on every
-//! tick, and turns the [`Event`]s it returns into windows, tray updates and stats. Time is plain
-//! milliseconds supplied by the caller, so tests can drive the scheduler through hours of
-//! simulated use instantly.
+//! the user's [`WorkHours`]) and the latest [`Signals`] (idle time, fullscreen, call, the welcome
+//! tour) on every tick, and turns the [`Event`]s it returns into windows, tray updates and stats.
+//! Time is plain milliseconds supplied by the caller, so tests can drive the scheduler through
+//! hours of simulated use instantly.
 //!
 //! The types the frontend sees are defined here too ([`ipc`], [`layout`]), so their TypeScript
 //! and JSON Schema mirrors are generated from one place (see [`generated_files`]).
@@ -18,7 +18,9 @@ pub mod shortcuts;
 pub mod stats;
 
 pub use hours::{HoursStart, LocalMillis, Weekday, WorkHours};
-pub use ipc::{AppError, ErrorCode, Overview, TourEffect, TourEffectPayload, UpdateStatus};
+pub use ipc::{
+    AppError, ErrorCode, Overview, TourCue, TourEffect, TourEffectPayload, UpdateStatus,
+};
 pub use layout::{Display, Rect, SurfaceInfo};
 pub use scheduler::{
     Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, IN_USE_AFTER_INPUT_MS,
@@ -88,6 +90,7 @@ pub fn typescript() -> String {
         Rect::decl(&cfg),
         TourEffect::decl(&cfg),
         TourEffectPayload::decl(&cfg),
+        TourCue::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from the Rust types in crates/core by \

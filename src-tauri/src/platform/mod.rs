@@ -45,6 +45,8 @@ impl Sampler {
             idle_ms: imp::idle_ms(),
             fullscreen: self.fullscreen,
             in_call: self.in_call,
+            // The welcome tour is the settings window's word, not the OS's: the ticker adds it.
+            tour: false,
         }
     }
 }

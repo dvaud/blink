@@ -1,13 +1,14 @@
-// The onboarding's small screen: a desktop on which a reminder plays in a loop, as it will on the
-// real one. The light is the reminders' own material, the moments come from their own frame
-// functions (previewModel.ts), and the text is laid out like the break screen and the warning
-// pill, in the same unit (`--u`, 1% of the screen's width): see `.ob-screen` in onboarding.css.
+// The onboarding's small screen: a desktop on which the reminders play one after another, as they
+// will on the real one. The light is the reminders' own material, the moments come from their own
+// frame functions (previewModel.ts), and the text is laid out like the break screen and the
+// warning pill, in the same unit (`--u`, 1% of the screen's width): see `.ob-screen` in
+// onboarding.css.
 
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ROLES, cssVariables } from "../effects/design";
 import { MaterialLayer, prefersReducedMotion } from "../effects/materialLayer";
 import { TIPS } from "../lib/tips";
-import { previewAt, previewLoopMs, type PreviewKind, type PreviewStyle } from "./previewModel";
+import { previewAt, sequenceAt, type PreviewKind, type PreviewStyle } from "./previewModel";
 
 const NAMES: Record<PreviewKind, string> = { nudge: "Blink nudge", short: "Eye break", long: "Long break" };
 
@@ -15,12 +16,20 @@ const NAMES: Record<PreviewKind, string> = { nudge: "Blink nudge", short: "Eye b
 const STILL_REDRAW_MS = 250;
 
 export function ReminderPreview(props: {
-  kind: PreviewKind;
+  /**
+   * The reminder to play from its start; the others follow it in turn. A new `start` (another
+   * reminder, or the same one again) starts over. With reduced motion: the one still picture shown.
+   */
+  start: { kind: PreviewKind; at: number };
   style: PreviewStyle;
-  /** How long the break shown lasts, from the settings: where its countdown starts. */
-  lengthMs: number;
+  /** How long the breaks last, from the settings: where their countdowns start. */
+  shortMs: number;
+  longMs: number;
+  /** Told which reminder is playing whenever another one starts. */
+  onPlaying?: (kind: PreviewKind) => void;
 }) {
-  const { kind, style, lengthMs } = props;
+  const { start, style, shortMs, longMs, onPlaying } = props;
+  const [kind, setKind] = useState<PreviewKind>(start.kind);
   const breakKind = kind === "long" ? "long" : "short";
   const screen = useRef<HTMLDivElement>(null);
   const lightHost = useRef<HTMLDivElement>(null);
@@ -32,6 +41,8 @@ export function ReminderPreview(props: {
   const count = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLElement>(null);
   const cue = useRef<HTMLDivElement>(null);
+  const playing = useRef(onPlaying);
+  playing.current = onPlaying;
 
   // The design unit, as on a real screen: 1% of this one's width.
   useLayoutEffect(() => {
@@ -66,11 +77,11 @@ export function ReminderPreview(props: {
     const el = screen.current;
     const light = layer.current;
     if (!el || !light) return;
-    const roles = ROLES[breakKind];
     const reduced = prefersReducedMotion();
-    const loop = previewLoopMs(kind, style, lengthMs);
+    const lengths = { short: shortMs, long: longMs };
     const began = performance.now();
     let pass = -1;
+    let shown: PreviewKind | null = null;
     let webgl = false;
     let frameRequest = 0;
 
@@ -79,17 +90,23 @@ export function ReminderPreview(props: {
     };
 
     const draw = (now: number) => {
-      const elapsed = Math.max(0, now - began);
+      // With reduced motion nothing advances by itself: the still picture of the reminder picked.
+      const place = reduced ? { kind: start.kind, ms: 0, pass: 0 } : sequenceAt(start.kind, style, now - began, lengths);
       // Each pass starts like a reminder does in the app: with a clear canvas, and a new one if
       // the GPU context was lost meanwhile.
-      if (Math.floor(elapsed / loop) !== pass) {
-        pass = Math.floor(elapsed / loop);
-        webgl = light.prepare(roles);
+      if (place.pass !== pass) {
+        pass = place.pass;
+        webgl = light.prepare(ROLES[place.kind === "long" ? "long" : "short"]);
       }
-      const ms = elapsed - pass * loop;
-      const moment = previewAt(kind, style, ms, lengthMs, reduced);
+      if (place.kind !== shown) {
+        shown = place.kind;
+        setKind(place.kind);
+        playing.current?.(place.kind);
+      }
+      const lengthMs = place.kind === "nudge" ? 0 : lengths[place.kind];
+      const moment = previewAt(place.kind, style, place.ms, lengthMs, reduced);
       const { u, fade } = moment.frame;
-      const drawn = webgl && light.render(moment.frame, ms);
+      const drawn = webgl && light.render(moment.frame, place.ms);
       // Without WebGL2: the plain glows and night sky the real windows fall back to.
       el.classList.toggle("no-webgl", !drawn);
       el.style.setProperty("--glow", String(Math.max(u.edge, u.leak) * fade));
@@ -119,21 +136,21 @@ export function ReminderPreview(props: {
       draw(now);
       frameRequest = window.requestAnimationFrame(step);
     };
-    const start = () => {
+    const resume = () => {
       window.cancelAnimationFrame(frameRequest);
       if (!reduced) frameRequest = window.requestAnimationFrame(step);
     };
 
     draw(began);
-    start();
+    resume();
     const still = reduced ? window.setInterval(() => !document.hidden && draw(performance.now()), STILL_REDRAW_MS) : 0;
-    document.addEventListener("visibilitychange", start);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       window.cancelAnimationFrame(frameRequest);
       window.clearInterval(still);
-      document.removeEventListener("visibilitychange", start);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [kind, breakKind, style, lengthMs]);
+  }, [start, style, shortMs, longMs]);
 
   return (
     <div className="ob-stage-frame">

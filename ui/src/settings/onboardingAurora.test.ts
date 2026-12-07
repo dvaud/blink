@@ -1,107 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { AWAKENING_TIMING, awakeningParams, organicCreep } from "./onboardingAurora";
+import { FIRST_PAGE_LIGHT, SKY_LIGHT, auroraLevels } from "./onboardingAurora";
 
-describe("organicCreep", () => {
-  it("starts at 0, ends at 1, and clamps out-of-range inputs", () => {
-    expect(organicCreep(-0.5)).toBe(0);
-    expect(organicCreep(0)).toBe(0);
-    expect(organicCreep(1)).toBe(1);
-    expect(organicCreep(1.5)).toBe(1);
+describe("auroraLevels", () => {
+  it("gives page 1 a steady, low band: the horizontal shape, under the buttons", () => {
+    const page1 = auroraLevels(0, 0);
+    expect(page1.shape).toBe(0);
+    expect(page1.strength).toBe(FIRST_PAGE_LIGHT.strength);
+    expect(page1.gas).toBe(FIRST_PAGE_LIGHT.gas);
+    // Nothing above the ceiling, which lies below the hero's button group (it ends at about 0.65).
+    expect(page1.ceiling).toBeGreaterThanOrEqual(0.66);
   });
 
-  it("is monotonically non-decreasing across 0..1", () => {
-    let prev = 0;
-    for (let i = 1; i <= 1000; i++) {
-      const next = organicCreep(i / 1000);
-      expect(next).toBeGreaterThanOrEqual(prev);
-      expect(next).toBeLessThanOrEqual(1);
-      prev = next;
-    }
+  it("does not depend on time: the light drifts, it never grows", () => {
+    // Its only inputs are the page and the style; nothing in it counts time.
+    expect(auroraLevels.length).toBe(2);
+    expect(auroraLevels(0, 0)).toEqual(auroraLevels(0, 0));
   });
 
-  it("is non-linear with a slow hesitant start and warm organic swell", () => {
-    // Hesitant departure near t = 0
-    expect(organicCreep(0.05)).toBeLessThan(0.05);
-    // Swells ahead of linear through the middle
-    expect(organicCreep(0.5)).toBeGreaterThan(0.6);
-    // Ultra-long soft landing near the top
-    expect(organicCreep(0.8)).toBeGreaterThan(0.95);
-  });
-});
-
-describe("awakeningParams", () => {
-  it("waits for the brief intro lead-in before sweeping the silk veil downward", () => {
-    for (const ms of [0, 150, AWAKENING_TIMING.veilDelayMs]) {
-      const frame = awakeningParams(ms, false);
-      expect(frame.curtainP, `at ${ms}ms`).toBe(0);
-      expect(frame.curtainA, `at ${ms}ms`).toBe(0);
-      expect(frame.auroraA, `at ${ms}ms`).toBe(0);
-    }
+  it("keeps page 1 calm: weaker than a full band, and no brighter in the minimal style", () => {
+    expect(FIRST_PAGE_LIGHT.strength).toBeLessThan(0.75);
+    expect(auroraLevels(0, 1)).toEqual(auroraLevels(0, 0));
   });
 
-  it("keeps auroraA strictly 0 while the silk curtain falls (no early double-band pop-in)", () => {
-    for (const ms of [0, 320, 600, 1100, AWAKENING_TIMING.handoffStartMs]) {
-      const frame = awakeningParams(ms, false);
-      expect(frame.auroraA, `at ${ms}ms`).toBe(0);
-    }
-    // Falling silk curtain is active mid-sweep and reaches near bottom lip right at handoff
-    const mid = awakeningParams(AWAKENING_TIMING.veilDelayMs + 650, false);
-    expect(mid.curtainA).toBeGreaterThan(0.8);
-    expect(mid.curtainP).toBeGreaterThan(0.3);
-    expect(mid.curtainP).toBeLessThan(0.7);
-
-    const handoffStart = awakeningParams(AWAKENING_TIMING.handoffStartMs, false);
-    expect(handoffStart.curtainP).toBeGreaterThan(0.95);
-    expect(handoffStart.auroraA).toBe(0);
+  it("rises into the faint diagonal sky on pages 2 to 4, with no ceiling", () => {
+    const sky = auroraLevels(1, 0);
+    expect(sky.shape).toBe(1);
+    expect(sky.strength).toBe(SKY_LIGHT.strength);
+    expect(sky.gas).toBe(SKY_LIGHT.gas);
+    expect(sky.ceiling + FIRST_PAGE_LIGHT.ceilingSoft).toBeLessThan(0);
+    expect(auroraLevels(1, 1).strength).toBeCloseTo(SKY_LIGHT.minimalStrength);
   });
 
-  it("hands off seamlessly from falling veil to horizontal 60%-liquid pool during 1440..1700ms", () => {
-    const midHandoff = awakeningParams(
-      (AWAKENING_TIMING.handoffStartMs + AWAKENING_TIMING.handoffEndMs) / 2,
-      false,
-    );
-    expect(midHandoff.curtainA).toBeGreaterThan(0.2);
-    expect(midHandoff.auroraA).toBeCloseTo(0.5, 2);
-    expect(midHandoff.shape).toBe(0);
-    expect(midHandoff.gas).toBeCloseTo(0.4, 5);
-
-    const landed = awakeningParams(AWAKENING_TIMING.handoffEndMs, false);
-    expect(landed.curtainA).toBe(0);
-    expect(landed.auroraA).toBe(1);
-    expect(landed.shape).toBe(0);
-    expect(landed.gas).toBeCloseTo(0.4, 5);
-  });
-
-  it("creeps organically over 10 full seconds from shape 0 -> 1 and gas 0.40 -> 0.60", () => {
-    expect(AWAKENING_TIMING.meltDurationMs).toBe(10_000);
-
-    const beforeMelt = awakeningParams(AWAKENING_TIMING.meltStartMs, false);
-    expect(beforeMelt.shape).toBe(0);
-    expect(beforeMelt.gas).toBeCloseTo(0.4, 5);
-
-    const midMelt = awakeningParams(AWAKENING_TIMING.meltStartMs + 5000, false);
-    expect(midMelt.shape).toBeCloseTo(organicCreep(0.5), 5);
-    expect(midMelt.gas).toBeGreaterThan(0.5);
-    expect(midMelt.gas).toBeLessThan(0.6);
-
-    const settled = awakeningParams(AWAKENING_TIMING.meltStartMs + AWAKENING_TIMING.meltDurationMs, false);
-    expect(settled.curtainA).toBe(0);
-    expect(settled.auroraA).toBe(1);
-    expect(settled.shape).toBe(1);
-    expect(settled.gas).toBeCloseTo(0.6, 5);
-
-    const later = awakeningParams(AWAKENING_TIMING.meltStartMs + AWAKENING_TIMING.meltDurationMs + 5000, false);
-    expect(later.shape).toBe(1);
-    expect(later.gas).toBeCloseTo(0.6, 5);
-  });
-
-  it("immediately returns the settled diagonal logo aurora under reduced motion", () => {
-    for (const ms of [0, 500, 1200, 5000, 20_000]) {
-      const frame = awakeningParams(ms, true);
-      expect(frame.curtainA).toBe(0);
-      expect(frame.auroraA).toBe(1);
-      expect(frame.shape).toBe(1);
-      expect(frame.gas).toBeCloseTo(0.6, 5);
+  it("moves between the two smoothly while the page changes", () => {
+    let last = auroraLevels(0, 0);
+    for (let i = 1; i <= 20; i++) {
+      const next = auroraLevels(i / 20, 0);
+      expect(next.shape).toBeGreaterThan(last.shape);
+      expect(next.ceiling).toBeLessThan(last.ceiling);
+      last = next;
     }
   });
 });
