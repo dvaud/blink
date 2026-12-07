@@ -101,9 +101,9 @@ snap() {
 at 4 && "$app" > "$out/second-launch.log" 2>&1
 second=$?
 at 8 && snap 1-settings
-# Further down the settings window: the reminders with "Remind on fullscreen", and at its end
-# the "Advanced" section, open only when something in it is on.
-at 9 && xdotool key Next
+# Two more pages of the settings window, by keyboard: the sidebar's first page takes the keyboard
+# with Tab, Arrow Down steps to the reminders (with "Remind on fullscreen"), End to "Advanced".
+at 9 && xdotool key Tab key Down
 at 10 && snap 1b-settings-reminders
 xdotool key End
 at 12 && snap 1c-settings-end

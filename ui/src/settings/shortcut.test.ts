@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAccelerator, keyName, recordKey, speakAccelerator, type KeyPress } from "./shortcut";
+import { acceleratorKeys, formatAccelerator, keyName, recordKey, speakAccelerator, type KeyPress } from "./shortcut";
 
 const press = (code: string, mods: Partial<KeyPress> = {}, key = code): KeyPress => ({
   code,
@@ -74,6 +74,18 @@ describe("formatAccelerator", () => {
     expect(formatAccelerator("Super+Period", "windows")).toBe("Win+.");
     expect(formatAccelerator("CmdOrCtrl+Shift", "linux")).toBe("Ctrl+Shift");
     expect(formatAccelerator("", "windows")).toBe("");
+  });
+});
+
+describe("acceleratorKeys", () => {
+  it("gives one key cap per key, in the order the system shows them", () => {
+    expect(acceleratorKeys("CmdOrCtrl+Alt+Shift+B", "macos")).toEqual(["⌥", "⇧", "⌘", "B"]);
+    expect(acceleratorKeys("CmdOrCtrl+Alt+Shift+B", "windows")).toEqual(["Ctrl", "Alt", "Shift", "B"]);
+    expect(acceleratorKeys("Super+Period", "windows")).toEqual(["Win", "."]);
+    // Modifiers still held while a shortcut is being recorded.
+    expect(acceleratorKeys("CmdOrCtrl+Shift", "macos")).toEqual(["⇧", "⌘"]);
+    expect(acceleratorKeys("F9", "macos")).toEqual(["F9"]);
+    expect(acceleratorKeys("", "macos")).toEqual([]);
   });
 });
 

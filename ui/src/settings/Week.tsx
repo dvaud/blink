@@ -64,23 +64,25 @@ export function Week({ history, firstDay }: { history: HistoryDay[]; firstDay: s
 
   if (totals.activeMs < 60_000 && weeksBack === 0 && !canGoBack) {
     return (
-      <section className="card week" aria-labelledby="week-title">
+      <section className="group week" aria-labelledby="week-title">
         {header}
-        <p className="empty">Your screen time and breaks show here, day by day, once you've used Blink for a while.</p>
+        <p className="rows empty">Your screen time and breaks show here, day by day, once you've used Blink for a while.</p>
       </section>
     );
   }
 
   return (
-    <section className="card week" aria-labelledby="week-title">
+    <section className="group week" aria-labelledby="week-title">
       {header}
-      <div className="tiles">
+      <div className="rows tiles">
         <Tile label="Screen time" value={formatSpan(totals.activeMs)} />
         <Tile label="Breaks taken" value={String(totals.breaksCompleted)} notes={[`${totals.breaksWorkedThrough} worked through`, `${totals.breaksSkipped} skipped`]} />
         <Tile label="Blink nudges" value={String(totals.blinkNudges)} />
       </div>
 
-      <WeekChart days={days} today={today} shown={shown} top={top} setPicked={setPicked} />
+      <div className="rows plot-panel">
+        <WeekChart days={days} today={today} shown={shown} top={top} setPicked={setPicked} />
+      </div>
     </section>
   );
 }

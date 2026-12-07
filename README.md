@@ -110,14 +110,19 @@ This is the MVP: every core function works, with a basic but animated UI to test
 - **Updates**: installed copies check for a new release a minute after start and every 6 hours, download it in
   the background and verify its signature. It installs when you choose **Restart to update** (tray or settings),
   never by itself in the middle of your work. Can be switched off.
-- **Settings window**: intervals and durations, reminders over fullscreen apps, warning and snooze length, the
-  end-of-break chime, smart pause options, work hours, shortcuts, launch at login, the menu bar or tray icon, the menu bar timer (macOS), updates.
+- **Settings window**: a sidebar of pages and the page chosen. *Overview* shows what Blink is doing, the
+  things to try and the last 7 days; *Reminders*, *Breaks*, *Work hours* and *Smart pause* hold intervals and
+  durations, reminders over fullscreen apps, warning and snooze length, the end-of-break chime and the smart
+  pause options; *Shortcuts* and *General* hold the shortcuts, launch at login, the menu bar or tray icon, the
+  menu bar timer (macOS) and updates. The sidebar marks a page that needs a look (an update that is ready, a
+  shortcut another app has), and a narrow window keeps only its icons. Behind it a faint aurora drifts very
+  slowly (it stands still with "Reduce motion", and is off with "Increase contrast").
   Changes apply as they are made, as in macOS's own settings: a switch or a choice at once, a number when
   it is entered (Return, Tab or clicking elsewhere); a value the app can't accept is put back and the
-  reason shown. Under **Advanced** (closed until you open it, or until one of them is on): *Always
+  reason shown. On the last page, **Advanced** (marked "On" in the sidebar while one of them is on): *Always
   minimised* (every reminder in its minimal form, in any app), *Strict mode* (no skip, snooze or pause
   during a break) and the live detection values (idle seconds, fullscreen, microphone), to see what smart
-  pause sees. It also shows the last 7 days: screen time per day, breaks taken and skipped, blink nudges.
+  pause sees. The last 7 days on the overview: screen time per day, breaks taken and skipped, blink nudges.
   A break that ran its length counts as taken if the keyboard and mouse were left alone for at least half of
   it (each input counts as 2 s of use, so one touch doesn't tip it; being away or asleep counts as
   resting), and as *worked through* otherwise; either way the timers reset as usual. The arrows beside the

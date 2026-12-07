@@ -116,6 +116,55 @@ function overview(patch = {}) {
   };
 }
 
+/** Opens a page from the sidebar, then does `act` there (if given). */
+function on(pageId, act) {
+  return async (page) => {
+    await page.locator(`.sidebar [data-page="${pageId}"]`).click();
+    await page.waitForTimeout(150);
+    return act ? act(page) : [];
+  };
+}
+
+/**
+ * The sidebar: the arrow keys, Home and End step through the pages and take the keyboard along;
+ * the page shown is the current one and names the main region.
+ */
+async function sidebarKeys(page) {
+  const failures = [];
+  const title = () => page.locator("#page-title").textContent();
+  const current = () => page.locator(".sidebar [aria-current=page]").textContent();
+  await page.locator('.sidebar [data-page="overview"]').focus();
+  await page.keyboard.press("ArrowDown");
+  if ((await title()) !== "Reminders" || (await current()) !== "Reminders") failures.push(`Arrow Down from Overview shows "${await title()}"`);
+  if (!(await page.locator('.sidebar [data-page="reminders"]').evaluate((el) => el === document.activeElement))) failures.push("the keyboard didn't follow to Reminders");
+  await page.keyboard.press("End");
+  if ((await title()) !== "Advanced") failures.push(`End shows "${await title()}"`);
+  await page.keyboard.press("ArrowDown");
+  if ((await title()) !== "Advanced") failures.push("Arrow Down went past the last page");
+  await page.keyboard.press("Home");
+  if ((await title()) !== "Overview") failures.push(`Home shows "${await title()}"`);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  if ((await page.getByRole("main").getAttribute("aria-labelledby")) !== "page-title" || (await title()) !== "Breaks") failures.push("the main region isn't named by the page shown");
+  return failures;
+}
+
+/** A note about held reminders links to the page where that is decided. */
+async function followNote(page) {
+  await page.locator(".status .note").getByRole("button", { name: "Open Reminders" }).click();
+  await page.waitForTimeout(150);
+  const group = page.getByRole("group", { name: "Remind on fullscreen" });
+  return (await group.count()) === 1 ? [] : ["the note's link didn't open the page with “Remind on fullscreen”"];
+}
+
+/** The sidebar marks the pages that need a look: an update that is ready, a shortcut another app has. */
+function badge(pageId, text) {
+  return async (page) => {
+    const found = await page.locator(`.sidebar [data-page="${pageId}"] .badge`).textContent().catch(() => null);
+    return found === text ? [] : [`the sidebar's ${pageId} badge says ${JSON.stringify(found)}, not "${text}"`];
+  };
+}
+
 /**
  * Enters 0 as the eye break interval (rejected) and at once turns eye breaks off (same row): the
  * switch must apply without the rejected value. Then the mistake is made again, reported, put
@@ -229,7 +278,7 @@ async function zoomIn(page) {
   const size = calls.find((c) => c.cmd === "plugin:window|set_size");
   if (zoom?.args.value !== 1.1) failures.push(`page zoom ${JSON.stringify(zoom?.args)}`);
   const json = JSON.stringify(size?.args.value);
-  if (!json?.includes("660") || !json.includes("858")) failures.push(`window size ${json}`);
+  if (!json?.includes("968") || !json.includes("726")) failures.push(`window size ${json}`);
   if ((await page.locator(".zoom-badge").textContent()) !== "110%") failures.push("no zoom badge");
   return failures;
 }
@@ -287,7 +336,7 @@ async function hoursOn(page) {
   const headline = await page.locator(".status .headline").textContent();
   if (!/^Back Mon \d/.test(headline ?? "")) failures.push(`the headline outside the hours is "${headline}"`);
   if (!(await page.locator(".status .note").textContent())?.includes("work hours")) failures.push("the status card doesn't say why reminders don't come");
-  if ((await page.locator("header .pill").textContent()) !== "Outside your hours") failures.push("the pill doesn't say outside the hours");
+  if ((await page.locator(".brand .state").textContent()) !== "Outside your hours") failures.push("the sidebar doesn't say outside the hours");
   return failures;
 }
 
@@ -426,62 +475,80 @@ const offHours = { state: "offHours", heldBy: "offHours", nextBreak: null, nextB
 const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled: true } };
 const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
 
+/** The pages after the overview, as the sidebar lists them. */
+const PAGES = ["reminders", "breaks", "hours", "smartPause", "shortcuts", "general", "advanced"];
+const NARROW = { width: 420, height: 900 };
+
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
-  ["chime-picked", overview(), settings, undefined, chooseChime],
+  ...PAGES.map((id) => [`page-${id}`, overview(), settings, undefined, on(id)]),
+  ...PAGES.map((id) => [`light-page-${id}`, overview(), settings, undefined, on(id), "light"]),
+  ["sidebar-keys", overview(), settings, undefined, sidebarKeys],
+  ["chime-picked", overview(), settings, undefined, on("breaks", chooseChime)],
   ["first-run", overview({ busy: false, welcome: true }), settings],
   ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
   ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],
   ["onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready")],
   ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows" }), settings, undefined, onboardingStep("ready")],
-  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, { width: 420, height: 900 }, onboardingStep("light")],
+  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light")],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
+  ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
   ["strict-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: true, minimal: false } } }), { ...settings, strictMode: true }, undefined, strictBreak],
   ["on-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: false, minimal: false } } }), settings],
-  ["update-ready", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), settings],
-  ["shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings],
-  ["advanced-in-use", overview(), { ...settings, strictMode: true, style: "minimal" }],
-  ["narrow", overview(), settings, { width: 420, height: 900 }],
+  ["update-ready", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), settings, undefined, on("general", badge("general", "Update"))],
+  ["shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings, undefined, on("shortcuts", badge("shortcuts", "1"))],
+  ["advanced-in-use", overview(), { ...settings, strictMode: true, style: "minimal" }, undefined, on("advanced", badge("advanced", "On"))],
+  ["minimal-overview", overview(), { ...settings, style: "minimal" }],
+  ["narrow", overview(), settings, NARROW],
+  ...PAGES.map((id) => [`narrow-page-${id}`, overview({ update: { state: "ready", version: "0.2.0", notes: null } }), { ...settings, strictMode: true }, NARROW, on(id)]),
   ["earlier-week", overview(), settings, undefined, earlierWeeks],
-  ["windows", overview({ platform: "windows" }), settings],
-  ["invalid-save", overview(), settings, undefined, rejectThenSwitch],
-  ["shortcut-recorded", overview(), settings, undefined, recordShortcut],
+  ["windows-shortcuts", overview({ platform: "windows" }), settings, undefined, on("shortcuts")],
+  ["windows-general", overview({ platform: "windows" }), settings, undefined, on("general")],
+  ["invalid-save", overview(), settings, undefined, on("reminders", rejectThenSwitch)],
+  ["shortcut-recorded", overview(), settings, undefined, on("shortcuts", recordShortcut)],
   ["zoomed", overview(), settings, undefined, zoomIn],
-  ["closed-while-typing", overview(), settings, undefined, negativeThenClose],
+  ["closed-while-typing", overview(), settings, undefined, on("breaks", negativeThenClose)],
   ["light", overview(), settings, undefined, undefined, "light"],
   ["light-paused", overview({ status: { state: "paused", pausedUntil: null, nextBreak: null, nextBlinkInMs: null } }), settings, undefined, undefined, "light"],
   ["light-held", overview({ status: { state: "busy", heldBy: "call", nextBreak: null }, signals: { inCall: true } }), settings, undefined, undefined, "light"],
-  ["light-on-break", overview({ status: { state: "onBreak", nextBreak: null, nextBlinkInMs: null, current: { phase: "break", kind: "long", startedAt: Date.now() - 5_000, endsAt: Date.now() + 295_000, strict: false, minimal: false } } }), { ...settings, blink: { ...settings.blink, enabled: false }, smartPause: { ...settings.smartPause, idleEnabled: false } }, undefined, undefined, "light"],
-  ["light-advanced", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), { ...settings, strictMode: true }, undefined, undefined, "light"],
+  ["light-on-break", overview({ status: { state: "onBreak", nextBreak: null, nextBlinkInMs: null, current: { phase: "break", kind: "long", startedAt: Date.now() - 5_000, endsAt: Date.now() + 295_000, strict: false, minimal: false } } }), settings, undefined, undefined, "light"],
+  ["light-reminders-off", overview(), { ...settings, blink: { ...settings.blink, enabled: false }, smartPause: { ...settings.smartPause, idleEnabled: false } }, undefined, on("reminders"), "light"],
+  ["light-advanced", overview({ update: { state: "ready", version: "0.2.0", notes: null }, signals: { inCall: true } }), { ...settings, strictMode: true }, undefined, on("advanced"), "light"],
+  ["light-update-ready", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), settings, undefined, on("general"), "light"],
+  ["light-shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings, undefined, on("shortcuts"), "light"],
   ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, undefined, "light"],
   ["light-onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo), "light"],
   ["light-onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm"), "light"],
   ["light-onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready"), "light"],
-  ["light-invalid-save", overview(), settings, undefined, rejectThenSwitch, "light"],
+  ["light-invalid-save", overview(), settings, undefined, on("reminders", rejectThenSwitch), "light"],
   ["light-earlier-week", overview(), settings, undefined, earlierWeeks, "light"],
   // Work hours: off is the default (above); on and outside them, across midnight, refused.
   ["hours-on", overview({ status: offHours }), hoursSettings, undefined, hoursOn],
-  ["hours-night-narrow", overview({ status: { ...offHours, hoursBegin: { day: "sun", minute: 1320, inDays: 0 } } }), nightSettings, { width: 420, height: 900 }],
-  ["hours-invalid", overview(), settings, undefined, refuseHours],
+  ["hours-night-narrow", overview({ status: { ...offHours, hoursBegin: { day: "sun", minute: 1320, inDays: 0 } } }), nightSettings, NARROW, on("hours")],
+  ["hours-invalid", overview(), settings, undefined, on("hours", refuseHours)],
   ["light-hours-on", overview({ status: offHours }), hoursSettings, undefined, hoursOn, "light"],
-  ["light-hours-invalid", overview(), settings, undefined, refuseHours, "light"],
+  ["light-hours-invalid", overview(), settings, undefined, on("hours", refuseHours), "light"],
   // Without the menu bar or tray icon.
-  ["icon-hidden", overview(), settings, undefined, hideIcon],
-  ["light-icon-hidden-windows", overview({ platform: "windows" }), settings, undefined, hideIcon, "light"],
+  ["icon-hidden", overview(), settings, undefined, on("general", hideIcon)],
+  ["light-icon-hidden-windows", overview({ platform: "windows" }), settings, undefined, on("general", hideIcon), "light"],
   // macOS "Increase contrast" and "Reduce motion", in both appearances.
-  ["more-contrast", overview(), settings, undefined, contrastAndMotion, "dark", { contrast: "more", reducedMotion: "reduce" }],
-  ["light-more-contrast", overview({ busy: false, welcome: false }), settings, undefined, contrastAndMotion, "light", { contrast: "more", reducedMotion: "reduce" }],
+  ["more-contrast", overview(), settings, undefined, on("general", contrastAndMotion), "dark", { contrast: "more", reducedMotion: "reduce" }],
+  ["more-contrast-overview", overview(), settings, undefined, undefined, "dark", { contrast: "more", reducedMotion: "reduce" }],
+  ["light-more-contrast", overview({ busy: false, welcome: false }), settings, undefined, on("general", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
   ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
 ];
 
 const browser = await chromium.launch();
 const report = [];
-for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = "dark", media = {}] of states) {
+// One state by name (`node scripts/settings-preview.mjs light-page-general`), or all of them.
+const only = process.argv.slice(2);
+// The window's size as it opens (`surfaces::open_settings`).
+for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = "dark", media = {}] of states.filter(([name]) => only.length === 0 || only.includes(name))) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 2, colorScheme: scheme, ...media });
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(process.env.STACK ? e.stack : e.message));
   await page.addInitScript(
     ({ ov, st, weeks }) => {
       let saved = structuredClone(st);
@@ -528,13 +595,13 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
               saved = window.__saved = structuredClone(s);
               return structuredClone(saved);
             }
-            // The window, for zoom: 600 × 780 on a 1512 × 920 work area below the menu bar.
+            // The window, for zoom: 880 × 660 on a 1512 × 920 work area below the menu bar.
             case "plugin:window|scale_factor":
               return 1;
             case "plugin:window|inner_size":
-              return { width: 600, height: 780 };
+              return { width: 880, height: 660 };
             case "plugin:window|outer_size":
-              return { width: 600, height: 808 };
+              return { width: 880, height: 688 };
             case "plugin:window|outer_position":
               return { x: 100, y: 100 };
             case "plugin:window|current_monitor":
@@ -556,7 +623,7 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
     { ov, st, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
-  await page.waitForSelector(".card");
+  await page.waitForSelector(".pane main > *, .ob-root");
   await page.waitForTimeout(300);
   if (act) errors.push(...(await act(page)).map((f) => `check failed: ${f}`));
   // The whole page in one view: the save bar, fixed below the bottom edge, stays out of it.
@@ -569,8 +636,9 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
     const list = (items) => items.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.map((n) => n.target.join(" ")).slice(0, 6) }));
     return { violations: list(result.violations) };
   });
-  // axe can't judge text over the page's soft glows. Judge it again over solid backgrounds: the
-  // plain page colour, and the page colour under the strongest glow (the worst case).
+  // axe can't judge text over the sky's lights (`.sky`). Judge it again over solid backgrounds, with
+  // everything at rest: the plain page colour, then the page colour under each of the three lights
+  // at its strongest, which is more light than any text ever gets (their centres are at the edges).
   const contrast = await page.evaluate(async () => {
     const rgb = (cssColor) => {
       const probe = document.createElement("i");
@@ -580,34 +648,30 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
       probe.remove();
       return [parts[0], parts[1], parts[2], parts[3] ?? 1];
     };
-    const [r, g, b] = rgb("var(--bg)");
-    const [gr, gg, gb, ga] = rgb("var(--glow-1)");
-    const mix = (x, y) => Math.round(y * ga + x * (1 - ga));
-    const failures = [];
-    const unsure = new Set();
-    const passes = [
-      // The page colour; the primary buttons' gradient at its first end.
-      [`rgb(${r}, ${g}, ${b})`, "var(--accent-2)"],
-      // The page colour under the strongest glow; the buttons' other end.
-      [`rgb(${mix(r, gr)}, ${mix(g, gg)}, ${mix(b, gb)})`, "var(--accent)"],
-    ];
     const style = (selector, property, value) => {
       for (const el of document.querySelectorAll(selector)) el.style.setProperty(property, value);
     };
-    for (const [solid, buttonEnd] of passes) {
-      document.body.style.background = solid;
-      // Colours must not be read half-way through a transition.
-      style("*", "transition", "none");
-      style(".card, footer", "backdrop-filter", "none");
-      // The save bar, in the flow below the page, where nothing overlaps it.
-      style("footer", "position", "static");
-      style("button.primary", "background", buttonEnd);
-      // The chart's hairlines are a gradient too; the day names sit on the card.
-      style(".plot", "background", "none");
-      // The welcome card's tint, at its strongest.
-      style(".welcome", "background", "color-mix(in srgb, var(--accent) 14%, var(--card))");
+    // Colours must not be read half-way through a transition.
+    style("*", "transition", "none");
+    style(".sky", "display", "none");
+    // The bar for refused changes, in the flow below the page, where nothing overlaps it.
+    style("footer", "position", "static");
+    // The chart's hairlines are drawn as gradients; the day names sit on the panel.
+    style(".plot", "background", "none");
+    const [r, g, b] = rgb("var(--bg)");
+    const under = (light) => {
+      const [lr, lg, lb, la] = rgb(`var(${light})`);
+      const mix = (x, y) => Math.round(y * la + x * (1 - la));
+      return `rgb(${mix(r, lr)}, ${mix(g, lg)}, ${mix(b, lb)})`;
+    };
+    // The onboarding has its own background and no sky.
+    const grounds = document.querySelector(".sky") ? [`rgb(${r}, ${g}, ${b})`, under("--sky-1"), under("--sky-2"), under("--sky-3")] : [null];
+    const failures = [];
+    const unsure = new Set();
+    for (const solid of grounds) {
+      if (solid) document.body.style.background = solid;
       const result = await window.axe.run(document, { runOnly: ["color-contrast"], resultTypes: ["violations", "incomplete"] });
-      for (const n of result.violations.flatMap((v) => v.nodes)) failures.push(`${n.target.join(" ")} over ${solid}: ${n.any[0]?.message}`);
+      for (const n of result.violations.flatMap((v) => v.nodes)) failures.push(`${n.target.join(" ")}${solid ? ` over ${solid}` : ""}: ${n.any[0]?.message}`);
       // Left: what axe still can't judge, and why.
       for (const n of result.incomplete.flatMap((v) => v.nodes)) unsure.add(`${n.target.join(" ")} (${n.any[0]?.message ?? "?"})`);
     }
@@ -631,5 +695,5 @@ for (const [name, ov, st, viewport = { width: 600, height: 780 }, act, scheme = 
 await browser.close();
 server.close();
 await writeFile(join(out, "report.json"), JSON.stringify(report, null, 2));
-console.log(`${states.length} states. Screenshots and report.json in ${out}`);
+console.log(`${report.length} states. Screenshots and report.json in ${out}`);
 process.exitCode = report.some((r) => r.axe.length || r.contrast.length || r.errors.length || r.untabbable.length) ? 1 : 0;

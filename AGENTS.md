@@ -72,7 +72,7 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   rule (inside the hours now, when they next begin, where "Pause until tomorrow" ends) is
   `blink_core::hours`, with tests; change it there.
 - "Remind on fullscreen" is `SmartPause::fullscreen` (`never`, `minimal` the default, `always`); the settings
-  window keeps `Settings::style` ("Always minimised") and strict mode under its closed "Advanced" section,
+  window keeps `Settings::style` ("Always minimised") and strict mode on its last page, "Advanced",
   which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration
   in `settings::migrate` (and `SETTINGS_VERSION` goes up) with a test, so a saved choice survives the update.
 - Whether the app in front is fullscreen is decided on macOS by `layout::fullscreen_in_front`, a pure function
@@ -105,6 +105,27 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   away from the edges, so a break that plays for minutes over a film or a game costs next to nothing; keep it
   that way. The user chose this look knowing that strangers shown only the picture don't name the reminder
   from it (the chip version did pass that test).
+- The settings window is laid out like Raycast's, which the user asked for: a sidebar of pages
+  (`ui/src/settings/Sidebar.tsx`, `PAGES`) and the page shown, built from panels of rows (`Group`, with
+  `Toggle`, `Field`, `Segmented`: what it is on the left, its control on the right) and tables (the
+  reminders, the shortcuts). Only the page shown is built. A new setting goes on the page it belongs to as
+  a row; something on a page the user should look at gets a badge in the sidebar (`badges` in `App`), and
+  a note on the overview links to the page where it is decided (`Note.page`). The whole page scrolls, not
+  the pane, so the keyboard scrolls it from anywhere. Below 680 px the sidebar keeps only its glyphs.
+- The settings window is plain on purpose. The user had the "AI-isms" taken out of it (their example: the
+  status pill with a glowing dot it once had top right): no pills or glowing dots, no glows or coloured
+  shadows, no gradient fills, no decorative washes behind content, no glass blur or shine lines, no
+  uppercase letter-spaced labels, no bouncy or scale-on-press motion, no subtitle that repeats its title.
+  Flat fills in Blink's colours, hairlines and small radii instead; keep new controls that way. The one
+  decoration is the sky (`.sky`), which the user asked for afterwards and chose from a sketch ("Horizon"):
+  a faint aurora behind the whole window, rising from the bottom left as on the app icon, each of its
+  three lights drifting and back in about two minutes. Keep it faint and slow, moved by transforms only
+  (stepped, so nothing is drawn between steps), still under reduced motion and while the window is
+  hidden, and off under "increase contrast". The sidebar and panels let a little of it through, and the
+  bar with the page's name covers it only once the page is scrolled. `settings-preview.mjs` checks the
+  text's contrast under each light at its strongest (`--sky-1` to `--sky-3`). Its rules
+  are scoped to `.app`, because the onboarding shares `settings.css` (the tokens, the base `button`,
+  `.toggle`) and has its own look.
 - The settings window applies each change as it is made (`useSettings` in `ui/src/settings/App.tsx`); there is
   no Save button. It follows the system's light/dark appearance and contrast setting through the tokens at
   the top of `settings.css`. Give new controls an accessible name, and new buttons, switches and other

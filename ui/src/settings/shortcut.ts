@@ -123,21 +123,26 @@ const KEY_LABELS: Record<string, string> = {
   Escape: "Esc",
 };
 
-/** A shortcut the way the system shows it: `⌥⇧⌘B` on macOS, `Ctrl+Alt+Shift+B` elsewhere. */
-export function formatAccelerator(accelerator: string, platform: Platform): string {
+/** A shortcut's keys as the system names them, in its order: `⌥ ⇧ ⌘ B` on macOS, `Ctrl Alt Shift B` elsewhere. */
+export function acceleratorKeys(accelerator: string, platform: Platform): string[] {
   const parts = accelerator.split("+").filter((p) => p !== "");
-  if (parts.length === 0) return "";
+  if (parts.length === 0) return [];
   const last = parts[parts.length - 1];
   const isModifier = (p: string) => (MODIFIERS as readonly string[]).includes(p);
   const key = isModifier(last) ? null : last;
   const modifiers = parts.filter((p) => p !== key);
-  const keyLabel = key === null ? "" : (KEY_LABELS[key] ?? key);
+  const keyLabel = key === null ? [] : [KEY_LABELS[key] ?? key];
   if (platform === "macos") {
     const ordered = [...new Set(modifiers)].sort((a, b) => MAC_ORDER.indexOf(a) - MAC_ORDER.indexOf(b));
-    return ordered.map((m) => MAC_SYMBOLS[m] ?? m).join("") + keyLabel;
+    return [...ordered.map((m) => MAC_SYMBOLS[m] ?? m), ...keyLabel];
   }
   const names = modifiers.map((m) => (m === "CmdOrCtrl" ? "Ctrl" : m === "Super" ? (platform === "windows" ? "Win" : "Super") : m));
-  return [...new Set(names)].concat(keyLabel ? [keyLabel] : []).join("+");
+  return [...new Set(names), ...keyLabel];
+}
+
+/** A shortcut the way the system shows it: `⌥⇧⌘B` on macOS, `Ctrl+Alt+Shift+B` elsewhere. */
+export function formatAccelerator(accelerator: string, platform: Platform): string {
+  return acceleratorKeys(accelerator, platform).join(platform === "macos" ? "" : "+");
 }
 
 const MAC_NAMES: Record<string, string> = { CmdOrCtrl: "Command", Super: "Command", Ctrl: "Control", Alt: "Option", Shift: "Shift" };

@@ -481,7 +481,7 @@ pub fn open_settings(app: &AppHandle) {
     }
     let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("settings.html".into()))
         .title("Blink Settings")
-        .inner_size(600.0, 780.0)
+        .inner_size(880.0, 660.0)
         .min_inner_size(420.0, 480.0)
         .center()
         // Over a break it is shown only once it is above the break screens, or macOS could
