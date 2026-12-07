@@ -248,6 +248,14 @@ impl Status {
         self.state != State::Paused && !self.current.is_some_and(Self::strict_break)
     }
 
+    /// Whether a break asked for by hand would start: no break is on, or only a minimal one
+    /// (which starts over as the break asked for) outside strict mode.
+    pub fn can_take_break(&self) -> bool {
+        !self
+            .current
+            .is_some_and(|c| c.phase == PhaseKind::Break && (c.strict || !c.minimal))
+    }
+
     fn strict_break(current: CurrentPhase) -> bool {
         current.strict && current.phase == PhaseKind::Break
     }

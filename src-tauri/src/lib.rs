@@ -43,7 +43,8 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.menu(tray::app_menu);
     builder
-        // A second launch just opens the settings of the running instance.
+        // A second launch just opens the settings of the running instance: the way in while the
+        // tray icon is turned off (on macOS that is `RunEvent::Reopen`, below).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let app = app.clone();
             std::thread::spawn(move || surfaces::open_settings(&app));
@@ -96,6 +97,7 @@ pub fn run() {
             commands::record_shortcut,
             commands::check_for_updates,
             commands::install_update,
+            commands::quit,
         ])
         .setup(|app| {
             // A menu bar app: no Dock icon.
@@ -168,7 +170,8 @@ pub fn run() {
             } => api.prevent_exit(),
             RunEvent::Exit => engine::save(app),
             // Clicking Blink in the Dock (shown while settings is open) brings settings back,
-            // also when its window was minimised.
+            // also when its window was minimised. So does opening Blink again (Spotlight, the
+            // Applications folder): the only way in while the menu bar icon is turned off.
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => {
                 let app = app.clone();

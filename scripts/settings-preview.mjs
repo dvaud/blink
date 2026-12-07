@@ -63,6 +63,7 @@ const settings = {
     snoozeBreak: "CmdOrCtrl+Alt+Shift+N",
   },
   autoUpdate: true,
+  menuBarIcon: true,
   menuBarTimer: true,
 };
 
@@ -336,6 +337,74 @@ async function refuseHours(page) {
   return failures;
 }
 
+/**
+ * Turns the menu bar icon off: the choice is saved, the time next to it says it is not used, and
+ * "Quit Blink" appears (the icon's menu was the only place to quit) and quits.
+ */
+async function hideIcon(page) {
+  const failures = [];
+  if (await page.getByRole("button", { name: "Quit Blink" }).count()) failures.push("Quit Blink is offered while the icon is shown");
+  await page.getByRole("switch", { name: /^Show Blink in the/ }).focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(300);
+  if ((await page.evaluate(() => window.__saved.menuBarIcon)) !== false) failures.push("turning the icon off was not saved");
+  const quit = page.getByRole("button", { name: "Quit Blink" });
+  if (!(await quit.count())) return [...failures, "no Quit Blink without the icon"];
+  await quit.click();
+  await page.waitForTimeout(300);
+  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "quit")))) failures.push("Quit Blink did not quit");
+  return failures;
+}
+
+/** Walks from Act I to a target onboarding step (and optionally runs extra checks). */
+function onboardingStep(target, extra) {
+  return async (page) => {
+    const failures = [];
+    if (target !== "blink") {
+      await page.getByRole("button", { name: /See how it works/ }).click();
+      await page.waitForTimeout(650);
+    }
+    if (target === "rhythm" || target === "ready") {
+      await page.getByRole("button", { name: /Shape your rhythm/ }).click();
+      await page.waitForTimeout(200);
+    }
+    if (target === "ready") {
+      await page.getByRole("button", { name: /Finish setup/ }).click();
+      await page.waitForTimeout(200);
+    }
+    if (extra) failures.push(...(await extra(page)));
+    return failures;
+  };
+}
+
+async function checkOnboardingDemo(page) {
+  const failures = [];
+  await page.getByRole("button", { name: /Try a live blink nudge/ }).click();
+  await page.waitForTimeout(150);
+  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "test_blink")))) {
+    failures.push("Try a live blink nudge did not invoke test_blink");
+  }
+  await page.getByRole("button", { name: /Eye break/ }).click();
+  await page.waitForTimeout(250);
+  return failures;
+}
+
+async function checkOnboardingRhythm(page) {
+  const failures = [];
+  await page.getByRole("button", { name: /Light touch/ }).click();
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) {
+    failures.push("Light touch preset did not save 30 min eye break interval");
+  }
+  await page.getByRole("switch", { name: "Launch Blink at login" }).focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) {
+    failures.push("Launch Blink at login in onboarding was not saved");
+  }
+  return failures;
+}
+
 const offHours = { state: "offHours", heldBy: "offHours", nextBreak: null, nextBlinkInMs: null, hoursBegin: { day: "mon", minute: 540, inDays: 3 } };
 const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled: true } };
 const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
@@ -344,6 +413,11 @@ const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "
 const states = [
   ["default", overview(), settings],
   ["first-run", overview({ busy: false, welcome: true }), settings],
+  ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
+  ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],
+  ["onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready")],
+  ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows" }), settings, undefined, onboardingStep("ready")],
+  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, { width: 420, height: 900 }, onboardingStep("light")],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
   ["strict-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: true, minimal: false } } }), { ...settings, strictMode: true }, undefined, strictBreak],
@@ -364,6 +438,9 @@ const states = [
   ["light-on-break", overview({ status: { state: "onBreak", nextBreak: null, nextBlinkInMs: null, current: { phase: "break", kind: "long", startedAt: Date.now() - 5_000, endsAt: Date.now() + 295_000, strict: false, minimal: false } } }), { ...settings, blink: { ...settings.blink, enabled: false }, smartPause: { ...settings.smartPause, idleEnabled: false } }, undefined, undefined, "light"],
   ["light-advanced", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), { ...settings, strictMode: true }, undefined, undefined, "light"],
   ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, undefined, "light"],
+  ["light-onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo), "light"],
+  ["light-onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm"), "light"],
+  ["light-onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready"), "light"],
   ["light-invalid-save", overview(), settings, undefined, rejectThenSwitch, "light"],
   ["light-earlier-week", overview(), settings, undefined, earlierWeeks, "light"],
   // Work hours: off is the default (above); on and outside them, across midnight, refused.
@@ -372,9 +449,13 @@ const states = [
   ["hours-invalid", overview(), settings, undefined, refuseHours],
   ["light-hours-on", overview({ status: offHours }), hoursSettings, undefined, hoursOn, "light"],
   ["light-hours-invalid", overview(), settings, undefined, refuseHours, "light"],
+  // Without the menu bar or tray icon.
+  ["icon-hidden", overview(), settings, undefined, hideIcon],
+  ["light-icon-hidden-windows", overview({ platform: "windows" }), settings, undefined, hideIcon, "light"],
   // macOS "Increase contrast" and "Reduce motion", in both appearances.
   ["more-contrast", overview(), settings, undefined, contrastAndMotion, "dark", { contrast: "more", reducedMotion: "reduce" }],
-  ["light-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, contrastAndMotion, "light", { contrast: "more", reducedMotion: "reduce" }],
+  ["light-more-contrast", overview({ busy: false, welcome: false }), settings, undefined, contrastAndMotion, "light", { contrast: "more", reducedMotion: "reduce" }],
+  ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
 ];
 
 const browser = await chromium.launch();

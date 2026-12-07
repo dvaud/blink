@@ -29,6 +29,7 @@ CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for W
 scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all four variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
+node scripts/render-icon.mjs                              # rebuild src-tauri/icons from design/icon.html (--preview: target/icon only)
 scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
 ```
 
@@ -79,6 +80,14 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `platform/macos.rs` only collects the windows. Change the rule there, with a listing that shows the case.
   Only the app in front counts, and only windows a user could be looking at: a screen-dimming utility's
   invisible window of the size of the display once counted as "a fullscreen app" and held every reminder.
+- The tray menu holds only what is needed while working: the status line, skip and snooze while a break
+  is on, "Take a break now", Pause (a submenu) or Resume, Settings, "Restart to update" once an update is
+  ready, Quit. The user asked for it to be cleaned up: put new actions in the settings window, not there.
+  `Tray::items` is the whole menu from top to bottom. The icon can be turned off
+  (`Settings::menu_bar_icon`); the ways back are opening Blink again (`single_instance`, `RunEvent::Reopen`),
+  which shows the settings window, and the window's "Quit Blink" button, shown while the icon is off. Keep
+  both working: without them a hidden Blink can't be reached or quit. The reason reminders are held is then
+  only in the settings window and the log.
 - The light overlays live as long as the app, and nothing else draws the minimal reminders. Each page reports
   `surface_alive` when it has loaded and when pinged; `engine::watch_overlays` pings them with every reminder
   they draw and builds new ones when one stays silent. Keep that handshake in any page that takes over

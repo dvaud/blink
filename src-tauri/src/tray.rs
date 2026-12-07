@@ -1,17 +1,20 @@
 //! The tray (Windows) / menu bar (macOS) icon and menu. On macOS the time to the next break is
 //! also shown as text next to the icon (unless `Settings::menu_bar_timer` is off), and the icon
-//! closes its eye while Blink is paused.
+//! closes its eye while Blink is paused. The icon can be put away (`Settings::menu_bar_icon`):
+//! opening Blink again then shows the settings window, which is the way back.
 //!
-//! While a warning or a break is on, the menu offers to skip or snooze it: a minimal break has
-//! no buttons of its own, and the menu bar is where a Mac user looks first.
+//! The menu holds only what is needed while working: what Blink is doing, a break now, a pause,
+//! the settings and quitting. Everything else is in the settings window. While a warning or a
+//! break is on, the menu also offers to skip or snooze it: a minimal break has no buttons of its
+//! own, and the menu bar is where a Mac user looks first.
 
 use crate::{engine, surfaces, updater};
-use blink_core::{BreakKind, Hold, Millis, State, Status, UpdateStatus};
-use std::sync::Mutex;
+use blink_core::{BreakKind, Hold, Millis, ShortcutAction, State, Status, UpdateStatus};
+use std::sync::{Mutex, TryLockError};
 use tauri::{
     AppHandle, Manager, Wry,
     image::Image,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
 
@@ -22,75 +25,115 @@ pub struct Tray {
     status: MenuItem<Wry>,
     /// "Skip this break" and "Snooze this break", in the menu only while there is one to end.
     end: [MenuItem<Wry>; 2],
-    pause: Vec<MenuItem<Wry>>,
+    lines: [PredefinedMenuItem<Wry>; 2],
+    take_break: MenuItem<Wry>,
+    /// "Pause" and its lengths. While paused, "Resume" is in its place.
+    pause: Submenu<Wry>,
     resume: MenuItem<Wry>,
-    /// "Check for updates" / "Restart to update"; only in builds that update themselves.
-    update: Option<MenuItem<Wry>>,
+    settings: MenuItem<Wry>,
+    /// "Restart to update to …", in the menu only while an update is ready to install.
+    update: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+    /// What was last shown. Held for the whole of a refresh, so they never overlap.
     last: Mutex<Option<Shown>>,
 }
 
-/// What the menu shows, to skip redundant updates.
+/// What the icon and the menu show, to skip redundant updates.
 #[derive(PartialEq)]
 struct Shown {
+    /// Whether the icon is there at all (`Settings::menu_bar_icon`).
+    icon: bool,
     text: String,
     title: String,
     paused: bool,
-    /// Pausing is refused: paused already, or a strict-mode break is on.
+    /// Pausing is refused during a strict-mode break.
     can_pause: bool,
     /// Whether the skip and snooze items are in the menu.
     can_end: bool,
-    update: Option<(String, bool)>,
+    /// A break asked for now would start.
+    can_break: bool,
+    /// The version that is ready to install.
+    update: Option<String>,
+}
+
+impl Shown {
+    /// What decides which items are in the menu (`Tray::items`).
+    fn layout(&self) -> (bool, bool, bool) {
+        (self.can_end, self.paused, self.update.is_some())
+    }
+}
+
+impl Tray {
+    /// The menu from top to bottom.
+    fn items(&self, shown: &Shown) -> Vec<&dyn IsMenuItem<Wry>> {
+        // Skip and snooze sit right under the status line, which says which break they end.
+        let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&self.status];
+        if shown.can_end {
+            items.push(&self.end[0]);
+            items.push(&self.end[1]);
+        }
+        items.push(&self.lines[0]);
+        items.push(&self.take_break);
+        items.push(if shown.paused {
+            &self.resume
+        } else {
+            &self.pause
+        });
+        items.push(&self.lines[1]);
+        items.push(&self.settings);
+        if shown.update.is_some() {
+            items.push(&self.update);
+        }
+        items.push(&self.quit);
+        items
+    }
+
+    /// Makes the menu hold `items(shown)`: takes out what no longer belongs and puts in what is
+    /// missing, leaving the rest where it is (the menu may be open).
+    fn arrange(&self, shown: &Shown) -> tauri::Result<()> {
+        let want = self.items(shown);
+        // The items that stay, which are in the order of `want`.
+        let mut have: Vec<MenuId> = Vec::new();
+        for item in self.menu.items()? {
+            if want.iter().any(|w| w.id() == item.id()) {
+                have.push(item.id().clone());
+            } else {
+                self.menu.remove(&item)?;
+            }
+        }
+        for (at, item) in want.iter().enumerate() {
+            if have.get(at) != Some(item.id()) {
+                self.menu.insert(*item, at)?;
+                have.insert(at, item.id().clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, text: &str, enabled: bool| {
         MenuItem::with_id(app, id, text, enabled, None::<&str>)
     };
-    let separator = || PredefinedMenuItem::separator(app);
-
     // ⌘, and ⌘Q are shown next to these on macOS, as in every Mac app's menu.
     let keyed = |id: &str, text: &str, mac_keys: &str| {
         let keys = cfg!(target_os = "macos").then_some(mac_keys);
         MenuItem::with_id(app, id, text, true, keys)
     };
 
-    let status = item("status", "Starting…", false)?;
-    let end = [
-        item("skip", "Skip this break", true)?,
-        item("snooze", "Snooze this break", true)?,
-    ];
-    let pause = vec![
-        item("pause-30", "Pause for 30 minutes", true)?,
-        item("pause-60", "Pause for 1 hour", true)?,
-        item("pause-tomorrow", "Pause until tomorrow", true)?,
-    ];
-    let resume = item("resume", "Resume", false)?;
-    let update = if updater::supported() {
-        Some(item("update", "Check for updates", true)?)
-    } else {
-        None
-    };
-    let menu = Menu::with_items(
+    let pause = Submenu::with_id_and_items(
         app,
+        "pause",
+        "Pause",
+        true,
         &[
-            &status,
-            &separator()?,
-            &item("break-short", "Take an eye break", true)?,
-            &item("break-long", "Take a long break", true)?,
-            &item("blink", "Show a blink nudge", true)?,
-            &separator()?,
-            &pause[0],
-            &pause[1],
-            &pause[2],
-            &resume,
-            &separator()?,
-            &keyed("settings", "Settings…", "CmdOrCtrl+,")?,
+            &item("pause-30", "For 30 minutes", true)?,
+            &item("pause-60", "For 1 hour", true)?,
+            &item("pause-tomorrow", "Until tomorrow", true)?,
         ],
     )?;
-    if let Some(update) = &update {
-        menu.append(update)?;
-    }
-    menu.append(&keyed("quit", "Quit Blink", "CmdOrCtrl+Q")?)?;
+    // Empty until the first refresh, which puts in the items the moment calls for.
+    let menu = Menu::new(app)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Blink")
@@ -112,13 +155,24 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     app.manage(Tray {
         menu,
-        status,
-        end,
+        status: item("status", "Starting…", false)?,
+        end: [
+            item("skip", "Skip this break", true)?,
+            item("snooze", "Snooze this break", true)?,
+        ],
+        lines: [
+            PredefinedMenuItem::separator(app)?,
+            PredefinedMenuItem::separator(app)?,
+        ],
+        take_break: item("break", "Take a break now", true)?,
         pause,
-        resume,
-        update,
+        resume: item("resume", "Resume", true)?,
+        settings: keyed("settings", "Settings…", "CmdOrCtrl+,")?,
+        update: item("update", "Restart to update", true)?,
+        quit: keyed("quit", "Quit Blink", "CmdOrCtrl+Q")?,
         last: Mutex::new(None),
     });
+    // Also puts the icon away again, before it is ever drawn, when it is turned off.
     refresh(app);
     Ok(())
 }
@@ -194,9 +248,8 @@ fn on_menu(app: &AppHandle, id: &str) {
     std::thread::spawn(move || {
         let pause = |ms: Option<Millis>| engine::command(&app, move |s, now| s.pause(now, ms));
         let result = match id.as_str() {
-            "break-short" => engine::command(&app, |s, now| s.take_break(BreakKind::Short, now)),
-            "break-long" => engine::command(&app, |s, now| s.take_break(BreakKind::Long, now)),
-            "blink" => engine::command(&app, |s, now| Ok(s.trigger_blink(now))),
+            // As the shortcut does: an eye break, or the break a warning announces.
+            "break" => engine::command(&app, |s, now| ShortcutAction::TakeBreak.run(s, now)),
             "pause-30" => pause(Some(30 * 60_000)),
             "pause-60" => pause(Some(60 * 60_000)),
             "pause-tomorrow" => pause(Some(until_tomorrow_ms(&app))),
@@ -207,16 +260,13 @@ fn on_menu(app: &AppHandle, id: &str) {
                 surfaces::open_settings(&app);
                 Ok(())
             }
-            "update" => {
-                if matches!(updater::status(&app), UpdateStatus::Ready { .. }) {
-                    updater::install_and_restart(&app)
-                } else {
-                    tauri::async_runtime::block_on(updater::check(&app)).map(|_| ())
-                }
-            }
+            // In the menu only while an update is ready.
+            "update" => match updater::status(&app) {
+                UpdateStatus::Ready { .. } => updater::install_and_restart(&app),
+                _ => Ok(()),
+            },
             "quit" => {
-                engine::save(&app);
-                app.exit(0);
+                crate::commands::quit_app(&app);
                 Ok(())
             }
             // The app menu's ⌘W closes only the settings window: a break screen is closed by
@@ -345,23 +395,9 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
     }
 }
 
-/// The update menu item's text, and whether it can be clicked.
-fn describe_update(status: &UpdateStatus) -> (String, bool) {
-    match status {
-        UpdateStatus::Unavailable | UpdateStatus::Idle => ("Check for updates".into(), true),
-        UpdateStatus::Checking => ("Checking for updates…".into(), false),
-        UpdateStatus::UpToDate { .. } => ("Blink is up to date".into(), true),
-        UpdateStatus::Downloading { version, .. } => {
-            (format!("Downloading Blink {version}…"), false)
-        }
-        UpdateStatus::Ready { version, .. } => (format!("Restart to update to {version}"), true),
-        UpdateStatus::Failed { .. } => ("Update check failed; try again".into(), true),
-    }
-}
-
 /// The menu bar icon: an open eye, closed while paused.
 #[cfg(target_os = "macos")]
-fn icon(paused: bool) -> tauri::Result<Image<'static>> {
+fn icon_image(paused: bool) -> tauri::Result<Image<'static>> {
     Image::from_bytes(if paused {
         include_bytes!("../icons/tray-template-paused.png")
     } else {
@@ -388,80 +424,85 @@ fn set_accessibility_label(icon: &tauri::tray::TrayIcon, label: String) {
     }
 }
 
-/// Updates the menu and icon text. Cheap when nothing changed, so it runs on every tick.
+/// Updates the icon and the menu. Cheap when nothing changed, so it runs on every tick.
 pub fn refresh(app: &AppHandle) {
     let Some(tray) = app.try_state::<Tray>() else {
         return;
     };
-    let (status, timer) = {
+    // One refresh at a time, each showing the state it reads once it has its turn, so an older
+    // state is never put over a newer one. Never waited for: the changes below run on the main
+    // thread, which may itself be asking for a refresh. The next tick shows what a refresh that
+    // found another one at work would have.
+    let mut last = match tray.last.try_lock() {
+        Ok(last) => last,
+        Err(TryLockError::Poisoned(err)) => err.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let (status, icon, timer) = {
         let engine = engine::lock(app);
+        let settings = engine.scheduler.settings();
         (
             engine.scheduler.status(),
-            engine.scheduler.settings().menu_bar_timer,
+            settings.menu_bar_icon,
+            settings.menu_bar_timer,
         )
     };
     let (text, mut title) = describe(&status, engine::now_ms());
     if !timer {
         title.clear();
     }
-    let paused = status.state == State::Paused;
-    // Only what the scheduler would accept: a strict-mode break can't be skipped, snoozed or
-    // paused (its warning can).
-    let can_end = status.can_end();
-    let can_pause = status.can_pause();
-    let update = tray
-        .update
-        .as_ref()
-        .map(|_| describe_update(&updater::status(app)));
     let shown = Shown {
-        text: text.clone(),
-        title: title.clone(),
-        paused,
-        can_pause,
-        can_end,
-        update: update.clone(),
+        icon,
+        text,
+        title,
+        paused: status.state == State::Paused,
+        // Only what the scheduler would accept: a strict-mode break can't be skipped, snoozed
+        // or paused (its warning can), and a break that covers the screen is not started again.
+        can_pause: status.can_pause(),
+        can_end: status.can_end(),
+        can_break: status.can_take_break(),
+        update: match updater::status(app) {
+            UpdateStatus::Ready { version, .. } => Some(version),
+            _ => None,
+        },
     };
-
-    let mut last = tray.last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref() == Some(&shown) {
         return;
     }
-    let before = last.replace(shown);
-    drop(last);
+    let before = last.take();
+    let changed = |part: fn(&Shown) -> bool| before.as_ref().map(part) != Some(part(&shown));
 
-    let _ = tray.status.set_text(&text);
-    if before.as_ref().map(|b| b.can_end) != Some(can_end) {
-        // Right under the status line, which says which break they end.
-        for (offset, item) in tray.end.iter().enumerate() {
-            let result = if can_end {
-                tray.menu.insert(item, 1 + offset)
-            } else {
-                tray.menu.remove(item)
-            };
-            // Removing an item that isn't there (the first refresh) is not a problem.
-            if let Err(err) = result
-                && can_end
-            {
-                log::warn!("could not add {:?} to the menu: {err}", item.id());
-            }
-        }
+    let _ = tray.status.set_text(&shown.text);
+    let _ = tray.take_break.set_enabled(shown.can_break);
+    let _ = tray.pause.set_enabled(shown.can_pause);
+    if let Some(version) = &shown.update {
+        let _ = tray
+            .update
+            .set_text(format!("Restart to update to {version}"));
     }
-    for item in &tray.pause {
-        let _ = item.set_enabled(can_pause);
-    }
-    let _ = tray.resume.set_enabled(paused);
-    if let (Some(item), Some((label, enabled))) = (&tray.update, update) {
-        let _ = item.set_text(label);
-        let _ = item.set_enabled(enabled);
+    if before.as_ref().map(Shown::layout) != Some(shown.layout())
+        && let Err(err) = tray.arrange(&shown)
+    {
+        log::warn!("could not arrange the menu: {err}");
     }
     if let Some(tray_icon) = app.tray_by_id(TRAY_ID) {
-        let _ = tray_icon.set_tooltip(Some(format!("Blink: {text}")));
+        if changed(|s| s.icon) {
+            match tray_icon.set_visible(shown.icon) {
+                // In the log, where a tester who can't find the icon will look.
+                Ok(()) if shown.icon => log::info!("tray icon: shown"),
+                Ok(()) => log::info!("tray icon: hidden; opening Blink again shows its settings"),
+                Err(err) => log::warn!("could not show or hide the tray icon: {err}"),
+            }
+        }
+        let _ = tray_icon.set_tooltip(Some(format!("Blink: {}", shown.text)));
         #[cfg(target_os = "macos")]
         {
-            let _ = tray_icon.set_title(Some(title));
-            set_accessibility_label(&tray_icon, format!("Blink, {text}"));
-            if before.as_ref().map(|b| b.paused) != Some(paused) {
-                match icon(paused) {
+            let _ = tray_icon.set_title(Some(&shown.title));
+            // After the icon is shown: one that comes back is a new menu bar item, without the
+            // label of the last.
+            set_accessibility_label(&tray_icon, format!("Blink, {}", shown.text));
+            if changed(|s| s.paused) {
+                match icon_image(shown.paused) {
                     Ok(image) => {
                         let _ = tray_icon.set_icon_templated(Some(image));
                     }
@@ -470,6 +511,5 @@ pub fn refresh(app: &AppHandle) {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = title;
+    *last = Some(shown);
 }

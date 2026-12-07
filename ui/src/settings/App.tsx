@@ -4,7 +4,6 @@ import {
   api,
   errorMessage,
   formatDuration,
-  formatSpan,
   isAppError,
   type FullscreenReminders,
   type Hold,
@@ -17,6 +16,8 @@ import {
 } from "../lib/api";
 import { formatAccelerator, recordKey, speakAccelerator, type Platform } from "./shortcut";
 import { log } from "../lib/log";
+import { BrandMark } from "./BrandMark";
+import { Onboarding } from "./Onboarding";
 import { SettingsQueue } from "./settingsQueue";
 import { describeUpdate } from "./update";
 import { Week } from "./Week";
@@ -113,11 +114,22 @@ let activeQueue: SettingsQueue<Settings> | null = null;
  */
 export function closeWhenSaved() {
   void getCurrentWindow().onCloseRequested(async () => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    const settled = (activeQueue?.settled() ?? Promise.resolve()).then(() => true);
-    const late = new Promise<boolean>((done) => window.setTimeout(() => done(false), 2000));
-    if (!(await Promise.race([settled, late]))) log.warn("settings window closed while a change was still being saved");
+    if (!(await changesSaved())) log.warn("settings window closed while a change was still being saved");
   });
+}
+
+/** Applies a number still being typed and waits for the saves, two seconds at most. Whether they all got through. */
+function changesSaved(): Promise<boolean> {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  const settled = (activeQueue?.settled() ?? Promise.resolve()).then(() => true);
+  const late = new Promise<boolean>((done) => window.setTimeout(() => done(false), 2000));
+  return Promise.race([settled, late]);
+}
+
+/** "Quit Blink": like closing the window, it first lets the changes be saved. */
+async function quit() {
+  if (!(await changesSaved())) log.warn("Blink quit while a change was still being saved");
+  await api.quit();
 }
 
 /**
@@ -166,8 +178,10 @@ export function App() {
   /** An action (a button) that failed; a rejected setting is `rejection`. */
   const [failure, setFailure] = useState<Notice>(null);
   const [dismissed, setDismissed] = useState<Notice>(null);
-  /** The welcome was put away with "Got it". */
+  /** The welcome onboarding was finished or dismissed. */
   const [welcomed, setWelcomed] = useState(false);
+  /** Opened manually via "Welcome tour" in General settings. */
+  const [tourOpen, setTourOpen] = useState(false);
   /** "Advanced" is closed unless something in it is in use, or the user opened it. */
   const [advanced, setAdvanced] = useState<boolean | null>(null);
   const headline = useRef<HTMLDivElement>(null);
@@ -202,29 +216,52 @@ export function App() {
   const current = overview?.status.current;
   const strictBreak = current?.strict === true && current.phase === "break";
 
+  const showOnboarding = Boolean(draft && overview && (tourOpen || (overview.welcome && !welcomed)));
+
+  if (showOnboarding && draft && overview) {
+    return (
+      <>
+        <Onboarding
+          overview={overview}
+          draft={draft}
+          change={change}
+          onTestBlink={() => act(api.testBlink)}
+          onFinish={() => {
+            setWelcomed(true);
+            setTourOpen(false);
+            // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
+            window.requestAnimationFrame(() => headline.current?.focus());
+          }}
+        />
+        <footer className={shownNotice ? "show" : ""}>
+          <span className="notice" role="alert">{shownNotice?.text}</span>
+          {shownNotice && (
+            <button
+              tabIndex={0}
+              onClick={() => {
+                setFailure(null);
+                setDismissed(notice);
+              }}
+            >
+              OK
+            </button>
+          )}
+        </footer>
+      </>
+    );
+  }
+
   return (
     <div className="app">
       <header>
         <div className="brand">
-          <div className="logo" aria-hidden="true" />
+          <BrandMark />
           <h1>Blink</h1>
         </div>
         {overview && <span className={`pill state-${overview.status.state}`}>{STATE_LABEL[overview.status.state]}</span>}
       </header>
 
       <main>
-        {overview?.welcome && !welcomed && draft && (
-          <Welcome
-            mac={overview.platform === "macos"}
-            draft={draft}
-            change={change}
-            onDone={() => {
-              setWelcomed(true);
-              // The button goes with the card: keep the keyboard and VoiceOver on the page.
-              headline.current?.focus();
-            }}
-          />
-        )}
         {overview && <StatusCard overview={overview} settings={saved} headline={headline} />}
         {overview && <Week history={overview.history} firstDay={overview.firstDay} />}
 
@@ -250,7 +287,7 @@ export function App() {
 
         {/* Both are needed: the platform decides how shortcuts are shown and which switches exist. */}
         {draft && overview && (
-          <Controls draft={draft} saved={saved} change={change} bad={bad} badExactly={(field) => invalid.get(field)} reminderErrors={reminderErrors} overview={overview} act={act} advancedOpen={advancedOpen} setAdvanced={setAdvanced} />
+          <Controls draft={draft} saved={saved} change={change} bad={bad} badExactly={(field) => invalid.get(field)} reminderErrors={reminderErrors} overview={overview} act={act} advancedOpen={advancedOpen} setAdvanced={setAdvanced} onOpenTour={() => setTourOpen(true)} />
         )}
       </main>
 
@@ -286,6 +323,7 @@ function Controls(props: {
   act: (action: () => Promise<void>) => Promise<void>;
   advancedOpen: boolean;
   setAdvanced: (open: boolean) => void;
+  onOpenTour: () => void;
 }) {
   const { draft, saved, change, bad, reminderErrors, overview, act } = props;
   const platform: Platform = overview.platform;
@@ -402,10 +440,16 @@ function Controls(props: {
 
       <Section title="General">
         <Toggle label="Launch Blink at login" checked={draft.launchAtLogin} onChange={(launchAtLogin) => change((s) => ({ ...s, launchAtLogin }))} />
+        <Toggle
+          label={mac ? "Show Blink in the menu bar" : "Show Blink in the notification area"}
+          hint={`Without it, open Blink again (${mac ? "Spotlight or the Applications folder" : "the Start menu"}) to come back to this window. Reminders and shortcuts carry on.`}
+          checked={draft.menuBarIcon}
+          onChange={(menuBarIcon) => change((s) => ({ ...s, menuBarIcon }))}
+        />
         {mac && (
           <Toggle
             label="Show the time to the next break in the menu bar"
-            hint="Without it, only the eye is shown; it closes while Blink is paused."
+            hint={draft.menuBarIcon ? "Without it, only the eye is shown; it closes while Blink is paused." : "Not used while Blink is not in the menu bar."}
             checked={draft.menuBarTimer}
             onChange={(menuBarTimer) => change((s) => ({ ...s, menuBarTimer }))}
           />
@@ -417,6 +461,23 @@ function Controls(props: {
           onChange={(autoUpdate) => change((s) => ({ ...s, autoUpdate }))}
         />
         <UpdateRow overview={overview} act={act} />
+        <div className="update">
+          <span className="text">
+            <span>Welcome tour</span>
+            <small>Preview Blink's reminders and setup again.</small>
+          </span>
+          <button tabIndex={0} onClick={props.onOpenTour}>Open tour</button>
+        </div>
+        {/* The menu of the icon is where Blink is quit; without the icon, here. */}
+        {!draft.menuBarIcon && (
+          <div className="update">
+            <span className="text">
+              <span>Blink keeps running when this window is closed</span>
+              <small>{mac ? "It is not in the menu bar, so quit it here." : "It is not in the notification area, so quit it here."}</small>
+            </span>
+            <button tabIndex={0} onClick={() => act(quit)}>Quit Blink</button>
+          </div>
+        )}
       </Section>
 
       <details className="card advanced" open={props.advancedOpen} onToggle={(e) => props.setAdvanced(e.currentTarget.open)}>
@@ -529,34 +590,6 @@ function TimeInput(props: { label: string; describedBy?: string; value: number; 
       />
       {invalid && <span className="sr-only" id={reasonId}>{invalid}</span>}
     </span>
-  );
-}
-
-/** The first run: where Blink lives, what happens next, and the one choice worth making now. */
-function Welcome({ mac, draft, change, onDone }: { mac: boolean; draft: Settings; change: (patch: (s: Settings) => Settings) => void; onDone: () => void }) {
-  const every = (secs: number) => formatSpan(secs * 1000);
-  const breaks =
-    draft.style === "minimal"
-      ? "Every reminder is a thin line of light on the screen edges that you can ignore."
-      : draft.preBreakWarningSecs === 0
-        ? `A break covers the screen until it ends; ${mac ? "the menu bar item" : "the tray icon"} can snooze or skip it.`
-        : `A break starts after a ${draft.preBreakWarningSecs} s warning at the top of the screen, which can snooze or skip it; then it covers the screen until it ends.`;
-  return (
-    <section className="card welcome" aria-labelledby="welcome-title">
-      <h2 id="welcome-title">Welcome to Blink</h2>
-      <p>
-        Blink runs in the {mac ? "menu bar at the top of the screen (the eye)" : "notification area of the taskbar"}, not in a window.
-        Click it to take a break, pause, or come back here.
-      </p>
-      <p>
-        From now on: a blink nudge every {every(draft.blink.intervalSecs)}, an eye break every {every(draft.shortBreak.intervalSecs)} and a long
-        break every {every(draft.longBreak.intervalSecs)}. {breaks} They wait while you're away or in a call. Everything below applies as you change it.
-      </p>
-      <div className="welcome-end">
-        <Toggle label="Launch Blink at login" hint="Also under General, below." checked={draft.launchAtLogin} onChange={(launchAtLogin) => change((s) => ({ ...s, launchAtLogin }))} />
-        <button tabIndex={0} className="primary" onClick={onDone}>Got it</button>
-      </div>
-    </section>
   );
 }
 

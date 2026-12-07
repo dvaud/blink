@@ -49,6 +49,12 @@ shortcuts: Shortcuts,
  */
 autoUpdate: boolean, 
 /**
+ * Show Blink's icon in the menu bar (macOS) or the notification area (Windows). Without it
+ * Blink runs unseen: opening the app again shows the settings window, and the shortcuts
+ * keep working.
+ */
+menuBarIcon: boolean, 
+/**
  * macOS: show the time to the next break next to the menu bar icon. Without it the icon
  * alone is shown, and it closes its eye while Blink is paused.
  */

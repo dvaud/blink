@@ -52,6 +52,8 @@ export const api = {
   checkForUpdates: () => invoke<UpdateStatus>("check_for_updates"),
   /** Installs the downloaded update and restarts Blink. */
   installUpdate: () => invoke<void>("install_update"),
+  /** Quits Blink, as "Quit Blink" in the tray menu does. */
+  quit: () => invoke<void>("quit"),
 };
 
 /**

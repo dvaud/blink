@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blink app icon</title>
+<!--
+  The app icon's source. scripts/render-icon.mjs renders it to PNG and builds every icon in src-tauri/icons from it;
+  open it in a browser to look at it.
+
+  Silk Aurora: sweeping diagonal aurora curtains in Blink's reminder palette (night sky, teal, violet, pink) behind
+  a sculpted pearl-white closed eye with gently curved lashes — calm, restful, and legible down to 16 px.
+
+  Query parameters:
+    inset   gap round the tile, in pixels of the 1024 canvas: 100 is the macOS grid (an 824 tile), less elsewhere
+    shadow  0 leaves out the tile's drop shadow (the macOS grid has room for it; tighter insets don't)
+-->
+<style>html, body { margin: 0; background: transparent; } svg { display: block; }</style>
+</head>
+<body>
+<svg id="icon" width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Blink"></svg>
+<script>
+const query = new URLSearchParams(location.search);
+const inset = Number(query.get("inset") ?? 100);
+const shadow = query.get("shadow") !== "0";
+
+// The colours of design.ts (TOKENS).
+const T = { night: "#070d22", teal: "#2de5b5", violet: "#7c5cf6", pink: "#f472d0", ink: "#f5f3ff" };
+
+/** The tile: straight sides joined by continuous (superellipse) corners, like Apple's icon shape. */
+function tilePath(x0, y0, size) {
+  const n = 3.6, e = size * 0.31, steps = 90;
+  const centres = [[x0 + size - e, y0 + e], [x0 + size - e, y0 + size - e], [x0 + e, y0 + size - e], [x0 + e, y0 + e]];
+  let d = "";
+  centres.forEach(([cx, cy], corner) => {
+    for (let i = 0; i <= steps; i++) {
+      const t = -Math.PI / 2 + (corner + i / steps) * (Math.PI / 2);
+      const c = Math.cos(t), s = Math.sin(t);
+      d += `${d ? "L" : "M"}${(cx + e * Math.sign(c) * Math.abs(c) ** (2 / n)).toFixed(2)} ${(cy + e * Math.sign(s) * Math.abs(s) ** (2 / n)).toFixed(2)}`;
+    }
+  });
+  return d + "Z";
+}
+
+const size = 1024 - 2 * inset;
+const k = size / 824; // everything inside the tile is drawn on an 824-unit grid
+const tile = tilePath(inset, inset, size);
+const tileInner = tilePath(inset + 3 * k, inset + 3 * k, size - 6 * k);
+
+// Resting closed-eye silhouette: graceful curved lid and three gently outward-sweeping lashes.
+const lidArc = "M 154 340 C 240 490, 584 490, 670 340";
+const lashL = "M 274 426 Q 246 474, 214 504";
+const lashC = "M 412 458 L 412 544";
+const lashR = "M 550 426 Q 578 474, 610 504";
+
+document.getElementById("icon").innerHTML = `
+<defs>
+  <clipPath id="tile"><path d="${tile}"/></clipPath>
+  <filter id="drop" x="-18%" y="-18%" width="136%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="${16 * k}"/>
+    <feOffset dy="${12 * k}"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.40"/></feComponentTransfer>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="b38" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="38"/></filter>
+  <filter id="b18" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="gdrop" x="-25%" y="-25%" width="150%" height="165%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+    <feOffset dy="15"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.46"/></feComponentTransfer>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="824" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#060922"/>
+    <stop offset="0.52" stop-color="#131246"/>
+    <stop offset="1" stop-color="#071a36"/>
+  </linearGradient>
+  <linearGradient id="rib1" x1="0" y1="620" x2="824" y2="150" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="${T.teal}" stop-opacity="0.92"/>
+    <stop offset="0.46" stop-color="${T.violet}" stop-opacity="0.92"/>
+    <stop offset="1" stop-color="${T.pink}" stop-opacity="0.92"/>
+  </linearGradient>
+  <linearGradient id="rib2" x1="0" y1="780" x2="824" y2="330" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#0fa69a" stop-opacity="0.82"/>
+    <stop offset="0.52" stop-color="${T.teal}" stop-opacity="0.86"/>
+    <stop offset="1" stop-color="${T.violet}" stop-opacity="0.65"/>
+  </linearGradient>
+  <linearGradient id="eye" x1="412" y1="316" x2="412" y2="554" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#ffffff"/>
+    <stop offset="0.58" stop-color="${T.ink}"/>
+    <stop offset="1" stop-color="#c4faec"/>
+  </linearGradient>
+  <linearGradient id="hi" x1="154" y1="340" x2="670" y2="340" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+    <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.95"/>
+    <stop offset="1" stop-color="#ffffff" stop-opacity="0.28"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1="${inset}" x2="0" y2="${inset + size}" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="rgba(255,255,255,0.34)"/>
+    <stop offset="0.32" stop-color="rgba(255,255,255,0.05)"/>
+    <stop offset="0.80" stop-color="rgba(255,255,255,0)"/>
+    <stop offset="1" stop-color="rgba(45,229,181,0.18)"/>
+  </linearGradient>
+</defs>
+
+${shadow ? `<g filter="url(#drop)"><path d="${tile}" fill="${T.night}"/></g>` : ""}
+<g clip-path="url(#tile)">
+  <g transform="translate(${inset} ${inset}) scale(${k})">
+    <rect width="824" height="824" fill="url(#bg)"/>
+    <!-- Sweeping silk aurora ribbons -->
+    <path d="M -80 560 C 160 315, 480 455, 900 95 L 900 390 C 520 685, 200 580, -80 795 Z"
+          fill="url(#rib1)" opacity="0.78" filter="url(#b38)"/>
+    <path d="M -60 720 C 210 495, 560 640, 880 335 L 880 880 L -60 880 Z"
+          fill="url(#rib2)" opacity="0.76" filter="url(#b38)"/>
+    <!-- Soft silk crest -->
+    <path d="M -40 590 C 215 380, 525 495, 864 190"
+          fill="none" stroke="#ffd4f3" stroke-width="32" opacity="0.44" filter="url(#b18)"/>
+    <!-- Sculpted resting eye -->
+    <g transform="translate(0 -6)" filter="url(#gdrop)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="${lashL}" stroke="url(#eye)" stroke-width="42"/>
+      <path d="${lashC}" stroke="url(#eye)" stroke-width="44"/>
+      <path d="${lashR}" stroke="url(#eye)" stroke-width="42"/>
+      <path d="${lidArc}" stroke="url(#eye)" stroke-width="56"/>
+      <path d="${lidArc}" stroke="url(#hi)" stroke-width="12" opacity="0.78" transform="translate(0 -13)"/>
+    </g>
+  </g>
+  <path d="${tileInner}" fill="none" stroke="url(#rim)" stroke-width="${5 * k}"/>
+</g>`;
+</script>
+</body>
+</html>

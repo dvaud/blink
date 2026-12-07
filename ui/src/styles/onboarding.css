@@ -1,0 +1,934 @@
+/* ── Curtain-inspired Silk Aurora onboarding ─────────────────────────────── */
+
+.ob-shell {
+  max-width: 616px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 18px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Adaptive luminous outer frame (echoing Curtain's production frame in Blink's Silk Aurora palette). */
+.ob-frame {
+  width: 100%;
+  padding: 4px;
+  border-radius: 25px;
+  background: linear-gradient(135deg, rgb(45 229 181 / 0.52), rgb(124 92 246 / 0.56) 52%, rgb(244 114 208 / 0.48));
+  box-shadow: 0 22px 60px rgb(2 5 18 / 0.55);
+  transition: background 320ms ease;
+}
+
+.ob-frame.step-light.demo-long {
+  background: linear-gradient(135deg, rgb(124 92 246 / 0.62), rgb(244 114 208 / 0.58) 54%, rgb(45 229 181 / 0.48));
+}
+
+.ob-frame.step-rhythm {
+  background: linear-gradient(135deg, rgb(124 92 246 / 0.56), rgb(45 229 181 / 0.48) 60%, rgb(124 92 246 / 0.42));
+}
+
+.ob-frame.step-ready {
+  background: linear-gradient(135deg, rgb(45 229 181 / 0.62), rgb(124 92 246 / 0.52) 55%, rgb(244 114 208 / 0.48));
+}
+
+@media (prefers-color-scheme: light) {
+  .ob-frame {
+    box-shadow: 0 18px 46px rgb(22 30 78 / 0.14);
+  }
+}
+
+.card.ob-stage {
+  position: relative;
+  min-height: 688px;
+  padding: 0;
+  border-radius: 21px;
+  border: 1px solid var(--edge);
+  background: #0a1029;
+  box-shadow: inset 0 1px 0 var(--card-shine);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  backdrop-filter: none;
+}
+
+@media (prefers-color-scheme: light) {
+  .card.ob-stage {
+    background: #fafbff;
+  }
+}
+
+/* ── top chrome ──────────────────────────────────────────────────────────── */
+
+.ob-top {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 4px;
+  min-height: 48px;
+}
+
+.step-blink .ob-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.ob-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ob-top-skip {
+  padding: 5px 10px;
+}
+
+.ob-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-mini-logo {
+  width: 24px;
+  height: 24px;
+  display: block;
+  border-radius: 6px;
+}
+
+.ob-crumb-app {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.ob-crumb-sep {
+  color: var(--ink-soft);
+}
+
+.ob-crumb-step {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--ink-soft);
+}
+
+.ob-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--ink-soft);
+  background: var(--control);
+  border: 1px solid var(--edge);
+}
+
+.ob-close:hover {
+  color: var(--ink);
+  background: var(--control-hover);
+}
+
+.ob-body {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Act I: Opening Silk Aurora Blink ────────────────────────────────────── */
+
+.ob-act1 {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 32px 54px;
+  overflow: hidden;
+}
+
+/* Curved top & bottom silk-aurora eyelid curtains */
+.ob-lid {
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  height: 150px;
+  pointer-events: none;
+  transition: transform 480ms cubic-bezier(0.32, 0.04, 0.24, 1);
+}
+
+.ob-lid-top {
+  top: -78px;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+  background:
+    radial-gradient(60% 100% at 50% 100%, rgb(244 114 208 / 0.42), transparent 72%),
+    linear-gradient(180deg, rgb(45 229 181 / 0.28), rgb(124 92 246 / 0.34));
+  box-shadow: 0 8px 34px rgb(244 114 208 / 0.28);
+}
+
+.ob-lid-bottom {
+  bottom: -94px;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background:
+    radial-gradient(60% 100% at 50% 0%, rgb(45 229 181 / 0.36), transparent 72%),
+    linear-gradient(0deg, rgb(45 229 181 / 0.26), rgb(124 92 246 / 0.26));
+  box-shadow: 0 -8px 32px rgb(45 229 181 / 0.22);
+}
+
+.ob-act1.closing .ob-lid-top {
+  transform: translateY(310px) scaleY(2.2);
+}
+
+.ob-act1.closing .ob-lid-bottom {
+  transform: translateY(-280px) scaleY(2.2);
+}
+
+.ob-act1.closing .ob-hero {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+.ob-hero {
+  position: relative;
+  z-index: 2;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  transition: opacity 280ms ease, transform 280ms ease;
+}
+
+.ob-hero-icon-wrap {
+  margin-bottom: 6px;
+  padding: 6px;
+  border-radius: 24px;
+  background: radial-gradient(circle, rgb(124 92 246 / 0.26), transparent 72%);
+}
+
+.ob-hero-logo {
+  width: 78px;
+  height: 78px;
+  display: block;
+  border-radius: 18px;
+  filter: drop-shadow(0 12px 28px rgb(45 229 181 / 0.26));
+}
+
+.ob-eyebrow {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.ob-hero-title {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.ob-hero-sub {
+  margin: 2px 0 8px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.ob-hero-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ob-cta {
+  padding: 11px 24px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-link {
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.ob-link:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink);
+}
+
+/* ── Shared act layout (Acts II–IV) ──────────────────────────────────────── */
+
+.ob-act {
+  flex: 1;
+  padding: 8px 26px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ob-head {
+  display: grid;
+  gap: 5px;
+}
+
+.ob-title {
+  margin: 0;
+  font-size: 25px;
+  line-height: 1.18;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.ob-title:focus { outline: none; }
+.ob-title:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 4px; border-radius: 4px; }
+
+.ob-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--ink-soft);
+}
+
+/* ── Act II: Live Reminder Sandbox ───────────────────────────────────────── */
+
+.ob-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ob-try-btn {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  border-radius: 999px;
+}
+
+.ob-demo-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9.2;
+  border-radius: 15px;
+  overflow: hidden;
+  border: 1px solid var(--edge-strong);
+  background: #0d1326;
+  box-shadow: 0 12px 30px rgb(2 5 18 / 0.34);
+}
+
+.ob-mock-desk {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(140deg, #1b2440, #0d1222 72%);
+}
+
+.ob-mock-win {
+  position: absolute;
+  border-radius: 8px;
+  background: #171a29;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.38);
+  overflow: hidden;
+}
+
+.ob-mock-win-back {
+  left: 7%;
+  top: 12%;
+  width: 48%;
+  height: 60%;
+  opacity: 0.78;
+}
+
+.ob-mock-win-front {
+  right: 8%;
+  bottom: 11%;
+  width: 56%;
+  height: 62%;
+}
+
+.ob-mock-tb {
+  height: 18px;
+  padding: 0 8px;
+  background: #23273a;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ob-mock-tb i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.25);
+}
+
+.ob-mock-lines {
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.ob-mock-lines span {
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.14);
+}
+
+.ob-mock-code {
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #cdd2e6;
+}
+
+.ob-mock-code em { font-style: normal; }
+.ob-mock-code .k1 { color: #c792ea; }
+.ob-mock-code .k2 { color: #82aaff; }
+.ob-mock-code .k3 { color: #2de5b5; }
+.ob-mock-code .k4 { color: #f78c6c; }
+.ob-mock-code .cm { color: #7a819e; }
+
+.ob-demo-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Crisp CSS fallback when WebGL2 is unavailable */
+.ob-demo-fallback {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ob-demo-fallback.style-full.kind-nudge {
+  box-shadow: inset 0 0 0 2px rgb(45 229 181 / 0.72), inset 0 28px 42px -10px rgb(244 114 208 / 0.45), inset 0 -18px 34px -8px rgb(124 92 246 / 0.45);
+}
+
+.ob-demo-fallback.style-full.kind-short {
+  background: radial-gradient(80% 70% at 50% 0%, rgb(45 229 181 / 0.26), transparent 65%), linear-gradient(180deg, #0b1433, #070d22);
+}
+
+.ob-demo-fallback.style-full.kind-long {
+  background: radial-gradient(50% 60% at 50% 50%, rgb(244 114 208 / 0.24), transparent 65%), linear-gradient(180deg, #17123c, #070d22);
+}
+
+.ob-demo-fallback.style-minimal {
+  box-shadow: inset 0 0 0 3px rgb(45 229 181 / 0.85), inset 0 0 14px rgb(124 92 246 / 0.65);
+}
+
+.ob-demo-hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #f5f3ff;
+  pointer-events: none;
+  text-shadow: 0 2px 14px rgb(7 13 34 / 0.65);
+}
+
+.ob-hud-cap {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.22em;
+  opacity: 0.8;
+}
+
+.ob-hud-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.ob-hud-num {
+  font-size: 32px;
+  font-weight: 250;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.ob-hud-line {
+  width: 112px;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.18);
+  overflow: hidden;
+}
+
+.ob-hud-line i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transform-origin: left;
+}
+
+.ob-demo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.ob-demo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: none;
+}
+
+.ob-demo-card:hover {
+  background: var(--control-hover);
+  border-color: var(--edge-strong);
+}
+
+.ob-demo-card.selected {
+  background: var(--accent-bg);
+  border-color: var(--accent-edge);
+}
+
+.ob-demo-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.ob-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.swatch-nudge { background: linear-gradient(135deg, #2de5b5, #f472d0); }
+.swatch-short { background: linear-gradient(135deg, #2de5b5, #7c5cf6); }
+.swatch-long { background: linear-gradient(135deg, #7c5cf6, #f472d0); }
+
+.ob-demo-cadence {
+  font-size: 11px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ob-demo-card strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ob-demo-card small {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.ob-stage-caption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+/* ── Act III: Rhythm Presets & Smart Setup Deck ──────────────────────────── */
+
+.ob-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.ob-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: none;
+}
+
+.ob-preset:hover {
+  background: var(--control-hover);
+  border-color: var(--edge-strong);
+}
+
+.ob-preset.active {
+  background: var(--accent-bg);
+  border-color: var(--accent-edge);
+}
+
+.ob-preset-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ob-preset strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.ob-badge {
+  padding: 2px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 650;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.ob-preset-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ob-preset small {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.ob-setup-deck {
+  display: grid;
+  gap: 9px;
+}
+
+.ob-setup-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+.ob-setup-toggle {
+  cursor: pointer;
+}
+
+.ob-setup-info {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ob-setup-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--accent-text);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-edge);
+}
+
+.ob-setup-text {
+  display: grid;
+  gap: 2px;
+}
+
+.ob-setup-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ob-setup-text small {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.ob-inline-toggle {
+  padding: 0;
+}
+
+/* ── Act IV: Ready / Where Blink Lives ───────────────────────────────────── */
+
+.ob-act4 {
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+  padding-top: 18px;
+  padding-bottom: 24px;
+}
+
+.ob-menubar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ob-menubar {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 18px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge-strong);
+  box-shadow: 0 10px 26px var(--card-shadow);
+}
+
+.ob-mb-muted {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ob-mb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent);
+  box-shadow: 0 4px 16px rgb(45 229 181 / 0.30);
+}
+
+.ob-mb-eye {
+  width: 17px;
+  height: 12px;
+  display: block;
+}
+
+.ob-mb-win-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  border-radius: 4px;
+}
+
+.ob-menubar-caption {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.ob-finale-head {
+  display: grid;
+  gap: 6px;
+  max-width: 440px;
+}
+
+.ob-title-center,
+.ob-sub-center {
+  text-align: center;
+}
+
+.ob-tips {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.ob-tip {
+  padding: 13px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ob-tip-badge {
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-edge);
+}
+
+.ob-tip-badge.ob-kbd {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+.ob-tip strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ob-tip small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+/* ── Bottom navigation bar ───────────────────────────────────────────────── */
+
+.ob-nav {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--edge-subtle);
+}
+
+.ob-nav-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.ob-nav-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ob-ghost {
+  padding: 7px 11px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-soft);
+}
+
+.ob-ghost:hover {
+  background: var(--control);
+  border-color: transparent;
+  color: var(--ink);
+}
+
+.ob-next {
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ob-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ob-dot {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--switch-off);
+  box-shadow: none;
+  transition: width 260ms cubic-bezier(0.3, 1.3, 0.5, 1), background 200ms ease;
+}
+
+.ob-dot:hover {
+  background: var(--edge-strong);
+  border-color: transparent;
+}
+
+.ob-dot.done {
+  background: var(--accent-edge);
+}
+
+.ob-dot.active {
+  width: 24px;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+}
+
+.ob-dot:active { transform: none; }
+
+/* ── Narrow viewport ─────────────────────────────────────────────────────── */
+
+@media (max-width: 520px) {
+  .ob-shell { padding: 10px; }
+  .card.ob-stage { min-height: 0; }
+  .ob-act { padding: 6px 16px 14px; }
+  .ob-demo-grid,
+  .ob-presets,
+  .ob-tips { grid-template-columns: 1fr; }
+  .ob-setup-card { flex-direction: column; align-items: flex-start; }
+  .ob-nav {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 12px;
+    padding: 12px 14px 14px;
+  }
+  .ob-dots {
+    grid-column: 1 / -1;
+    order: -1;
+    justify-content: center;
+  }
+}

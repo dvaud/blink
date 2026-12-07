@@ -2,6 +2,7 @@ import { log } from "../lib/log";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles/settings.css";
+import "../styles/onboarding.css";
 import { api, errorMessage } from "../lib/api";
 import { App, closeWhenSaved } from "./App";
 import { setupZoom } from "./zoom";

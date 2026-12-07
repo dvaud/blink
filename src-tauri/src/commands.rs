@@ -193,3 +193,16 @@ pub async fn check_for_updates(app: AppHandle) -> CmdResult<UpdateStatus> {
 pub async fn install_update(app: AppHandle) -> CmdResult {
     updater::install_and_restart(&app)
 }
+
+/// Quits Blink, as "Quit Blink" in the tray menu does. The settings window offers it while the
+/// tray icon is turned off: on Windows nothing else could.
+#[tauri::command]
+pub async fn quit(app: AppHandle) {
+    quit_app(&app);
+}
+
+pub fn quit_app(app: &AppHandle) {
+    log::info!("quitting");
+    engine::save(app);
+    app.exit(0);
+}

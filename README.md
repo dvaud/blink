@@ -84,14 +84,19 @@ This is the MVP: every core function works, with a basic but animated UI to test
     another time zone and a clock set back or forward apply at once. A clock set back to before the start
     makes Blink quiet until the hours begin again.
 - **Tray / menu bar**: time to the next break (shown next to the icon on macOS, unless turned off in
-  Settings → General; the eye closes while Blink is paused); take a break now; skip or snooze the warning or
-  break that is on (not during a strict break); pause for 30 min, 1 h or until tomorrow; resume; settings;
-  check for updates; quit. On macOS Blink lives in the menu bar; while its settings window is open it is
-  also in the Dock and ⌘Tab with its own menus (View zooms, Window minimises or closes settings), so the
-  window can't get lost behind other apps. The usual Mac keys work: ⌘, opens settings (above the break
-  screen during a break), ⌘W closes the settings window, ⌘Q quits, and copy and paste work in its fields;
-  ⌘H and ⌘W can't put a break screen away. When a break ends, the app you were in gets the keyboard back
-  and stays in front.
+  Settings → General; the eye closes while Blink is paused). Its menu holds only what is needed while
+  working: what Blink is doing; skip or snooze the warning or break that is on (not during a strict break);
+  take a break now (an eye break, or the break a warning announces); pause for 30 min, 1 h or until tomorrow
+  (a submenu; Resume takes its place while paused); settings; restart to update, once an update is ready;
+  quit. The rest is in the settings window: a long break or a blink nudge now, checking for updates.
+  - The icon can be turned off (Settings → General → Show Blink in the menu bar / notification area). Blink
+    then runs unseen: reminders and shortcuts carry on, and opening Blink again (Spotlight or Applications;
+    the Start menu) shows the settings window, which then also has a **Quit Blink** button.
+  - On macOS Blink lives in the menu bar; while its settings window is open it is also in the Dock and ⌘Tab
+    with its own menus (View zooms, Window minimises or closes settings), so the window can't get lost
+    behind other apps. The usual Mac keys work: ⌘, opens settings (above the break screen during a break),
+    ⌘W closes the settings window, ⌘Q quits, and copy and paste work in its fields; ⌘H and ⌘W can't put a
+    break screen away. When a break ends, the app you were in gets the keyboard back and stays in front.
 - **Global shortcuts** that work in any app, each changeable or removable in settings:
 
   | Action | Windows | macOS |
@@ -106,7 +111,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
   the background and verify its signature. It installs when you choose **Restart to update** (tray or settings),
   never by itself in the middle of your work. Can be switched off.
 - **Settings window**: intervals and durations, reminders over fullscreen apps, warning and snooze length, the
-  end-of-break chime, smart pause options, work hours, shortcuts, launch at login, the menu bar timer (macOS), updates.
+  end-of-break chime, smart pause options, work hours, shortcuts, launch at login, the menu bar or tray icon, the menu bar timer (macOS), updates.
   Changes apply as they are made, as in macOS's own settings: a switch or a choice at once, a number when
   it is entered (Return, Tab or clicking elsewhere); a value the app can't accept is put back and the
   reason shown. Under **Advanced** (closed until you open it, or until one of them is on): *Always
@@ -194,7 +199,7 @@ Properties → Digital Signatures. A signed and notarized macOS build opens with
 Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → break cycle quickly.
 
 1. First launch: the tray/menu bar icon appears and the settings window opens.
-2. **Blink nudge** (settings or tray): the edges of every monitor light up, light dips from the top edge (no
+2. **Blink nudge** (settings): the edges of every monitor light up, light dips from the top edge (no
    word or box), and everything is gone after 3 s. You can click and type through it, and keyboard focus
    stays in your app.
 3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
@@ -214,12 +219,19 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
    a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
    Space), also on a MacBook with a notch, and a video player's own fullscreen.
-8. macOS only: with an app in native fullscreen, trigger a nudge from the menu bar. The overlay must appear over
-   the fullscreen app.
-9. Tray: pause 30 min shows "Paused for 30 min" (macOS: the menu bar eye closes); Resume works. During a
-   warning or break the menu offers "Skip this break" and "Snooze this break" under the status line. Strict
-   mode (Settings → Advanced) hides Skip/Snooze on the break screen and in the menu, and greys out the pause
-   items during a break. macOS: Settings → General → turn off the menu bar time: only the eye is left.
+8. macOS only: with an app in native fullscreen, choose "Take a break now" from the menu bar (move the
+   pointer to the top of the screen). The break's line of light must appear over the fullscreen app.
+9. Tray: the menu is short (status, Take a break now, Pause, Settings, Quit). Pause → For 30 minutes shows
+   "Paused for 30 min" (macOS: the menu bar eye closes) and Resume takes the place of Pause; Resume works.
+   During a warning or break the menu offers "Skip this break" and "Snooze this break" under the status line.
+   Strict mode (Settings → Advanced) hides Skip/Snooze on the break screen and in the menu, and greys out
+   Pause and "Take a break now" during a break. macOS: Settings → General → turn off the menu bar time: only
+   the eye is left.
+   Turn off "Show Blink in the menu bar" (Windows: "… in the notification area"): the icon goes at once, a
+   **Quit Blink** button appears under General, and reminders and shortcuts carry on. Close settings and
+   open Blink again (Spotlight, Applications, the Start menu): the settings window comes back. Quit and
+   start Blink with the icon off: no icon appears, not even for a moment. Turn it on again: the icon is
+   back with its time, and (macOS, VoiceOver) still reads "Blink, Eye break in …".
 10. Launch at login: switch it on (it applies at once), log out and in.
 11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
     break continues where it was, and a pause is still on.
@@ -256,7 +268,7 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
     the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
     sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
-    break. Each should be easy to notice and easy to ignore. "Take an eye break" from the tray while a
+    break. Each should be easy to notice and easy to ignore. "Take a break now" from the tray while a
     minimal break runs starts the break over.
 19. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
     (the default), play a video fullscreen: the breaks and nudges appear over it in their minimal form, the

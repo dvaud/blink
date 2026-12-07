@@ -401,6 +401,48 @@ fn status_says_when_a_break_can_be_ended_or_paused() {
     assert!(!sim.s.status().can_pause());
 }
 
+/// The tray offers "Take a break now" by `Status::can_take_break`: exactly when the scheduler
+/// would start one.
+#[test]
+fn status_says_when_a_break_can_be_taken() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    assert!(sim.s.status().can_take_break(), "while working");
+
+    // A warning: the break it announces can start now.
+    sim.work(10 * MIN + 5 * SEC);
+    assert_eq!(sim.s.current().unwrap().phase, PhaseKind::Warning);
+    assert!(sim.s.status().can_take_break());
+
+    // A break that covers the screen: no second one.
+    let now = sim.now;
+    ok(sim.s.take_break(BreakKind::Short, now));
+    assert!(!sim.s.status().can_take_break());
+    assert_eq!(
+        sim.s.take_break(BreakKind::Short, now),
+        Err(CommandError::AlreadyOnBreak)
+    );
+
+    // A minimal break starts over as the break asked for.
+    s.style = ReminderStyle::Minimal;
+    let mut sim = Sim::new(s.clone());
+    ok(sim.s.take_break(BreakKind::Short, 0));
+    assert!(sim.s.current().unwrap().minimal);
+    assert!(sim.s.status().can_take_break());
+    assert!(sim.s.take_break(BreakKind::Short, 0).is_ok());
+
+    // Not in strict mode.
+    s.strict_mode = true;
+    let mut sim = Sim::new(s);
+    ok(sim.s.take_break(BreakKind::Short, 0));
+    assert!(!sim.s.status().can_take_break());
+    assert_eq!(
+        sim.s.take_break(BreakKind::Short, 0),
+        Err(CommandError::AlreadyOnBreak)
+    );
+}
+
 #[test]
 fn skip_ends_a_break_and_restarts_its_timer() {
     let mut s = settings();

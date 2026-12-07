@@ -151,6 +151,24 @@ fn the_menu_bar_timer_is_on_unless_turned_off() {
 }
 
 #[test]
+fn the_menu_bar_icon_is_shown_unless_turned_off() {
+    assert!(Settings::default().menu_bar_icon);
+    // Files from before the setting existed keep the icon: nobody loses the way into Blink.
+    assert!(
+        Settings::from_json(r#"{"menuBarTimer": false}"#)
+            .unwrap()
+            .menu_bar_icon
+    );
+    let s = Settings {
+        menu_bar_icon: false,
+        ..Settings::default()
+    };
+    let json = s.to_json();
+    assert!(json.contains("\"menuBarIcon\": false"));
+    assert_eq!(Settings::from_json(&json).unwrap(), s);
+}
+
+#[test]
 fn loading_rejects_garbage() {
     assert!(Settings::from_json("not json").is_err());
 }
