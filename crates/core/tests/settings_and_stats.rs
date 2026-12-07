@@ -147,7 +147,7 @@ fn break_end_chime_defaults_to_kalimba_and_loads_leniently() {
         (BreakChime::Kalimba, "\"breakEndChime\": \"kalimba\""),
         (BreakChime::Marimba, "\"breakEndChime\": \"marimba\""),
         (BreakChime::FeltPiano, "\"breakEndChime\": \"feltPiano\""),
-        (BreakChime::Classic, "\"breakEndChime\": \"classic\""),
+        (BreakChime::Modern, "\"breakEndChime\": \"modern\""),
     ] {
         let s = Settings {
             break_end_chime: chime,
@@ -157,6 +157,13 @@ fn break_end_chime_defaults_to_kalimba_and_loads_leniently() {
         assert!(json.contains(expected), "{json}");
         assert_eq!(Settings::from_json(&json).unwrap(), s);
     }
+    // Earlier test builds saved `modern` as `classic`.
+    assert_eq!(
+        Settings::from_json(r#"{"breakEndChime": "classic"}"#)
+            .unwrap()
+            .break_end_chime,
+        BreakChime::Modern
+    );
     // An unknown chime falls back to the default without losing other settings.
     let odd = Settings::from_json(r#"{"breakEndChime": "gong", "strictMode": true}"#).unwrap();
     assert_eq!(odd.break_end_chime, BreakChime::Kalimba);

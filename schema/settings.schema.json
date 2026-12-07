@@ -145,9 +145,9 @@
           "const": "feltPiano"
         },
         {
-          "description": "Blink's original two-note sine chime (`E5 → A5`).",
+          "description": "Soft two-note Web Audio sine chime (`E5 → A5`).",
           "type": "string",
-          "const": "classic"
+          "const": "modern"
         }
       ]
     },

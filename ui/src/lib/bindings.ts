@@ -64,7 +64,7 @@ menuBarIcon: boolean,
  */
 menuBarTimer: boolean, };
 
-export type BreakChime = "kalimba" | "marimba" | "feltPiano" | "classic";
+export type BreakChime = "kalimba" | "marimba" | "feltPiano" | "modern";
 
 export type ReminderStyle = "full" | "minimal";
 

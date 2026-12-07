@@ -64,8 +64,8 @@ pub enum BreakChime {
     Marimba,
     /// Soft felt-muted upright piano open chord (`F4 → C5 → G5`).
     FeltPiano,
-    /// Blink's original two-note sine chime (`E5 → A5`).
-    Classic,
+    /// Soft two-note Web Audio sine chime (`E5 → A5`).
+    Modern,
 }
 
 /// How a reminder is shown.
@@ -369,6 +369,11 @@ impl Settings {
 
 /// Rewrites what older versions saved into today's fields, before the values are read.
 fn migrate(saved: &mut Value) {
+    if saved.get("breakEndChime").and_then(Value::as_str) == Some("classic")
+        && let Some(obj) = saved.as_object_mut()
+    {
+        obj.insert("breakEndChime".into(), Value::String("modern".into()));
+    }
     // Version 1 had two switches: `fullscreenEnabled` (treat fullscreen apps specially) and
     // `fullscreenMinimal` (minimal reminders there instead of none).
     let Some(smart) = saved.get_mut("smartPause").and_then(Value::as_object_mut) else {

@@ -39,10 +39,10 @@ export interface RhythmPreset {
 export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   {
     id: "classic",
-    title: "Classic 20-20-20",
+    title: "Classic",
     badge: "Default",
-    summary: "5m blink · 20m eye · 60m long",
-    detail: "Balanced cadence for everyday screen work.",
+    summary: "5m · 20m · 60m",
+    detail: "Balanced 20-20-20 cadence for everyday work.",
     apply: (s) => ({
       ...s,
       style: "full",
@@ -54,7 +54,7 @@ export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   {
     id: "gentle",
     title: "Light touch",
-    summary: "8m blink · 30m eye · 90m long",
+    summary: "8m · 30m · 90m",
     detail: "More room between breaks for deep focus.",
     apply: (s) => ({
       ...s,
@@ -66,8 +66,8 @@ export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   },
   {
     id: "minimal",
-    title: "Edge light only",
-    summary: "Always minimised hairline",
+    title: "Edge light",
+    summary: "Minimised hairline",
     detail: "Thin edge glow for every reminder; never covers your screen.",
     apply: (s) => ({
       ...s,

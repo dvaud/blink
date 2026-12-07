@@ -1,5 +1,5 @@
 // End-of-break chimes: three custom-synthesised acoustic chimes bundled as small MP3s (kalimba,
-// marimba, felt piano) plus Blink's original two-note Web Audio sine chime ("classic"). They mark
+// marimba, felt piano) plus a soft two-note Web Audio sine chime ("modern"). They mark
 // the end of a break, when the user's eyes are (hopefully) not on the screen.
 
 import type { BreakChime } from "../lib/api";
@@ -12,10 +12,10 @@ export const CHIME_OPTIONS: readonly { value: BreakChime; label: string }[] = [
   { value: "kalimba", label: "Kalimba" },
   { value: "marimba", label: "Marimba" },
   { value: "feltPiano", label: "Felt piano" },
-  { value: "classic", label: "Classic" },
+  { value: "modern", label: "Modern" },
 ];
 
-type SampleChime = Exclude<BreakChime, "classic">;
+type SampleChime = Exclude<BreakChime, "modern">;
 
 const SAMPLE_URLS: Record<SampleChime, string> = {
   kalimba: kalimbaUrl,
@@ -23,17 +23,17 @@ const SAMPLE_URLS: Record<SampleChime, string> = {
   feltPiano: feltPianoUrl,
 };
 
-/** Gain applied to the bundled MP3s so their perceived loudness matches the soft classic chime. */
+/** Gain applied to the bundled MP3s so their perceived loudness matches the soft modern chime. */
 const SAMPLE_GAIN = 0.55;
 /** Fade-out when a new preview interrupts one still ringing, in seconds. */
 const INTERRUPT_FADE_S = 0.015;
 
-/** Classic chime: frequency in Hz and start time in seconds (E5, then A5). */
-const CLASSIC_NOTES: [number, number][] = [
+/** Modern chime: frequency in Hz and start time in seconds (E5, then A5). */
+const MODERN_NOTES: [number, number][] = [
   [659.25, 0],
   [880, 0.18],
 ];
-const CLASSIC_PEAK = 0.12;
+const MODERN_PEAK = 0.12;
 const SILENT = 0.0001;
 
 let context: AudioContext | null = null;
@@ -71,21 +71,21 @@ function stopActive(): void {
   stop?.();
 }
 
-function playClassic(audio: AudioContext): void {
+function playModern(audio: AudioContext): void {
   const start = audio.currentTime + 0.03;
   const master = audio.createGain();
   master.gain.setValueAtTime(1, start);
   master.connect(audio.destination);
 
   const oscillators: OscillatorNode[] = [];
-  for (const [frequency, at] of CLASSIC_NOTES) {
+  for (const [frequency, at] of MODERN_NOTES) {
     const oscillator = audio.createOscillator();
     const gain = audio.createGain();
     oscillator.type = "sine";
     oscillator.frequency.value = frequency;
     // A quick, click-free attack and a long, bell-like decay.
     gain.gain.setValueAtTime(SILENT, start + at);
-    gain.gain.exponentialRampToValueAtTime(CLASSIC_PEAK, start + at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(MODERN_PEAK, start + at + 0.02);
     gain.gain.exponentialRampToValueAtTime(SILENT, start + at + 1.2);
     oscillator.connect(gain).connect(master);
     oscillator.start(start + at);
@@ -140,7 +140,7 @@ function playSample(audio: AudioContext, buffer: AudioBuffer): void {
 
 /** Warms the decoded audio buffer ahead of time so the break-end chime starts with zero latency. */
 export function preloadChime(kind: BreakChime): void {
-  if (kind === "classic") return;
+  if (kind === "modern") return;
   try {
     void loadBuffer(audioContext(), kind).catch(() => {});
   } catch {
@@ -153,8 +153,8 @@ export async function chime(kind: BreakChime = "kalimba"): Promise<void> {
   const my = ++playToken;
   stopActive();
   const audio = audioContext();
-  if (kind === "classic") {
-    playClassic(audio);
+  if (kind === "modern") {
+    playModern(audio);
     return;
   }
   const buffer = await loadBuffer(audio, kind);

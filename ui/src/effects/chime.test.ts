@@ -61,17 +61,17 @@ afterEach(() => {
 });
 
 describe("chime", () => {
-  it("lists kalimba first as the default option alongside marimba, felt piano and classic", () => {
-    expect(CHIME_OPTIONS.map((o) => o.value)).toEqual(["kalimba", "marimba", "feltPiano", "classic"]);
+  it("lists kalimba first as the default option alongside marimba, felt piano and modern", () => {
+    expect(CHIME_OPTIONS.map((o) => o.value)).toEqual(["kalimba", "marimba", "feltPiano", "modern"]);
   });
 
-  it("synthesises the classic two-note chime without fetching any audio file", async () => {
+  it("synthesises the modern two-note chime without fetching any audio file", async () => {
     const fake = makeFakeAudio();
     const fetchSpy = vi.fn();
     vi.stubGlobal("AudioContext", fake.FakeAudioContext);
     vi.stubGlobal("fetch", fetchSpy);
 
-    await chime("classic");
+    await chime("modern");
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(fake.started).toHaveLength(2);
@@ -107,11 +107,11 @@ describe("chime", () => {
     vi.stubGlobal("fetch", fetchSpy);
 
     const first = chime("marimba");
-    await chime("classic");
+    await chime("modern");
     resolveFetch({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) });
     await first;
 
-    // Only the two classic oscillators started; the late marimba decode was ignored.
+    // Only the two modern oscillators started; the late marimba decode was ignored.
     expect(fake.started.filter((id) => id.startsWith("buf-"))).toHaveLength(0);
     expect(fake.started.filter((id) => id.startsWith("osc-"))).toHaveLength(2);
   });
