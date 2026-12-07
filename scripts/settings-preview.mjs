@@ -406,22 +406,51 @@ async function hideIcon(page) {
   return failures;
 }
 
+/** Waits for the onboarding eyelid curtain to finish opening/blinking. */
+async function settleCurtain(page) {
+  await page.waitForFunction(() => !document.querySelector(".ob-curtain.active"), { timeout: 3000 });
+  await page.waitForTimeout(80);
+}
+
+/** Asserts that an onboarding page fits the default window with zero vertical scrolling. */
+async function checkNoOverflow(page, label) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  return overflow > 0 ? [`${label} is ${overflow}px taller than the window`] : [];
+}
+
+/** Checks Act I after the intro eyelid lift: intro desktop blink fired and zero scroll. */
+async function checkOnboardingHero(page) {
+  const failures = [];
+  await settleCurtain(page);
+  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "test_blink")))) {
+    failures.push("opening the tour did not fire the intro desktop blink");
+  }
+  if (await page.locator(".ob-act1.no-webgl").count()) {
+    failures.push("Act I fell back to CSS instead of WebGL2");
+  }
+  failures.push(...(await checkNoOverflow(page, "Act I")));
+  return failures;
+}
+
 /** Walks from Act I to a target onboarding step (and optionally runs extra checks). */
-function onboardingStep(target, extra) {
+function onboardingStep(target, extra, { checkFit = true } = {}) {
   return async (page) => {
     const failures = [];
+    await settleCurtain(page);
     if (target !== "blink") {
       await page.getByRole("button", { name: /See how it works/ }).click();
-      await page.waitForTimeout(650);
+      await page.waitForSelector(".ob-act2", { timeout: 3000 });
+      await settleCurtain(page);
     }
     if (target === "rhythm" || target === "ready") {
-      await page.getByRole("button", { name: /Shape your rhythm/ }).click();
-      await page.waitForTimeout(200);
+      await page.getByRole("button", { name: /Set your schedule/ }).click();
+      await page.waitForTimeout(150);
     }
     if (target === "ready") {
-      await page.getByRole("button", { name: /Finish setup/ }).click();
-      await page.waitForTimeout(200);
+      await page.getByRole("button", { name: /^Continue$/ }).click();
+      await page.waitForTimeout(150);
     }
+    if (checkFit) failures.push(...(await checkNoOverflow(page, `onboarding ${target}`)));
     if (extra) failures.push(...(await extra(page)));
     return failures;
   };
@@ -429,29 +458,57 @@ function onboardingStep(target, extra) {
 
 async function checkOnboardingDemo(page) {
   const failures = [];
-  await page.getByRole("button", { name: /Try a live blink nudge/ }).click();
+  const before = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
+  await page.getByRole("button", { name: /Try a nudge on your screen/ }).click();
   await page.waitForTimeout(150);
-  if (!(await page.evaluate(() => window.__invoked.some((c) => c.cmd === "test_blink")))) {
-    failures.push("Try a live blink nudge did not invoke test_blink");
+  const after = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
+  if (after <= before) {
+    failures.push("Try a nudge on your screen did not invoke test_blink");
   }
   await page.getByRole("button", { name: /Eye break/ }).click();
-  await page.waitForTimeout(250);
+  // The preview plays the warning first; the screenshot is of the break screen.
+  await page.waitForTimeout(6500);
+  if ((await page.locator(".ob-screen .obs-count").textContent()) !== "0:18") failures.push("the preview's eye break is not counting down from the settings' 20 seconds");
+  if (await page.locator(".ob-screen.no-webgl").count()) failures.push("the preview fell back to CSS after another reminder was picked");
+  failures.push(...(await checkNoOverflow(page, "the page with the preview")));
   return failures;
 }
 
 async function checkOnboardingRhythm(page) {
   const failures = [];
-  await page.getByRole("button", { name: /Light touch/ }).click();
+  await page.getByRole("button", { name: /Spaced out/ }).click();
   await page.waitForTimeout(250);
   if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) {
-    failures.push("Light touch preset did not save 30 min eye break interval");
+    failures.push("Spaced out preset did not save 30 min eye break interval");
   }
+  const fsGroup = page.getByRole("group", { name: "Remind over fullscreen apps" });
+  if ((await fsGroup.count()) !== 1) failures.push("missing Remind over fullscreen apps group");
+  await fsGroup.getByRole("button", { name: "Never" }).click();
+  await page.waitForTimeout(150);
+  if (!(await fsGroup.textContent())?.includes("Waits until you leave")) {
+    failures.push("choosing Never did not update the fullscreen explanation");
+  }
+  await fsGroup.getByRole("button", { name: "Minimised" }).click();
+  await page.waitForTimeout(150);
   await page.getByRole("switch", { name: "Launch Blink at login" }).focus();
   await page.keyboard.press("Space");
   await page.waitForTimeout(250);
   if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) {
     failures.push("Launch Blink at login in onboarding was not saved");
   }
+  return failures;
+}
+
+/** Verifies Act IV offers Start Blink (and Open Settings) on first run, and tests the bookend outro. */
+async function checkOnboardingOutro(page) {
+  const failures = [];
+  const before = await page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
+  await page.getByRole("button", { name: /Start Blink/ }).click();
+  await page.waitForTimeout(600);
+  const calls = await page.evaluate(() => window.__invoked);
+  const blinks = calls.filter((c) => c.cmd === "test_blink").length;
+  if (blinks <= before) failures.push("Start Blink did not fire the parting desktop blink");
+  if (!calls.some((c) => c.cmd === "plugin:window|close")) failures.push("Start Blink did not close the onboarding window");
   return failures;
 }
 
@@ -486,12 +543,13 @@ const states = [
   ...PAGES.map((id) => [`light-page-${id}`, overview(), settings, undefined, on(id), "light"]),
   ["sidebar-keys", overview(), settings, undefined, sidebarKeys],
   ["chime-picked", overview(), settings, undefined, on("breaks", chooseChime)],
-  ["first-run", overview({ busy: false, welcome: true }), settings],
+  ["first-run", overview({ busy: false, welcome: true }), settings, undefined, checkOnboardingHero],
   ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
   ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],
   ["onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready")],
   ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows" }), settings, undefined, onboardingStep("ready")],
-  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light")],
+  ["onboarding-outro", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", checkOnboardingOutro)],
+  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light", undefined, { checkFit: false })],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
@@ -518,7 +576,7 @@ const states = [
   ["light-advanced", overview({ update: { state: "ready", version: "0.2.0", notes: null }, signals: { inCall: true } }), { ...settings, strictMode: true }, undefined, on("advanced"), "light"],
   ["light-update-ready", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), settings, undefined, on("general"), "light"],
   ["light-shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings, undefined, on("shortcuts"), "light"],
-  ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, undefined, "light"],
+  ["light-first-run", overview({ busy: false, welcome: true }), settings, undefined, checkOnboardingHero, "light"],
   ["light-onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo), "light"],
   ["light-onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm"), "light"],
   ["light-onboarding-ready", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready"), "light"],

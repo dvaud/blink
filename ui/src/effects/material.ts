@@ -195,8 +195,11 @@ void main(){
   o=vec4(clamp(C,vec3(0.),vec3(A)),A);
 }`;
 
-/** Drawing-buffer pixels per CSS pixel: the light is soft, so it is drawn below native resolution. */
-const RESOLUTION = 0.7;
+/**
+ * Drawing-buffer pixels per CSS pixel, times the display's own: the light is soft, so a screen
+ * of it is drawn below native resolution.
+ */
+export const RESOLUTION = 0.7;
 /** The most pixels drawn per frame, so a large screen doesn't overload a weak GPU. */
 const MAX_PIXELS = 2_600_000;
 
@@ -213,8 +216,10 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
 /**
  * Returns `null` when WebGL2 is unavailable; callers fall back to a CSS effect. Throws when the
  * shader doesn't compile or link, which is a bug or a broken driver and worth logging.
+ * `resolution`: see `RESOLUTION`; a small picture of a screen (the onboarding's preview) needs
+ * every pixel, or its rim and hairline blur.
  */
-export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.short): Material | null {
+export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.short, resolution = RESOLUTION): Material | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!gl) return null;
 
@@ -264,7 +269,7 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
 
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
-    let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2) * RESOLUTION;
+    let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2) * resolution;
     scale = Math.min(scale, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)));
     const next = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
     // Setting the size allocates a new buffer, even when it is the same size: only when it changed.

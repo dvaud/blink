@@ -17,7 +17,7 @@ import {
 import { CHIME_OPTIONS, chime } from "../effects/chime";
 import { acceleratorKeys, formatAccelerator, recordKey, speakAccelerator, type Platform } from "./shortcut";
 import { log } from "../lib/log";
-import { Onboarding } from "./Onboarding";
+import { Onboarding, OnboardingCurtain } from "./Onboarding";
 import { SettingsQueue } from "./settingsQueue";
 import { PAGES, Sidebar, pageLabel, type Badge, type PageId } from "./Sidebar";
 import { describeUpdate } from "./update";
@@ -186,6 +186,8 @@ export function App() {
   const [welcomed, setWelcomed] = useState(false);
   /** Opened manually via "Welcome tour" in General settings. */
   const [tourOpen, setTourOpen] = useState(false);
+  /** Lifts the silk eyelid over Settings after leaving the tour through the closing curtain. */
+  const [revealRun, setRevealRun] = useState<{ id: number; mode: "opening" } | null>(null);
   /** The page shown; the window opens on the overview. */
   const [page, setPage] = useState<PageId>("overview");
   const headline = useRef<HTMLDivElement>(null);
@@ -249,13 +251,18 @@ export function App() {
         <Onboarding
           overview={overview}
           draft={draft}
+          mode={tourOpen ? "tour" : "firstRun"}
           change={change}
           onTestBlink={() => act(api.testBlink)}
-          onFinish={() => {
+          onOpenSettings={(viaCurtain = false) => {
+            if (viaCurtain) setRevealRun({ id: Date.now(), mode: "opening" });
             setWelcomed(true);
             setTourOpen(false);
             // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
             window.requestAnimationFrame(() => headline.current?.focus());
+          }}
+          onStartBlink={() => {
+            void getCurrentWindow().close();
           }}
         />
         <footer className={shownNotice ? "show" : ""}>
@@ -286,6 +293,7 @@ export function App() {
 
   return (
     <div className="app">
+      {revealRun && <OnboardingCurtain run={revealRun} onFinished={() => setRevealRun(null)} />}
       <div className="sky" aria-hidden="true">
         <i />
         <i />

@@ -55,6 +55,16 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
   `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
   `--u`) instead of adding styles, and change the mock-up along with the app.
+- The onboarding's second page plays the reminders on a small screen (`ui/src/settings/ReminderPreview.tsx`).
+  It must show the real thing: the light is the same material (through `MaterialLayer`), the moments come
+  from the frame functions (`previewModel.ts`, with tests), and the break's column and the warning pill
+  are laid out by rules in `onboarding.css` (`.obs-…`) that repeat the ones in `overlay.css` in the same
+  unit. Change those two together, and don't draw a reminder there that the app doesn't draw. A canvas
+  whose GPU context was given back (`Material.destroy`) can't be drawn on again: a page that swaps what
+  it shows keeps one `MaterialLayer` and calls `prepare`, as the preview does. Swapping materials on one
+  canvas once left every preview but the first on its CSS fallback. The screen's width follows from the
+  window's height (`--ob-col`), so the page fits the window with its steps in view;
+  `settings-preview.mjs` checks both.
 - The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
   The user removed the "Blink" word that once sat in the lid.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the

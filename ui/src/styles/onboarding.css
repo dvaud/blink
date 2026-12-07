@@ -57,7 +57,32 @@
   }
 }
 
-/* Soft, understated atmospheric light per step (never loud RGB gradients). */
+/* Act I is always on Blink's night sky so the real translucent silk light shines crisply in both
+   Light and Dark Mode (matching the app icon and real break screens). */
+.card.ob-root.step-blink {
+  --ob-bg: #060916;
+  --ink: #f5f3ff;
+  --ink-soft: rgb(228 226 250 / 0.78);
+  --ob-sheet: rgb(255 255 255 / 0.08);
+  --ob-sheet-hover: rgb(255 255 255 / 0.14);
+  --ob-sheet-active: rgb(255 255 255 / 0.18);
+  --ob-line: rgb(255 255 255 / 0.16);
+  --ob-line-strong: rgb(255 255 255 / 0.3);
+  --ob-cta-bg: #f6f7ff;
+  --ob-cta-ink: #070b1a;
+  --ob-cta-shadow: 0 8px 24px rgb(0 0 0 / 0.42);
+  color: var(--ink);
+}
+
+@media (prefers-contrast: more) {
+  .card.ob-root.step-blink {
+    --ink-soft: #ffffff;
+    --ob-line: rgb(255 255 255 / 0.55);
+    --ob-line-strong: #ffffff;
+  }
+}
+
+/* Soft, understated atmospheric light per step (Acts II–IV). */
 .card.ob-root.step-light {
   background:
     radial-gradient(540px 260px at 50% -8%, rgb(45 229 181 / 0.11), transparent 70%),
@@ -86,21 +111,66 @@
     var(--ob-bg);
 }
 
-/* Live WebGL2 ambient aurora on Act I */
-.ob-ambient-canvas {
+/* Persistent WebGL2 eyelid curtain (opens tour, bridges Act I <-> Act II, closes outro & reveals Settings). */
+.ob-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  display: none;
+}
+
+.ob-curtain.active {
+  display: block;
+}
+
+.ob-curtain-host,
+.ob-curtain-host canvas,
+.ob-curtain-fallback {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  display: block;
   pointer-events: none;
-  z-index: 1;
-  opacity: 0.92;
 }
 
-@media (prefers-color-scheme: light) {
-  .ob-ambient-canvas {
-    opacity: 0.42;
-  }
+.ob-curtain-fallback {
+  display: none;
+  background: #070d22;
+  opacity: var(--curtain-cover, 0);
+}
+
+.ob-curtain.no-webgl .ob-curtain-fallback {
+  display: block;
+}
+
+/* Live WebGL2 ambient silk light on Act I */
+.ob-ambient-host,
+.ob-ambient-host canvas,
+.ob-ambient-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ob-ambient-host {
+  opacity: 0.96;
+}
+
+.ob-ambient-fallback {
+  display: none;
+  background:
+    radial-gradient(520px 220px at 50% 0%, rgb(45 229 181 / 0.24), transparent 72%),
+    radial-gradient(520px 220px at 50% 100%, rgb(124 92 246 / 0.22), transparent 72%);
+}
+
+.ob-act1.no-webgl .ob-ambient-fallback {
+  display: block;
 }
 
 /* ── Top chrome ──────────────────────────────────────────────────────────── */
@@ -111,8 +181,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 22px 6px;
-  min-height: 52px;
+  padding: 14px 22px 4px;
+  min-height: 46px;
 }
 
 .step-blink .ob-top {
@@ -209,6 +279,7 @@
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-soft);
+  white-space: nowrap;
 }
 
 .ob-text-btn:hover {
@@ -225,55 +296,67 @@
   flex-direction: column;
 }
 
-/* ── Act I: Pure Atmospheric Opening ─────────────────────────────────────── */
+/* ── Act I: Living Translucent Silk-Light Opening ────────────────────────── */
 
 .ob-act1 {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 64px 36px 56px;
-  transition: opacity 320ms ease, transform 320ms ease;
-}
-
-.ob-act1.is-leaving {
-  opacity: 0;
-  transform: scale(0.97);
+  padding: 56px 36px 48px;
+  --px: 0;
+  --py: 0;
 }
 
 .ob-hero {
-  max-width: 420px;
+  position: relative;
+  z-index: 2;
+  max-width: 440px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
 }
 
-.ob-hero-mark {
-  margin-bottom: 22px;
+.ob-hero-eye-btn {
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  box-shadow: 0 18px 46px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+  display: block;
 }
 
-.ob-hero-logo {
+.ob-hero-eye-btn:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.ob-hero-eye-btn:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 4px;
+}
+
+.ob-hero-eye-svg {
   width: 84px;
-  height: 84px;
+  height: 75px;
   display: block;
   border-radius: 20px;
-  box-shadow: 0 18px 44px rgb(0 0 0 / 0.42);
 }
 
-@media (prefers-color-scheme: light) {
-  .ob-hero-logo {
-    box-shadow: 0 16px 36px rgb(16 24 64 / 0.22);
+.ob-eye-iris {
+  transform: translate(calc(var(--px, 0) * 3.5px), calc(var(--py, 0) * 2.5px));
+  transition: transform 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-eye-iris {
+    transform: none;
+    transition: none;
   }
-}
-
-.ob-kicker {
-  margin: 0 0 10px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
 }
 
 .ob-display {
@@ -287,7 +370,7 @@
 
 .ob-lead {
   margin: 0 0 30px;
-  max-width: 360px;
+  max-width: 375px;
   font-size: 14.5px;
   line-height: 1.55;
   color: var(--ink-soft);
@@ -304,14 +387,14 @@
 
 .ob-act {
   flex: 1;
-  max-width: 560px;
+  max-width: 616px;
   width: 100%;
   margin: 0 auto;
-  padding: 14px 26px 20px;
+  padding: 8px 26px 12px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .ob-act-head {
@@ -342,247 +425,388 @@
   text-align: center;
 }
 
-/* ── Act II: Uncluttered Live Light Showcase ─────────────────────────────── */
+/* ── Act II: the reminders, played on a small screen ─────────────────────── */
+
+/* The screen is as large as the window lets it be with the whole page still in view, the steps
+   at the bottom included: its width follows from the height left for it (the rest of the page
+   takes about 340px, more with a font that sets taller lines), and the page's column is as
+   wide as the screen. */
+.card.ob-root.step-light {
+  --ob-col: clamp(340px, calc((100vh - 358px) * 1.6 + 8px), 720px);
+}
+
+.ob-act2,
+.step-light .ob-footer {
+  max-width: calc(var(--ob-col) + 52px);
+}
+
+.ob-act2 { gap: 16px; }
 
 .ob-stage-wrap {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
+/* The display's bezel. */
 .ob-stage-frame {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9.5;
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid var(--ob-line-strong);
-  background: #0a1024;
-  box-shadow: 0 20px 50px rgb(0 0 0 / 0.36);
+  padding: 4px;
+  border-radius: 13px;
+  background: #04060e;
+  box-shadow: 0 0 0 1px var(--ob-line-strong), 0 20px 50px rgb(0 0 0 / 0.36);
 }
 
 @media (prefers-color-scheme: light) {
   .ob-stage-frame {
-    box-shadow: 0 18px 42px rgb(16 24 64 / 0.16);
+    box-shadow: 0 0 0 1px rgb(16 24 64 / 0.3), 0 18px 42px rgb(16 24 64 / 0.16);
   }
 }
 
+/* The screen (ReminderPreview.tsx): 16:10, the shape the reminders were designed on. Everything
+   on it is sized in the reminders' unit, --u: 1% of the screen's width, set from its real width.
+   Its colours (--ink, --night, --glass, --lead…) are the ones the real windows get from
+   effects/design.ts. */
+.ob-screen {
+  --u: 5px;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #0d1224;
+  font-family: Inter, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.2;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* The desktop under the reminders: a wallpaper, a dark window and a light one, since the light
+   has to read over both. No words: it is only there to be covered. */
 .ob-desk {
   position: absolute;
   inset: 0;
-  background: linear-gradient(145deg, #18213b, #0c1121 72%);
+  background: linear-gradient(155deg, #26355f, #131a36 58%, #0d1224);
 }
 
 .ob-desk-win {
   position: absolute;
-  border-radius: 8px;
-  background: #141827;
-  border: 1px solid rgb(255 255 255 / 0.07);
-  box-shadow: 0 12px 28px rgb(0 0 0 / 0.42);
+  border-radius: calc(var(--u) * 1.3);
   overflow: hidden;
+  box-shadow: 0 calc(var(--u) * 1.6) calc(var(--u) * 4.5) rgb(0 0 0 / 0.42);
 }
 
 .ob-desk-back {
   left: 7%;
-  top: 12%;
-  width: 48%;
+  top: 15%;
+  width: 46%;
   height: 60%;
-  opacity: 0.72;
+  background: #171c2e;
 }
 
 .ob-desk-front {
   right: 8%;
-  bottom: 11%;
-  width: 56%;
+  top: 24%;
+  width: 49%;
   height: 62%;
+  background: #eceef5;
 }
 
 .ob-desk-bar {
-  height: 18px;
-  padding: 0 8px;
-  background: #1e2336;
+  height: calc(var(--u) * 3.2);
+  padding: 0 calc(var(--u) * 1.4);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(var(--u) * 0.8);
+  background: #20263b;
 }
+
+.ob-desk-front .ob-desk-bar { background: #dadeea; }
 
 .ob-desk-bar i {
-  width: 6px;
-  height: 6px;
+  width: calc(var(--u) * 1.05);
+  height: calc(var(--u) * 1.05);
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.2);
 }
 
-.ob-desk-lines {
-  padding: 12px;
+.ob-desk-front .ob-desk-bar i { background: rgb(20 28 60 / 0.2); }
+
+.ob-desk-side {
+  position: absolute;
+  left: 0;
+  top: calc(var(--u) * 3.2);
+  bottom: 0;
+  width: 24%;
+  padding: calc(var(--u) * 2) calc(var(--u) * 1.4);
   display: grid;
-  gap: 8px;
+  align-content: start;
+  gap: calc(var(--u) * 1.5);
+  background: rgb(255 255 255 / 0.03);
 }
 
-.ob-desk-lines span {
-  height: 6px;
-  border-radius: 3px;
+.ob-desk-side span,
+.ob-desk-lines span,
+.ob-desk-page span,
+.ob-desk-page b,
+.ob-desk-page em {
+  display: block;
+  height: calc(var(--u) * 0.95);
+  border-radius: 99px;
   background: rgb(255 255 255 / 0.13);
 }
 
-.ob-desk-code {
-  padding: 12px 14px;
+.ob-desk-lines {
+  margin-left: 24%;
+  padding: calc(var(--u) * 2.2) calc(var(--u) * 2);
   display: grid;
-  gap: 6px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
-  color: #cdd2e6;
+  gap: calc(var(--u) * 1.5);
 }
 
-.ob-desk-code em { font-style: normal; }
-.ob-desk-code .k1 { color: #c792ea; }
-.ob-desk-code .k2 { color: #82aaff; }
-.ob-desk-code .k3 { color: #2de5b5; }
-.ob-desk-code .k4 { color: #f78c6c; }
-.ob-desk-code .cm { color: #7a819e; }
+.ob-desk-lines span:nth-child(3n + 1) { background: rgb(124 92 246 / 0.42); }
+.ob-desk-lines span:nth-child(3n + 2) { background: rgb(45 229 181 / 0.3); }
 
-.ob-stage-canvas {
+.ob-desk-page {
+  padding: calc(var(--u) * 2.6) calc(var(--u) * 3);
+  display: grid;
+  gap: calc(var(--u) * 1.5);
+}
+
+.ob-desk-page span { background: rgb(20 28 60 / 0.16); }
+
+/* A heading and a picture, so it reads as a page. */
+.ob-desk-page b {
+  width: 46%;
+  height: calc(var(--u) * 1.6);
+  margin-bottom: calc(var(--u) * 0.6);
+  background: rgb(20 28 60 / 0.52);
+}
+
+.ob-desk-page em {
+  height: calc(var(--u) * 7.5);
+  margin: calc(var(--u) * 0.5) 0;
+  border-radius: calc(var(--u) * 0.8);
+  background: rgb(20 28 60 / 0.09);
+}
+
+/* The light: the reminders' material on a canvas (MaterialLayer). */
+.ob-screen-light,
+.ob-screen-light canvas,
+.ob-screen-fallback,
+.ob-screen-fallback i {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.ob-stage-fallback {
-  position: absolute;
-  inset: 0;
   pointer-events: none;
 }
 
-.ob-stage-fallback.style-full.kind-nudge {
-  box-shadow: inset 0 0 0 2px rgb(45 229 181 / 0.72), inset 0 28px 42px -10px rgb(244 114 208 / 0.45), inset 0 -18px 34px -8px rgb(124 92 246 / 0.45);
-}
+/* Without WebGL2: the plain night sky and glows the real windows fall back to (overlay.css). */
+.ob-screen-fallback { display: none; }
+.ob-screen.no-webgl .ob-screen-fallback { display: block; }
+.ob-screen-fallback .sky { background: var(--night); opacity: var(--sky, 0); }
+.ob-screen-fallback .glow { box-shadow: inset 0 0 calc(var(--u) * 5) var(--lead); opacity: var(--glow, 0); }
+.ob-screen-fallback .hair { box-shadow: inset 0 0 calc(var(--u) * 0.6) var(--lead); opacity: var(--hair, 0); }
 
-.ob-stage-fallback.style-full.kind-short {
-  background: radial-gradient(80% 70% at 50% 0%, rgb(45 229 181 / 0.24), transparent 65%), linear-gradient(180deg, #0b1433, #070d22);
-}
-
-.ob-stage-fallback.style-full.kind-long {
-  background: radial-gradient(50% 60% at 50% 50%, rgb(244 114 208 / 0.22), transparent 65%), linear-gradient(180deg, #17123c, #070d22);
-}
-
-.ob-stage-fallback.style-minimal {
-  box-shadow: inset 0 0 0 3px rgb(45 229 181 / 0.85), inset 0 0 14px rgb(124 92 246 / 0.65);
-}
-
-.ob-hud {
+/* The break screen's column: the rules of `.break` in overlay.css, part for part and in the same
+   unit. Change the two together. The buttons are pictures of buttons: nothing here is pressed. */
+.obs-column {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  color: #f5f3ff;
-  pointer-events: none;
-  text-shadow: 0 2px 16px rgb(7 13 34 / 0.65);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: calc(var(--u) * 1.5);
+  text-align: center;
+  opacity: 0;
 }
 
-.ob-hud-cap {
-  font-size: 9.5px;
+.obs-head {
+  display: grid;
+  gap: calc(var(--u) * 1.5);
+  justify-items: center;
+}
+
+.obs-title {
+  font-size: calc(var(--u) * 2.5);
   font-weight: 600;
-  letter-spacing: 0.22em;
-  opacity: 0.78;
+  letter-spacing: 0.01em;
 }
 
-.ob-hud-title {
-  font-size: 20px;
-  font-weight: 550;
-  letter-spacing: -0.015em;
+.obs-tip {
+  max-width: calc(var(--u) * 90);
+  font-size: calc(var(--u) * 1.85);
+  font-weight: 400;
+  opacity: 0.72;
 }
 
-.ob-hud-num {
-  font-size: 34px;
+.ob-screen[data-kind="long"] .obs-tip { max-width: calc(var(--u) * 40); }
+
+.obs-count {
+  font-size: calc(var(--u) * 11);
   font-weight: 200;
-  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
+  letter-spacing: -0.03em;
+  line-height: 1;
 }
 
-.ob-hud-bar {
-  width: 112px;
-  height: 2.5px;
-  margin-top: 5px;
+.obs-line {
+  width: calc(var(--u) * 30);
+  height: calc(var(--u) * 0.32);
   border-radius: 99px;
-  background: rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.13);
   overflow: hidden;
 }
 
-.ob-hud-bar i {
+.obs-line i {
   display: block;
   height: 100%;
   border-radius: 99px;
   transform-origin: left;
+  background: linear-gradient(90deg, var(--lead-hi), var(--body-hi));
 }
 
-/* Sleek floating pill dock below the live preview */
-.ob-stage-controls {
+.obs-actions {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  gap: calc(var(--u) * 0.7);
+  margin-top: calc(var(--u) * 0.6);
 }
 
-.ob-pill-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 4px;
-  border-radius: 13px;
-  background: var(--ob-sheet);
-  border: 1px solid var(--ob-line);
+.obs-btn {
+  font-size: calc(var(--u) * 1.45);
+  font-weight: 600;
+  padding: calc(var(--u) * 0.6) calc(var(--u) * 1.5);
+  border-radius: 99px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.07);
+  white-space: nowrap;
 }
 
-.ob-pill-tab {
-  display: inline-flex;
+/* The long break's cue hangs below the buttons, inside the ring. */
+.obs-cue {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: calc(var(--u) * 2.2);
+  white-space: nowrap;
+  font-size: calc(var(--u) * 1.35);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  text-transform: uppercase;
+  opacity: 0.72;
+}
+
+/* The warning pill: the rules of `.toast` in overlay.css. The real one has the size of a system
+   banner on any screen; a picture of a screen this small shows it larger than life, with text
+   the size of the break's buttons, or it could not be read. */
+.obs-pill {
+  --p: calc(var(--u) * 1.1);
+  position: absolute;
+  top: calc(var(--p) * 1.2);
+  left: 50%;
+  transform: translate(-50%, 0);
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  background: transparent;
-  box-shadow: none;
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--ink-soft);
+  gap: calc(var(--p) * 0.2);
+  white-space: nowrap;
+  padding: calc(var(--p) * 0.5);
+  opacity: 0;
+  border-radius: 99px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 55%), var(--glass);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 0 0 0.5px rgb(0 0 0 / 0.4),
+    0 calc(var(--p) * 0.4) calc(var(--p) * 1.4) rgb(0 0 0 / 0.35);
 }
 
-.ob-pill-tab:hover {
-  background: var(--ob-sheet-hover);
+.obs-ring {
+  position: relative;
+  flex: none;
+  width: calc(var(--p) * 2.6);
+  height: calc(var(--p) * 2.6);
+}
+
+.obs-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* Starts at the top and runs out clockwise. */
+  transform: rotate(-90deg) scaleY(-1);
+  overflow: visible;
+}
+
+.obs-ring circle {
+  fill: none;
+  stroke-width: 2.8;
+}
+
+.obs-ring .track { stroke: rgb(255 255 255 / 0.1); }
+
+.obs-ring .run {
+  stroke: url(#obs-ring-light);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+}
+
+.obs-ring .lead { stop-color: var(--lead-hi); }
+.obs-ring .body { stop-color: var(--body-hi); }
+
+.obs-ring b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--p) * 1.15);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-name {
+  margin: 0 calc(var(--p) * 0.9) 0 calc(var(--p) * 0.6);
+  font-size: calc(var(--p) * 1.3);
+  font-weight: 600;
+}
+
+.obs-divider {
+  width: 1px;
+  height: calc(var(--p) * 1.4);
+  margin-right: calc(var(--p) * 0.2);
+  background: rgb(255 255 255 / 0.12);
+}
+
+.obs-pill .obs-btn {
+  font-size: calc(var(--p) * 1.3);
+  font-weight: 500;
+  padding: calc(var(--p) * 0.45) calc(var(--p) * 0.85);
   border-color: transparent;
-  color: var(--ink);
+  background: transparent;
+  color: rgb(245 243 255 / 0.7);
 }
 
-.ob-pill-tab.active {
-  background: var(--ob-sheet-active);
-  border-color: var(--ob-line-strong);
-  color: var(--ink);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+.obs-pill .obs-btn.primary { color: var(--lead-hi); }
+
+@media (prefers-contrast: more) {
+  .obs-tip,
+  .obs-cue { opacity: 1; }
+  .obs-btn,
+  .obs-pill { border-color: rgb(255 255 255 / 0.5); }
+  .obs-pill .obs-btn { color: var(--ink); }
 }
 
-.ob-tab-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.dot-nudge { background: linear-gradient(135deg, #2de5b5, #f472d0); }
-.dot-short { background: linear-gradient(135deg, #2de5b5, #7c5cf6); }
-.dot-long { background: linear-gradient(135deg, #7c5cf6, #f472d0); }
-
-.ob-stage-meta {
+/* Under the screen: which reminder plays, and in which style. */
+.ob-stage-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 8px 10px;
 }
 
 .ob-mini-seg {
@@ -619,8 +843,17 @@
   font-weight: 600;
 }
 
+/* The line under the heading, with the way to see a real nudge on the real screen. */
+.ob-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
 .ob-live-btn {
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid var(--ob-line);
   background: var(--ob-sheet);
@@ -628,6 +861,7 @@
   font-size: 12px;
   font-weight: 550;
   color: var(--ink);
+  white-space: nowrap;
 }
 
 .ob-live-btn:hover {
@@ -637,31 +871,122 @@
 
 .ob-caption {
   margin: 0;
+  /* Room for two lines, so the page keeps its height from one reminder to the next. */
+  min-height: 3em;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--ink-soft);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 7px;
-  align-items: baseline;
 }
 
-.ob-caption-cadence {
+.ob-caption strong {
   color: var(--ink);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.ob-caption-dot {
-  opacity: 0.45;
+/* ── Act III: Visual Schedule Timeline & Behavior Sheet ──────────────────── */
+
+.ob-act3 {
+  gap: 13px;
 }
 
-/* ── Act III: Rhythm & Unified Frosted Sheet ─────────────────────────────── */
+/* Live 60-minute light cadence preview: always on Blink's dark night sky so the teal, violet
+   and pink reminder markers read clearly in both Light and Dark Mode. */
+.ob-timeline {
+  padding: 12px 16px 10px;
+  border-radius: 14px;
+  background: #080f26;
+  border: 1px solid rgb(196 204 255 / 0.16);
+  display: grid;
+  gap: 9px;
+}
+
+.ob-timeline.is-minimal {
+  border-color: rgb(45 229 181 / 0.55);
+  box-shadow: inset 0 0 0 1px rgb(124 92 246 / 0.35);
+}
+
+.ob-timeline-track {
+  position: relative;
+  height: 22px;
+  margin: 0 5px;
+  display: flex;
+  align-items: center;
+}
+
+.ob-timeline-rail {
+  width: 100%;
+  height: 2px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+}
+
+.ob-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 99px;
+}
+
+.ob-tick-blink {
+  width: 4px;
+  height: 8px;
+  background: #2de5b5;
+  opacity: 0.72;
+}
+
+.ob-tick-short {
+  width: 6px;
+  height: 16px;
+  background: linear-gradient(180deg, #2de5b5, #7c5cf6);
+}
+
+.ob-tick-long {
+  width: 8px;
+  height: 22px;
+  background: linear-gradient(180deg, #7c5cf6, #f472d0);
+}
+
+.ob-timeline.is-minimal .ob-tick-blink {
+  width: 2px;
+  height: 7px;
+  opacity: 0.85;
+}
+
+.ob-timeline.is-minimal .ob-tick-short {
+  width: 3px;
+  height: 12px;
+}
+
+.ob-timeline.is-minimal .ob-tick-long {
+  width: 4px;
+  height: 15px;
+}
+
+.ob-timeline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.ob-timeline-summary {
+  color: #f5f3ff;
+  font-weight: 500;
+}
+
+.ob-timeline-scale {
+  color: rgb(228 226 250 / 0.72);
+  white-space: nowrap;
+}
 
 .ob-rhythm-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 9px;
 }
 
 .ob-rhythm-option {
@@ -669,9 +994,9 @@
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
-  gap: 5px;
-  padding: 14px 13px;
-  border-radius: 14px;
+  gap: 4px;
+  padding: 11px 12px;
+  border-radius: 13px;
   background: var(--ob-sheet);
   border: 1px solid var(--ob-line);
   box-shadow: none;
@@ -691,12 +1016,12 @@
 .ob-rhythm-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .ob-radio {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
   border-radius: 50%;
   border: 1.5px solid var(--ob-line-strong);
@@ -731,13 +1056,13 @@
 
 .ob-rhythm-option small {
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--ink-soft);
 }
 
 /* Single unified macOS-style grouped frosted sheet */
 .ob-sheet {
-  border-radius: 16px;
+  border-radius: 14px;
   background: var(--ob-sheet);
   border: 1px solid var(--ob-line);
   overflow: hidden;
@@ -747,8 +1072,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 11px 14px;
   border-top: 1px solid var(--ob-line);
 }
 
@@ -813,14 +1138,14 @@
 
 .ob-act4 {
   align-items: center;
-  gap: 24px;
+  gap: 18px;
 }
 
 .ob-bar-preview {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ob-sysbar {
@@ -856,6 +1181,19 @@
 
 .ob-sys-eye {
   display: block;
+  transform-origin: center;
+  animation: ob-sys-blink 5.4s ease-in-out infinite;
+}
+
+@keyframes ob-sys-blink {
+  0%, 88%, 100% { transform: scaleY(1); }
+  93% { transform: scaleY(0.14); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-sys-eye {
+    animation: none;
+  }
 }
 
 .ob-sys-win-logo {
@@ -881,7 +1219,7 @@
 .ob-ready-copy {
   display: grid;
   gap: 8px;
-  max-width: 400px;
+  max-width: 450px;
 }
 
 /* Unified quick-reference sheet with individual tactile glass keycaps */
@@ -951,14 +1289,14 @@
 .ob-footer {
   position: relative;
   z-index: 4;
-  max-width: 560px;
+  max-width: 616px;
   width: 100%;
   margin: 0 auto;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
-  padding: 14px 26px 22px;
+  padding: 10px 26px 18px;
 }
 
 .ob-footer-left {
@@ -969,6 +1307,12 @@
 .ob-footer-right {
   display: flex;
   justify-content: flex-end;
+}
+
+.ob-finish-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .ob-steps {

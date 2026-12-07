@@ -1,6 +1,7 @@
-// A full-window canvas of the material for long-lived overlay windows. It replaces the material
-// (with a fresh canvas) when the GPU context was lost, which happens after sleep or a driver
-// reset; a lost context would otherwise leave the overlay blank until the app restarts.
+// A canvas of the material for long-lived overlay windows, and for the onboarding's preview of
+// them. It replaces the material (with a fresh canvas) when the GPU context was lost, which
+// happens after sleep or a driver reset; a lost context would otherwise leave the overlay blank
+// until the app restarts.
 //
 // A still frame (reduced motion, and the hairline of the minimal reminders) is not drawn every
 // frame: it is faded with the canvas's opacity, and drawn again only now and then.
@@ -8,7 +9,7 @@
 import { log } from "../lib/log";
 import type { Roles } from "./design";
 import type { Frame } from "./frames";
-import { createMaterial, OFF, type Material } from "./material";
+import { createMaterial, OFF, RESOLUTION, type Material } from "./material";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -29,16 +30,33 @@ export class MaterialLayer {
   private canvas: HTMLCanvasElement;
   private material: Material | null = null;
   private failed = false;
+  private readonly resolution: number;
   /** The still frame that is on the canvas, if any, and when it was drawn. */
   private drawn: string | null = null;
   private drawnAt = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  private readonly onResize = () => {
+    this.material?.resize(); // a new size clears the canvas
+    this.drawn = null;
+  };
+
+  /** `resolution`: see `createMaterial`. */
+  constructor(canvas: HTMLCanvasElement, resolution = RESOLUTION) {
     this.canvas = canvas;
-    window.addEventListener("resize", () => {
-      this.material?.resize(); // a new size clears the canvas
-      this.drawn = null;
-    });
+    this.resolution = resolution;
+    window.addEventListener("resize", this.onResize);
+  }
+
+  /**
+   * Gives the GPU context back. For a layer that goes before its page does (the preview): a page
+   * may hold only so many contexts, and a canvas whose context was given back can't get another,
+   * so the canvas goes with the layer.
+   */
+  destroy(): void {
+    window.removeEventListener("resize", this.onResize);
+    this.material?.destroy();
+    this.material = null;
+    this.canvas.remove();
   }
 
   /**
@@ -57,7 +75,7 @@ export class MaterialLayer {
       this.material.setRoles(roles);
     } else if (!this.failed) {
       try {
-        this.material = createMaterial(this.canvas, roles);
+        this.material = createMaterial(this.canvas, roles, this.resolution);
       } catch (err) {
         this.failed = true; // don't recompile (and log) on every reminder
         log.error(`material shader: ${err instanceof Error ? err.message : String(err)}`);
