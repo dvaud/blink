@@ -1,6 +1,6 @@
 //! The tray (Windows) / menu bar (macOS) icon and menu. On macOS the time to the next break is
-//! also shown as text next to the icon (unless `Settings::menu_bar_timer` is off), and the icon
-//! closes its eye while Blink is paused. The icon can be put away (`Settings::menu_bar_icon`):
+//! also shown as text next to the icon (unless `Settings::menu_bar_timer` is off). The icon's eye
+//! is open while reminders run and closed while Blink is paused. The icon can be put away (`Settings::menu_bar_icon`):
 //! opening Blink again then shows the settings window, which is the way back.
 //!
 //! The menu holds only what is needed while working: what Blink is doing, a break now, a pause,
@@ -46,6 +46,8 @@ struct Shown {
     text: String,
     title: String,
     paused: bool,
+    /// The size the icon is drawn at, in pixels (`icon_px`).
+    icon_px: u32,
     /// Pausing is refused during a strict-mode break.
     can_pause: bool,
     /// Whether the skip and snooze items are in the menu.
@@ -140,16 +142,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
-    // A monochrome template icon on macOS (the menu bar tints it); the full-colour icon elsewhere.
+    // A monochrome template icon on macOS (the menu bar tints it); the app's tile elsewhere.
     #[cfg(target_os = "macos")]
     {
-        builder = builder.icon_templated(Image::from_bytes(include_bytes!(
-            "../icons/tray-template.png"
-        ))?);
+        builder = builder.icon_templated(icon_image(false, icon_px())?);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        builder = builder.icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?);
+        builder = builder.icon(icon_image(false, icon_px())?);
     }
     builder.build(app)?;
 
@@ -396,14 +396,70 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
     }
 }
 
-/// The menu bar icon: an open eye, closed while paused.
+/// The icon: an open eye, closed while paused. On macOS a template of 22 points at 2x
+/// (design/menu-bar-icon.html), which the menu bar tints and draws pixel for pixel.
 #[cfg(target_os = "macos")]
-fn icon_image(paused: bool) -> tauri::Result<Image<'static>> {
+fn icon_image(paused: bool, _px: u32) -> tauri::Result<Image<'static>> {
     Image::from_bytes(if paused {
         include_bytes!("../icons/tray-template-paused.png")
     } else {
         include_bytes!("../icons/tray-template.png")
     })
+}
+
+/// The tray icons, drawn for each size (design/icon.html, `glyph`): open and closed.
+#[cfg(not(target_os = "macos"))]
+const TRAY_ICONS: [(u32, &[u8], &[u8]); 6] = {
+    macro_rules! size {
+        ($px:literal) => {
+            (
+                $px,
+                include_bytes!(concat!("../icons/tray/open-", $px, ".png")),
+                include_bytes!(concat!("../icons/tray/closed-", $px, ".png")),
+            )
+        };
+    }
+    [
+        size!(16),
+        size!(20),
+        size!(24),
+        size!(32),
+        size!(40),
+        size!(48),
+    ]
+};
+
+/// The icon: the app's tile with an open eye, closed while paused, drawn for `px` (the smallest
+/// drawing as large, or the largest). Windows draws an icon of another size resampled, roughly.
+#[cfg(not(target_os = "macos"))]
+fn icon_image(paused: bool, px: u32) -> tauri::Result<Image<'static>> {
+    let (_, open, closed) = TRAY_ICONS
+        .iter()
+        .find(|(size, ..)| *size >= px)
+        .unwrap_or(&TRAY_ICONS[TRAY_ICONS.len() - 1]);
+    Image::from_bytes(if paused { closed } else { open })
+}
+
+/// The size the icon is drawn at, in pixels. Windows: the small icon size at the system's scale
+/// (16 at 100 %, 24 at 150 %, 32 at 200 %), read again on every refresh. Linux's panels scale
+/// what they are given, so they get a drawing large enough for a doubled panel. macOS: unused.
+fn icon_px() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        match unsafe { GetSystemMetrics(SM_CXSMICON) } {
+            px if px > 0 => px as u32,
+            _ => 16,
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        32
+    }
+    #[cfg(target_os = "macos")]
+    {
+        0
+    }
 }
 
 /// What VoiceOver says for the menu bar item. The tray library sets only a tooltip, which
@@ -457,6 +513,7 @@ pub fn refresh(app: &AppHandle) {
         text,
         title,
         paused: status.state == State::Paused,
+        icon_px: icon_px(),
         // Only what the scheduler would accept: a strict-mode break can't be skipped, snoozed
         // or paused (its warning can), and a break that covers the screen is not started again.
         can_pause: status.can_pause(),
@@ -502,13 +559,18 @@ pub fn refresh(app: &AppHandle) {
             // After the icon is shown: one that comes back is a new menu bar item, without the
             // label of the last.
             set_accessibility_label(&tray_icon, format!("Blink, {}", shown.text));
-            if changed(|s| s.paused) {
-                match icon_image(shown.paused) {
-                    Ok(image) => {
-                        let _ = tray_icon.set_icon_templated(Some(image));
-                    }
-                    Err(err) => log::warn!("menu bar icon: {err}"),
+        }
+        if before.as_ref().map(|s| (s.paused, s.icon_px)) != Some((shown.paused, shown.icon_px)) {
+            match icon_image(shown.paused, shown.icon_px) {
+                #[cfg(target_os = "macos")]
+                Ok(image) => {
+                    let _ = tray_icon.set_icon_templated(Some(image));
                 }
+                #[cfg(not(target_os = "macos"))]
+                Ok(image) => {
+                    let _ = tray_icon.set_icon(Some(image));
+                }
+                Err(err) => log::warn!("tray icon: {err}"),
             }
         }
     }

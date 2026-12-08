@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blink menu bar icon</title>
+<!--
+  The macOS menu bar icon's source: a monochrome template (the menu bar tints it), an open eye while reminders run
+  and a closed one while they are paused. scripts/render-icon.mjs renders it to src-tauri/icons/tray-template.png
+  and tray-template-paused.png; open it in a browser to look at it.
+
+  The closed eye is the app icon's own (design/icon.html: the same lid and three lashes); the open eye is drawn to
+  match it, 16 points from corner to corner with the same 1.6-point line, pointed at the corners, the iris clear
+  of the lids.
+
+  The canvas is 20 x 22 points, rendered at 2x to 40 x 44 pixels. The tray library draws a template image at most
+  22 points tall, so a 44-pixel image is drawn exactly 2:1 on a Retina screen; any other height is resampled and
+  blurs every edge (the old 64-pixel icons did).
+
+  Query parameters:
+    state   open (the default) or closed
+-->
+<style>html, body { margin: 0; background: transparent; } svg { display: block; }</style>
+</head>
+<body>
+<svg id="icon" width="20" height="22" viewBox="0 0 20 22" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Blink"></svg>
+<script>
+const closed = new URLSearchParams(location.search).get("state") === "closed";
+
+// Lines of 1.6 points (1.5 for the lashes), the weight of the system's own menu bar symbols.
+const line = 1.6, lashLine = 1.5;
+
+// The app icon's eye (design/icon.html), on its 824-unit grid: the lid runs from x 154 to 670, scaled to 16 points
+// and centred on its whole height, lid to lash tips.
+const lidArc = "M 154 340 C 240 490, 584 490, 670 340";
+const lashes = ["M 274 426 Q 246 474, 214 504", "M 412 458 L 412 544", "M 550 426 Q 578 474, 610 504"];
+const k = 16 / 516;
+const middle = (340 - line / k / 2 + 544 + lashLine / k / 2) / 2;
+const closedEye = `
+  <g transform="translate(${10 - 412 * k} ${11 - middle * k}) scale(${k})">
+    ${lashes.map((d) => `<path d="${d}" stroke-width="${lashLine / k}"/>`).join("")}
+    <path d="${lidArc}" stroke-width="${line / k}"/>
+  </g>`;
+
+// The open eye, in points: corners at x 2 and 18 on the centre line, the lids 4 points from it at their middle,
+// leaving the corners at a shallow angle so they come to a point. The iris leaves 0.8 points to the lids.
+const almond = `
+  M 2 11 C 4.2 8.52, 6.8 7, 10 7 C 13.2 7, 15.8 8.52, 18 11
+  C 15.8 13.48, 13.2 15, 10 15 C 6.8 15, 4.2 13.48, 2 11 Z`;
+const openEye = `
+  <path d="${almond}" stroke-width="${line}"/>
+  <circle cx="10" cy="11" r="2.4" fill="#000" stroke="none"/>`;
+
+document.getElementById("icon").innerHTML = `
+<g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">${closed ? closedEye : openEye}</g>`;
+</script>
+</body>
+</html>

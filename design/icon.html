@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <title>Blink app icon</title>
 <!--
-  The app icon's source. scripts/render-icon.mjs renders it to PNG and builds every icon in src-tauri/icons from it;
-  open it in a browser to look at it.
+  The app icon's source. scripts/render-icon.mjs renders it to PNG and builds every icon in src-tauri/icons from it,
+  except the macOS menu bar icons (design/menu-bar-icon.html); open it in a browser to look at it.
 
   Silk Aurora: sweeping diagonal aurora curtains in Blink's reminder palette (night sky, teal, violet, pink) behind
   a sculpted pearl-white closed eye with gently curved lashes — calm, restful, and legible down to 16 px.
@@ -13,6 +13,10 @@
   Query parameters:
     inset   gap round the tile, in pixels of the 1024 canvas: 100 is the macOS grid (an 824 tile), less elsewhere
     shadow  0 leaves out the tile's drop shadow (the macOS grid has room for it; tighter insets don't)
+    px      the size to draw at, in pixels (1024 when left out)
+    glyph   open or closed: the Windows and Linux tray icon instead, the tile with the menu bar icon's eye
+            (design/menu-bar-icon.html) drawn flat in white and heavier, open while reminders run and closed while
+            they are paused. Its line is in pixels of the size drawn at, so it stays legible at 16 px.
 -->
 <style>html, body { margin: 0; background: transparent; } svg { display: block; }</style>
 </head>
@@ -22,6 +26,8 @@
 const query = new URLSearchParams(location.search);
 const inset = Number(query.get("inset") ?? 100);
 const shadow = query.get("shadow") !== "0";
+const px = Number(query.get("px") ?? 1024);
+const glyph = query.get("glyph");
 
 // The colours of design.ts (TOKENS).
 const T = { night: "#070d22", teal: "#2de5b5", violet: "#7c5cf6", pink: "#f472d0", ink: "#f5f3ff" };
@@ -52,7 +58,38 @@ const lashL = "M 274 426 Q 246 474, 214 504";
 const lashC = "M 412 458 L 412 544";
 const lashR = "M 550 426 Q 578 474, 610 504";
 
-document.getElementById("icon").innerHTML = `
+// The tray's eye: the menu bar icon's geometry (in its points: 16 from corner to corner, centred on 10, 11), as wide
+// as the app icon's eye or wider at the smallest sizes, where the tile's corners take less room than its detail
+// needs. Lines of `linePx` pixels whatever the size.
+const eyeWidth = Number(query.get("w") ?? (px <= 16 ? 640 : px <= 20 ? 620 : px <= 24 ? 600 : px <= 32 ? 570 : 540)); // in the tile's 824 units
+const linePx = Number(query.get("line") ?? Math.max(1.5, px * 0.07));
+const haloPx = Number(query.get("halo") ?? 0.9); // the dark shade under the lines, which keeps them off the aurora
+const unitsPerPx = 1024 / px / k;
+const pt = eyeWidth / 16; // tile units per point of the glyph
+const line = (linePx * 1024) / px / k / pt; // in points
+const lashLine = line * 0.9;
+function trayEye(open) {
+  if (open) {
+    const almond = `M 2 11 C 4.2 8.52, 6.8 7, 10 7 C 13.2 7, 15.8 8.52, 18 11
+      C 15.8 13.48, 13.2 15, 10 15 C 6.8 15, 4.2 13.48, 2 11 Z`;
+    // The iris fills what the line leaves inside the lids, less a gap of a pixel or so.
+    const gap = Math.max(0.8, (1 * unitsPerPx) / pt);
+    const iris = Math.max(4 - line / 2 - gap, 1.2);
+    return `<g transform="translate(412 412) scale(${pt}) translate(-10 -11)">
+      <path d="${almond}" stroke-width="${line}"/>
+      <circle cx="10" cy="11" r="${iris}" fill="${T.ink}" stroke="none"/></g>`;
+  }
+  const s = 16 / 516; // the app icon's lid, 516 units from corner to corner, in points
+  const middle = (340 - line / s / 2 + 544 + lashLine / s / 2) / 2;
+  return `<g transform="translate(412 412) scale(${pt * s}) translate(-412 ${-middle})">
+    ${[lashL, lashC, lashR].map((d) => `<path d="${d}" stroke-width="${lashLine / s}"/>`).join("")}
+    <path d="${lidArc}" stroke-width="${line / s}"/></g>`;
+}
+
+const svg = document.getElementById("icon");
+svg.setAttribute("width", px);
+svg.setAttribute("height", px);
+svg.innerHTML = `
 <defs>
   <clipPath id="tile"><path d="${tile}"/></clipPath>
   <filter id="drop" x="-18%" y="-18%" width="136%" height="140%">
@@ -70,6 +107,13 @@ document.getElementById("icon").innerHTML = `
     <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
   </filter>
 
+  <filter id="halo" x="-30%" y="-60%" width="160%" height="220%">
+    <feMorphology in="SourceAlpha" operator="dilate" radius="${haloPx * 0.6 * unitsPerPx}"/>
+    <feGaussianBlur stdDeviation="${haloPx * unitsPerPx}"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.75"/></feComponentTransfer>
+    <feColorMatrix type="matrix" values="0 0 0 0 0.03  0 0 0 0 0.04  0 0 0 0 0.13  0 0 0 1 0"/>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
   <linearGradient id="bg" x1="0" y1="0" x2="0" y2="824" gradientUnits="userSpaceOnUse">
     <stop offset="0" stop-color="#060922"/>
     <stop offset="0.52" stop-color="#131246"/>
@@ -115,8 +159,9 @@ ${shadow ? `<g filter="url(#drop)"><path d="${tile}" fill="${T.night}"/></g>` : 
     <!-- Soft silk crest -->
     <path d="M -40 590 C 215 380, 525 495, 864 190"
           fill="none" stroke="#ffd4f3" stroke-width="32" opacity="0.44" filter="url(#b18)"/>
+    ${glyph ? `<g fill="none" stroke="${T.ink}" stroke-linecap="round" stroke-linejoin="round" filter="url(#halo)">${trayEye(glyph === "open")}</g>` : ""}
     <!-- Sculpted resting eye -->
-    <g transform="translate(0 -6)" filter="url(#gdrop)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(0 -6)" filter="url(#gdrop)" fill="none" stroke-linecap="round" stroke-linejoin="round" ${glyph ? 'display="none"' : ""}>
       <path d="${lashL}" stroke="url(#eye)" stroke-width="42"/>
       <path d="${lashC}" stroke="url(#eye)" stroke-width="44"/>
       <path d="${lashR}" stroke="url(#eye)" stroke-width="42"/>

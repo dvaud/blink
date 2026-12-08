@@ -29,7 +29,7 @@ CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for W
 scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all four variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
-node scripts/render-icon.mjs                              # rebuild src-tauri/icons from design/icon.html (--preview: target/icon only)
+node scripts/render-icon.mjs                              # rebuild src-tauri/icons (app, tray, menu bar) from design/icon.html and menu-bar-icon.html (--preview: target/icon only)
 scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
 ```
 
