@@ -17,7 +17,8 @@ use core_graphics::{
 };
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSNormalWindowLevel, NSRunningApplication,
-    NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowTitleVisibility,
+    NSWorkspace,
 };
 use std::ffi::c_void;
 use tauri::WebviewWindow;
@@ -263,6 +264,27 @@ pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
             ns.setLevel(NSNormalWindowLevel);
             ns.setCollectionBehavior(NSWindowCollectionBehavior::Default);
         }
+    });
+}
+
+/// The settings window as one surface while the welcome tour fills it: the page reaches under the
+/// title bar, the title's text is hidden and only the traffic lights remain (the page leaves
+/// room for them and is its own drag region). `false` gives the ordinary title bar back.
+pub fn set_seamless_title_bar(window: &WebviewWindow, on: bool) {
+    let style = if on {
+        tauri::TitleBarStyle::Overlay
+    } else {
+        tauri::TitleBarStyle::Visible
+    };
+    if let Err(err) = window.set_title_bar_style(style) {
+        log::warn!("could not set the settings window's title bar style: {err}");
+    }
+    with_ns_window(window, move |ns| {
+        ns.setTitleVisibility(if on {
+            NSWindowTitleVisibility::Hidden
+        } else {
+            NSWindowTitleVisibility::Visible
+        });
     });
 }
 

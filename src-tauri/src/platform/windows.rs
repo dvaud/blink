@@ -201,6 +201,9 @@ fn log_microphone(apps: Vec<String>, recording: Option<windows::core::Result<boo
 /// Overlays are made topmost and click-through by Tauri; nothing extra is needed on Windows.
 pub fn prepare_overlay(_window: &WebviewWindow) {}
 
+/// Only macOS has a title bar the tour can reach under.
+pub fn set_seamless_title_bar(_window: &WebviewWindow, _on: bool) {}
+
 /// Puts an ordinary window (settings) above the topmost break screens, or back.
 pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
     let _ = window.set_always_on_top(above);

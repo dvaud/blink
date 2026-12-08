@@ -204,7 +204,7 @@ export function App() {
    */
   const [tourShown, setTourShown] = useState(false);
   /** Lifts the silk eyelid over Settings after leaving the tour through the closing curtain. */
-  const [revealRun, setRevealRun] = useState<{ id: number; mode: "opening" } | null>(null);
+  const [revealRun, setRevealRun] = useState<{ id: number; mode: "reveal" } | null>(null);
   /** The page shown; the window opens on the overview. */
   const [page, setPage] = useState<PageId>("overview");
   const headline = useRef<HTMLDivElement>(null);
@@ -273,10 +273,18 @@ export function App() {
   }, [showOnboarding]);
 
   // The window is titled "Blink" while the tour fills it, "Blink Settings" (`surfaces.rs`) otherwise.
+  // On macOS the tour also reaches under the title bar, so the window is one surface (the user
+  // asked for the white strip to go); elsewhere the command changes nothing.
   useEffect(() => {
     if (!tourOnScreen) return;
     setWindowTitle(TOUR_TITLE);
-    return () => setWindowTitle(SETTINGS_TITLE);
+    const seamless = (on: boolean) =>
+      void api.setTourChrome(on).catch((err) => log.warn(`could not ${on ? "hide" : "restore"} the title bar for the tour: ${errorMessage(err)}`));
+    seamless(true);
+    return () => {
+      setWindowTitle(SETTINGS_TITLE);
+      seamless(false);
+    };
   }, [tourOnScreen]);
 
   const notices = (inSettings: boolean) => (
@@ -308,7 +316,7 @@ export function App() {
         onPlayTourEffect={(effect) => void api.playTourEffect(effect).catch((err) => log.warn(`could not play the tour's ${effect}: ${errorMessage(err)}`))}
         onShown={() => setTourShown(true)}
         onOpenSettings={(viaCurtain = false) => {
-          if (viaCurtain) setRevealRun({ id: Date.now(), mode: "opening" });
+          if (viaCurtain) setRevealRun({ id: Date.now(), mode: "reveal" });
           setWelcomed(true);
           setTourOpen(false);
           setTourShown(false);

@@ -423,8 +423,8 @@ async function settleOnboarding(page) {
 }
 
 /**
- * The chrome: the round ✕ top right on every act; on Acts II–IV the logo and "Blink" top left,
- * with "Skip" next to the ✕ on Acts II and III.
+ * The chrome: the round ✕ top right on every act, alone (the user had a "Skip" next to it
+ * removed: both did the same); on Acts II–IV the logo and "Blink" top left.
  */
 async function checkChrome(page, label, step) {
   const failures = [];
@@ -434,12 +434,12 @@ async function checkChrome(page, label, step) {
     skip: [...document.querySelectorAll(".ob-top button")].some((b) => b.textContent.trim() === "Skip"),
   }));
   if (found.close !== 1) failures.push(`${label}: no round ✕ (Close welcome) top right`);
+  if (found.skip) failures.push(`${label}: the top bar has a Skip next to the ✕`);
   if (step === "blink") {
-    if (found.crumb || found.skip) failures.push(`${label}: Act I shows the top bar's crumb or Skip`);
+    if (found.crumb) failures.push(`${label}: Act I shows the top bar's crumb`);
     return failures;
   }
   if (!found.crumb) failures.push(`${label}: no logo and "Blink" top left`);
-  if (found.skip !== (step !== "ready")) failures.push(`${label}: Skip is ${found.skip ? "shown" : "missing"}`);
   return failures;
 }
 
@@ -465,10 +465,10 @@ async function checkFillsWindow(page, label) {
   return failures;
 }
 
-/** On the narrowest window, "Skip" stands clear of the heading under it. */
-async function checkSkipClear(page, label) {
+/** On the narrowest window, the ✕ stands clear of the heading under it. */
+async function checkCloseClear(page, label) {
   const found = await page.evaluate(() => {
-    const skip = [...document.querySelectorAll(".ob-top button")].find((b) => b.textContent.trim() === "Skip");
+    const skip = document.querySelector(".ob-top .ob-close-btn");
     const heading = document.querySelector(".ob-content .ob-stage-layer:not(.is-exiting) .ob-heading");
     if (!skip || !heading) return null;
     const range = document.createRange();
@@ -477,8 +477,8 @@ async function checkSkipClear(page, label) {
     const b = range.getBoundingClientRect();
     return { skipBottom: Math.round(a.bottom), headingTop: Math.round(b.top), overlap: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom };
   });
-  if (!found) return [`${label}: no Skip button or heading to compare`];
-  if (found.overlap) return [`${label}: Skip (bottom ${found.skipBottom}) runs into the heading (top ${found.headingTop})`];
+  if (!found) return [`${label}: no ✕ or heading to compare`];
+  if (found.overlap) return [`${label}: the ✕ (bottom ${found.skipBottom}) runs into the heading (top ${found.headingTop})`];
   return [];
 }
 
@@ -655,7 +655,7 @@ function onboardingStep(target, extra, { checkFit = true } = {}) {
     const onAct = async (step) => {
       failures.push(...(await checkChrome(page, `the ${step} act`, step)));
       failures.push(...(await checkFillsWindow(page, `the ${step} act`)));
-      if (narrow && step !== "ready") failures.push(...(await checkSkipClear(page, `the narrow ${step} act`)));
+      if (narrow && step !== "ready") failures.push(...(await checkCloseClear(page, `the narrow ${step} act`)));
     };
     if (target !== "blink") {
       failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /See how it works/ }).click(), "blink-light", "Act I -> II")));

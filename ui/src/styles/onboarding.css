@@ -180,6 +180,22 @@ html.ob-curtain-on::-webkit-scrollbar {
   min-height: 46px;
 }
 
+/* macOS: the window has no title bar strip while the tour fills it (`set_tour_chrome`), so the
+   page reaches under it and only the traffic lights remain, top left (their line is 14 px down).
+   The crumb stands on that line to their right, and the bar is the window's drag region. */
+.card.ob-root.is-seamless .ob-top {
+  align-items: flex-start;
+  padding: 3px 14px 4px 80px;
+}
+
+.card.ob-root.is-seamless .ob-top-actions {
+  margin-top: 6px;
+}
+
+.card.ob-root.is-seamless .ob-top :is(.ob-brand-crumb, .ob-mini-logo, .ob-crumb-title) {
+  pointer-events: none;
+}
+
 .ob-brand-crumb {
   display: flex;
   align-items: center;
@@ -307,6 +323,13 @@ html.ob-curtain-on::-webkit-scrollbar {
 .ob-stage-layer.is-entering {
   position: relative;
   z-index: 2;
+}
+
+/* What fades as it leaves is one flat layer: WebKit does not keep an opacity of 0 on a
+   `preserve-3d` element that has layers of its own inside (the preview monitor came back at full
+   strength once its exit had ended). The leaving page is also taken off then (`EXIT_MS`). */
+.ob-stage-layer.is-exiting :is(.ob-stage-tilt, .ob-steppers, .ob-rhythm-grid) {
+  transform-style: flat;
 }
 
 /* ── Act I: Icon-free, subtitle-free Awakening over the living aurora ────── */
@@ -1255,7 +1278,6 @@ html.ob-curtain-on::-webkit-scrollbar {
 
 /* 1. Act I -> Act II (T3-A 3D Camera Dolly-Out) */
 .tx-blink-light .ob-brand-crumb,
-.tx-blink-light .ob-top .ob-text-btn,
 .tx-blink-light .ob-footer {
   animation: ob-chrome-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
 }

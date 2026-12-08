@@ -93,6 +93,10 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   WebKit) while the aurora zooms with them. Pages 2 and 3 are left-aligned between the centred first and
   last; page 3 is three stepper tiles, three preset cards and a sheet of behaviours, page 4 a title and
   three rows. Every page fits the window without scrolling, and no click on a page moves it.
+  The page that leaves is taken off as soon as its exit has played (`EXIT_MS`), not at the end of the
+  turn: in WebKit a faded `preserve-3d` layer came back over the arriving page. On macOS the tour has no
+  title bar strip (`set_tour_chrome`: the page reaches under it, the traffic lights stay, `.ob-top` is the
+  drag region); Settings gets the ordinary title bar back. The top bar has the ✕ alone, no "Skip".
   `settings-preview.mjs` checks each.
 - The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
   The user removed the "Blink" word that once sat in the lid.

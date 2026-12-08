@@ -62,6 +62,8 @@ interface ActTransition {
   from: OnboardingStep;
   to: OnboardingStep;
   kind: TransitionKind;
+  /** The page that leaves is still drawn (until `EXIT_MS`). */
+  leaving: boolean;
 }
 
 // The user found the first build's page turns (about 0.65 s) too fast to read; the mock-ups ran
@@ -85,6 +87,23 @@ const TRANSITION_ZOOM: Record<TransitionKind, number> = {
   "ready-rhythm": 0.92,
   "light-blink": 0.88,
   jump: 1.1,
+};
+
+/**
+ * When the page that leaves is taken off, in ms: as the last of its exit animations in
+ * onboarding.css ends (for the preview monitor, a moment before, when it is all but faded).
+ * It must not wait for the whole transition: on macOS the monitor, once its exit had ended,
+ * showed again at full strength over the arriving page until the transition was over (WebKit
+ * does not keep an opacity of 0 on a `preserve-3d` layer with layers of its own inside).
+ */
+const EXIT_MS: Record<TransitionKind, number> = {
+  "blink-light": 550,
+  "light-rhythm": 780,
+  "rhythm-ready": 700,
+  "rhythm-light": 480,
+  "ready-rhythm": 500,
+  "light-blink": 510,
+  jump: 330,
 };
 
 /**
@@ -132,6 +151,7 @@ export function Onboarding(props: {
   const nextRunId = useRef(1);
   const introEffectSent = useRef(false);
   const transitionTimer = useRef<number | null>(null);
+  const exitTimer = useRef<number | null>(null);
   const outroTimer = useRef<number | null>(null);
   const stageHeadingRef = useRef<HTMLHeadingElement>(null);
   const playRef = useRef(onPlayTourEffect);
@@ -250,6 +270,7 @@ export function Onboarding(props: {
   useEffect(
     () => () => {
       if (transitionTimer.current !== null) window.clearTimeout(transitionTimer.current);
+      if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
       if (outroTimer.current !== null) window.clearTimeout(outroTimer.current);
     },
     [],
@@ -275,6 +296,10 @@ export function Onboarding(props: {
         window.clearTimeout(transitionTimer.current);
         transitionTimer.current = null;
       }
+      if (exitTimer.current !== null) {
+        window.clearTimeout(exitTimer.current);
+        exitTimer.current = null;
+      }
       if (prefersReducedMotion()) {
         setTransition(null);
         setStep(target);
@@ -288,8 +313,12 @@ export function Onboarding(props: {
       else if (step === "ready" && target === "rhythm") kind = "ready-rhythm";
       else if (step === "light" && target === "blink") kind = "light-blink";
 
-      setTransition({ from: step, to: target, kind });
+      setTransition({ from: step, to: target, kind, leaving: true });
       setStep(target);
+      exitTimer.current = window.setTimeout(() => {
+        exitTimer.current = null;
+        setTransition((cur) => (cur ? { ...cur, leaving: false } : cur));
+      }, EXIT_MS[kind]);
       transitionTimer.current = window.setTimeout(() => {
         transitionTimer.current = null;
         setTransition(null);
@@ -398,6 +427,8 @@ export function Onboarding(props: {
     opening !== null && mode === "tour" ? "over-settings" : "",
     transition ? `ob-transitioning tx-${transition.kind}` : "",
     exiting ? "is-exiting" : "",
+    // macOS: the page reaches under the title bar (App.tsx asks the shell for it).
+    mac ? "is-seamless" : "",
     curtain ? `curtain-${curtain.mode}` : "",
   ]
     .filter(Boolean)
@@ -417,8 +448,8 @@ export function Onboarding(props: {
 
       {!waiting && (
         <>
-          {/* Minimal top chrome */}
-          <div className="ob-top">
+          {/* Minimal top chrome. On macOS it lies under the hidden title bar and drags the window. */}
+          <div className="ob-top" data-tauri-drag-region={mac || undefined}>
             {step !== "blink" ? (
               <div className="ob-brand-crumb">
                 <BrandMark className="ob-mini-logo" />
@@ -428,19 +459,6 @@ export function Onboarding(props: {
               <span />
             )}
             <div className="ob-top-actions">
-              {step !== "blink" && next && (
-                <button
-                  type="button"
-                  tabIndex={0}
-                  className="ob-text-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    if (!busy) onOpenSettings(false);
-                  }}
-                >
-                  Skip
-                </button>
-              )}
               <button
                 type="button"
                 tabIndex={0}
@@ -461,7 +479,7 @@ export function Onboarding(props: {
           {/* Choreographed act viewport. Each act keeps its key, so the act that leaves stays the
               same one (its preview keeps playing) while it overlaps the act that arrives. */}
           <div className="ob-content">
-            {transition && (
+            {transition?.leaving && (
               <div key={transition.from} className="ob-stage-layer is-exiting" aria-hidden="true" inert>
                 {renderAct(transition.from, false)}
               </div>

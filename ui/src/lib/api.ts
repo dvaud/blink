@@ -52,6 +52,8 @@ export const api = {
   tourCue: (cue: TourCue) => invoke<void>("tour_cue", { cue }),
   /** Settings window: the welcome tour shows (`true`) or no longer does; reminders wait while it shows. */
   setTourOpen: (open: boolean) => invoke<void>("set_tour_open", { open }),
+  /** macOS: the settings window without its title bar strip while the tour fills it (a no-op elsewhere). */
+  setTourChrome: (seamless: boolean) => invoke<void>("set_tour_chrome", { seamless }),
   /** Overlay windows only: where this window sits on the desktop. */
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
   /** Overlay windows only: show once the first frame is drawn. */

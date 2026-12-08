@@ -19,11 +19,13 @@ export const CURTAIN_TIME = {
   open: 640,
   /** The brightening beat at the start of a lift (mirrors a break ending). */
   brighten: 180,
+  /** `reveal`: how long the lids stay closed over Settings before they lift (the user asked for a beat here). */
+  settle: 450,
 } as const;
 
 export const BLINK_TRANSITION_MS = CURTAIN_TIME.close + CURTAIN_TIME.hold + CURTAIN_TIME.open;
 
-export type CurtainMode = "opening" | "closing" | "blink";
+export type CurtainMode = "opening" | "closing" | "blink" | "reveal";
 
 export interface CurtainState {
   frame: Frame;
@@ -44,7 +46,12 @@ export function curtainFrame(mode: CurtainMode, ms: number, reduced: boolean): C
     return { frame: CLEAR, pastApex: true, done: true };
   }
   const t = Math.max(0, ms);
-  const { close, hold, open, brighten } = CURTAIN_TIME;
+  const { close, hold, open, brighten, settle } = CURTAIN_TIME;
+
+  // Leaving the tour for Settings: the lids rest closed for a beat, then lift.
+  if (mode === "reveal") {
+    return curtainFrame("opening", Math.max(0, t - settle), false);
+  }
 
   if (mode === "opening") {
     if (t >= open) return { frame: CLEAR, pastApex: true, done: true };

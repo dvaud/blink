@@ -93,6 +93,7 @@ pub fn run() {
             commands::play_tour_effect,
             commands::tour_cue,
             commands::set_tour_open,
+            commands::set_tour_chrome,
             commands::surface_info,
             commands::surface_show,
             commands::surface_hide,

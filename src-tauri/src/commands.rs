@@ -3,7 +3,7 @@
 //!
 //! Commands that touch files or the OS are `async`, which runs them off the main thread.
 
-use crate::{engine, persist, shortcuts, surfaces, tray, updater};
+use crate::{engine, persist, platform, shortcuts, surfaces, tray, updater};
 use blink_core::{
     AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, TourCue,
     TourEffect, UpdateStatus,
@@ -171,6 +171,13 @@ pub fn tour_cue(app: AppHandle, cue: TourCue) {
 #[tauri::command]
 pub fn set_tour_open(app: AppHandle, open: bool) {
     surfaces::set_tour_open(&app, open);
+}
+
+/// The settings window shows the welcome tour as one surface (`true`) or has its ordinary title
+/// bar back (`false`). macOS only; nothing changes elsewhere.
+#[tauri::command]
+pub fn set_tour_chrome(window: WebviewWindow, seamless: bool) {
+    platform::set_seamless_title_bar(&window, seamless);
 }
 
 /// Where the calling overlay window sits on the desktop.

@@ -19,6 +19,19 @@ describe("curtainFrame", () => {
     expect(end.frame.fade).toBe(0);
   });
 
+  it("rests closed for a beat before lifting over Settings", () => {
+    for (const ms of [0, CURTAIN_TIME.settle / 2, CURTAIN_TIME.settle]) {
+      const held = curtainFrame("reveal", ms, false);
+      expect(held.done, `at ${ms} ms`).toBe(false);
+      expect(held.frame.u.lid, `at ${ms} ms`).toBeCloseTo(LID.closed, 3);
+      expect(held.frame.u.deep, `at ${ms} ms`).toBe(1);
+    }
+    const mid = curtainFrame("reveal", CURTAIN_TIME.settle + CURTAIN_TIME.open / 2, false);
+    expect(mid.frame.u.lid).toBeGreaterThan(0);
+    expect(mid.frame.u.lid).toBeLessThan(LID.closed);
+    expect(curtainFrame("reveal", CURTAIN_TIME.settle + CURTAIN_TIME.open, false).done).toBe(true);
+  });
+
   it("closes smoothly to full night sky", () => {
     const start = curtainFrame("closing", 0, false);
     expect(start.done).toBe(false);

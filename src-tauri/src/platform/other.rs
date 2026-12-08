@@ -16,6 +16,9 @@ pub fn microphone_in_use() -> bool {
 
 pub fn prepare_overlay(_window: &WebviewWindow) {}
 
+/// Only macOS has a title bar the tour can reach under.
+pub fn set_seamless_title_bar(_window: &WebviewWindow, _on: bool) {}
+
 pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
     let _ = window.set_always_on_top(above);
 }

@@ -19,7 +19,7 @@ use other as imp;
 
 use blink_core::Signals;
 
-pub use imp::{prepare_overlay, set_above_overlays, show_without_focus};
+pub use imp::{prepare_overlay, set_above_overlays, set_seamless_title_bar, show_without_focus};
 #[cfg(target_os = "macos")]
 pub use imp::{remember_front_app, return_to_front_app};
 
