@@ -59,7 +59,7 @@ This is the MVP: every core function works, with a basic but animated UI to test
     and that must not silence Blink for good.
   - While the welcome tour is showing, no reminder starts by itself (a warning showing is withdrawn), and
     every interval starts afresh when it closes: the first blink nudge comes a full interval later. What you
-    ask for still plays (the tour's "try it" nudge, "Take a break now", the shortcuts). The tour holds for 2
+    ask for still plays ("Take a break now", the shortcuts). The tour holds for 2
     hours at most too, and the hold ends when the window is closed, hidden, minimised or reloaded.
   - A fullscreen app or an open microphone stands in for you for at most 4 hours without any input. After
     that you count as away: a film left running overnight can't keep the timers going till morning.
@@ -131,8 +131,8 @@ This is the MVP: every core function works, with a basic but animated UI to test
   it (each input counts as 2 s of use, so one touch doesn't tip it; being away or asleep counts as
   resting), and as *worked through* otherwise; either way the timers reset as usual. The arrows beside the
   title step back through earlier weeks, as far as the oldest day on record (stats are kept for 400 days).
-  On the first run it opens by itself with a short welcome (where Blink lives, what comes next, launch at
-  login); Settings → General → "Open tour" shows it again. It opens with the screen blinking: light runs
+  On the first run it opens by itself with a short welcome tour (the reminders played on a small screen,
+  the schedule and launch at login, where Blink lives and its shortcuts); Settings → General → "Open tour" shows it again. It opens with the screen blinking: light runs
   round the edges, the lids close over the whole desktop, and they open on the tour. It follows the system's light or dark appearance and "Increase contrast", zooms with ⌘/Ctrl +,
   − and 0 (the page and its window grow together, and the level is kept), and works with VoiceOver and the keyboard alone (also without macOS's "Keyboard navigation").
 

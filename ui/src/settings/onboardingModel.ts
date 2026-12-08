@@ -1,5 +1,4 @@
-import type { Settings, Status } from "../lib/api";
-import { describeHoursBegin } from "./workHours";
+import type { FullscreenReminders, Settings } from "../lib/api";
 
 export type OnboardingStep = "blink" | "light" | "rhythm" | "ready";
 
@@ -7,7 +6,7 @@ export const STEPS: readonly OnboardingStep[] = ["blink", "light", "rhythm", "re
 
 export const STEP_META: Record<OnboardingStep, { label: string; short: string; nextLabel: string }> = {
   blink: { label: "Step 1 of 4", short: "Welcome", nextLabel: "See how it works" },
-  light: { label: "Step 2 of 4", short: "The light", nextLabel: "Continue" },
+  light: { label: "Step 2 of 4", short: "The light", nextLabel: "Set your schedule" },
   rhythm: { label: "Step 3 of 4", short: "Schedule", nextLabel: "Continue" },
   ready: { label: "Step 4 of 4", short: "Ready", nextLabel: "Start Blink" },
 };
@@ -26,97 +25,105 @@ export function nextStep(step: OnboardingStep): OnboardingStep | null {
   return i >= 0 && i + 1 < STEPS.length ? STEPS[i + 1] : null;
 }
 
-/** A pace the schedule page offers; any other intervals are the user's own ("Custom"). */
-export type PaceId = "classic" | "spaced";
+export type RhythmPresetId = "classic" | "gentle" | "minimal";
 
-export interface Pace {
-  id: PaceId;
+export interface RhythmPreset {
+  id: RhythmPresetId;
   title: string;
-  /** One line under the pace control while this pace is selected. The steppers show the numbers. */
-  hint: string;
-  /** Interval of each reminder, in seconds. */
-  intervals: Record<IntervalKey, number>;
+  summary: string;
+  detail: string;
+  apply: (s: Settings) => Settings;
 }
 
-export const PACES: readonly Pace[] = [
+export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   {
     id: "classic",
     title: "20-20-20",
-    hint: "Every 20 minutes, rest your eyes on something far away.",
-    intervals: { blink: 300, shortBreak: 1200, longBreak: 3600 },
+    summary: "5m · 20m · 60m",
+    detail: "Short blinks, 20 s eye breaks, hourly rest.",
+    apply: (s) => ({
+      ...s,
+      style: "full",
+      blink: { enabled: true, intervalSecs: 300, durationSecs: 3 },
+      shortBreak: { enabled: true, intervalSecs: 1200, durationSecs: 20 },
+      longBreak: { enabled: true, intervalSecs: 3600, durationSecs: 300 },
+    }),
   },
   {
-    id: "spaced",
+    id: "gentle",
     title: "Spaced out",
-    hint: "Fewer interruptions, for long stretches of focus.",
-    intervals: { blink: 480, shortBreak: 1800, longBreak: 5400 },
+    summary: "8m · 30m · 90m",
+    detail: "Fewer interruptions during long stretches.",
+    apply: (s) => ({
+      ...s,
+      style: "full",
+      blink: { enabled: true, intervalSecs: 480, durationSecs: 3 },
+      shortBreak: { enabled: true, intervalSecs: 1800, durationSecs: 20 },
+      longBreak: { enabled: true, intervalSecs: 5400, durationSecs: 300 },
+    }),
+  },
+  {
+    id: "minimal",
+    title: "Edge light only",
+    summary: "Always minimised",
+    detail: "Thin edge lines only; screens never close.",
+    apply: (s) => ({
+      ...s,
+      style: "minimal",
+      blink: { ...s.blink, enabled: true },
+      shortBreak: { ...s.shortBreak, enabled: true },
+      longBreak: { ...s.longBreak, enabled: true },
+    }),
   },
 ];
 
-/** The line under the pace control while the intervals match no pace. */
-export const CUSTOM_PACE_HINT = "Your own intervals. Change them below.";
+/** Clear, action-oriented fullscreen choices and live per-choice explanations. */
+export const FULLSCREEN_OPTIONS: readonly {
+  value: FullscreenReminders;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    value: "never",
+    label: "Never",
+    hint: "Waits until you leave the film, game, or slides.",
+  },
+  {
+    value: "minimal",
+    label: "Minimised",
+    hint: "Shows only a thin edge line over films, games, or slides.",
+  },
+  {
+    value: "always",
+    label: "Always",
+    hint: "Plays full reminders even over fullscreen apps.",
+  },
+];
 
-const INTERVAL_KEYS: readonly IntervalKey[] = ["blink", "shortBreak", "longBreak"];
-
-/**
- * `s` at `pace`: each reminder on, at the pace's interval. Durations and everything else (the
- * reminder style included) stay as they are; an interval never ends up shorter than its duration.
- */
-export function applyPace(s: Settings, pace: PaceId): Settings {
-  const { intervals } = PACES.find((p) => p.id === pace)!;
-  const next = { ...s };
-  for (const key of INTERVAL_KEYS) {
-    const { durationSecs } = s[key];
-    const intervalSecs = intervals[key] > durationSecs ? intervals[key] : (Math.floor(durationSecs / 60) + 1) * 60;
-    next[key] = { ...s[key], enabled: true, intervalSecs };
+/** Which schedule preset matches `settings`, or `null` if customised. */
+export function matchingPreset(s: Settings): RhythmPresetId | null {
+  if (s.style === "minimal") return "minimal";
+  if (
+    s.blink.enabled &&
+    s.blink.intervalSecs === 300 &&
+    s.shortBreak.enabled &&
+    s.shortBreak.intervalSecs === 1200 &&
+    s.longBreak.enabled &&
+    s.longBreak.intervalSecs === 3600
+  ) {
+    return "classic";
   }
-  return next;
-}
-
-/** The pace whose intervals `s` has (every reminder on), or `null`: the user's own ("Custom"). */
-export function matchingPreset(s: Settings): PaceId | null {
-  const pace = PACES.find((p) => INTERVAL_KEYS.every((key) => s[key].enabled && s[key].intervalSecs === p.intervals[key]));
-  return pace?.id ?? null;
-}
-
-/** A length of time in words, for a sentence: "30 seconds", "1 minute", "5 minutes", "1 hour 30 minutes". */
-export function spanInWords(secs: number): string {
-  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-  if (secs < 60) return plural(Math.max(0, Math.round(secs)), "second");
-  const total = Math.round(secs / 60);
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  if (h === 0) return plural(m, "minute");
-  return m === 0 ? plural(h, "hour") : `${plural(h, "hour")} ${plural(m, "minute")}`;
-}
-
-/** What the reminders are called in a sentence. */
-const REMINDER_NAME: Record<IntervalKey, string> = { blink: "blink nudge", shortBreak: "eye break", longBreak: "long break" };
-
-/**
- * When the first reminder comes, for the tour's last page. The tour holds the reminders and
- * their timers stand at zero meanwhile (`Hold::Tour`), so the first one comes one full interval
- * after the tour closes: the blink nudge's if it is on, otherwise the soonest break's. Paused or
- * outside the work hours, nothing comes by itself, and the line says so instead of a time.
- * `now`: for how long a pause still lasts; `locale`: how the time of day is written.
- */
-export function firstReminderLine(s: Settings, status: Status, now: number, locale?: string): string {
-  if (status.state === "paused") {
-    return status.pausedUntil !== null
-      ? `Blink is paused for another ${spanInWords((status.pausedUntil - now) / 1000)}. Reminders come back when the pause ends.`
-      : "Blink is paused until you resume it.";
+  if (
+    s.blink.enabled &&
+    s.blink.intervalSecs === 480 &&
+    s.shortBreak.enabled &&
+    s.shortBreak.intervalSecs === 1800 &&
+    s.longBreak.enabled &&
+    s.longBreak.intervalSecs === 5400
+  ) {
+    return "gentle";
   }
-  if (status.state === "offHours") {
-    const begin = status.hoursBegin;
-    if (!begin) return "You are outside your work hours, so reminders start when they begin.";
-    return `You are outside your work hours, so reminders start ${begin.inDays > 1 ? "on " : ""}${describeHoursBegin(begin, locale)}.`;
-  }
-  if (s.blink.enabled) return `Your first blink nudge comes in ${spanInWords(s.blink.intervalSecs)}.`;
-  const soonest = (["shortBreak", "longBreak"] as const)
-    .filter((key) => s[key].enabled)
-    .sort((a, b) => s[a].intervalSecs - s[b].intervalSecs)[0];
-  if (!soonest) return "All reminders are off. You can turn them on in Settings.";
-  return `Your first ${REMINDER_NAME[soonest]} comes in ${spanInWords(s[soonest].intervalSecs)}.`;
+  return null;
 }
 
 export type IntervalKey = "blink" | "shortBreak" | "longBreak";

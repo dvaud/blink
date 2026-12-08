@@ -55,10 +55,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
   `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
   `--u`) instead of adding styles, and change the mock-up along with the app.
-- The onboarding's second page plays the reminders one after another on a picture of a screen
-  (`ui/src/settings/ReminderPreview.tsx`), level and as large as the window allows: the nudge, the eye
-  break, the long break, and around again (a tab jumps to one; nothing plays by itself under reduced
-  motion). Its "Full / Minimised" is the real `Settings::style`, and its button plays a real nudge.
+- The onboarding's second page plays the reminders one after another on a small screen
+  (`ui/src/settings/ReminderPreview.tsx`) in the tilting deck (`.ob-stage-*`: bezel, floor glow, sheen,
+  tilted by the pointer): the nudge, the eye break, the long break, and around again (a tab jumps to one;
+  nothing plays by itself under reduced motion). Under it are only two single-line controls, the reminder
+  and "Full / Minimised", which is the real `Settings::style` (the user removed a "Try a nudge" button and
+  two-line tabs; don't bring them back). Page 3's "Edge light only" preset is the same setting.
   It must show the real thing: the light is the same material (through `MaterialLayer`), the moments come
   from the frame functions at their real pace (`previewModel.ts`, with tests; it shortens only how much is
   shown, so the eye break's screen closes within about 6 s), and the break's column and the warning pill
@@ -76,10 +78,21 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   answered), the shell passes it to the settings window (`blink://tour-cue`), and `settings/tourOpening.ts`
   (pure, with tests) decides: swap under the lids, or fade the tour in when no cue comes in time, the
   effect was skipped or motion is reduced. Nothing waits for ever. Until then a replayed tour lies unseen
-  over Settings, which stays as it was and can't be used; the reminders are held from the click. The tour
-  fills the window edge to edge (no card, rim or border light; the window is titled "Blink" meanwhile),
-  every page change is the same short leave-then-arrive (`.ob-tx-*`), and page 1's light is a steady
-  band below its buttons that never grows (`onboardingAurora.ts`). `settings-preview.mjs` checks each.
+  over Settings, which stays as it was and can't be used; the reminders are held from the click (the
+  window is titled "Blink" meanwhile). Page 1's light (`onboardingAurora.ts`) awakens only once the tour is
+  visible (`OnboardingAurora.awaken`): under the lids its silk veil falls at once as they part, on a fade
+  after the usual lead-in; until then the window shows only the tour's night.
+- The tour has its own look, chosen by the user variant by variant from mock-ups ("dark cinema"), and the
+  settings window's "plain, no glows, no gradients" rule does not apply to it: Blink's brand there is
+  semi-transparent light and depth. Page 1 is the headline and two buttons over the awakening aurora (a
+  veil falls, lands as a pool and creeps for 10 s into the icon's S-curve, a soft rim breathing round the
+  window). Pages change with a choreographed depth transition per pair of pages (`TransitionKind`,
+  `.tx-*` in `onboarding.css`): both pages overlap in one 3D chamber (`perspective` on `.ob-content`,
+  `preserve-3d` on the layers; nothing between them may clip with `overflow: hidden`, which flattens it in
+  WebKit) while the aurora zooms with them. Pages 2 and 3 are left-aligned between the centred first and
+  last; page 3 is three stepper tiles, three preset cards and a sheet of behaviours, page 4 a title and
+  three rows. Every page fits the window without scrolling, and no click on a page moves it.
+  `settings-preview.mjs` checks each.
 - The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
   The user removed the "Blink" word that once sat in the lid.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the

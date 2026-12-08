@@ -305,7 +305,6 @@ export function App() {
         draft={draft}
         mode={tourOpen ? "tour" : "firstRun"}
         change={change}
-        onTestBlink={() => void act(api.testBlink)}
         onPlayTourEffect={(effect) => void api.playTourEffect(effect).catch((err) => log.warn(`could not play the tour's ${effect}: ${errorMessage(err)}`))}
         onShown={() => setTourShown(true)}
         onOpenSettings={(viaCurtain = false) => {

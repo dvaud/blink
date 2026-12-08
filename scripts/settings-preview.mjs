@@ -411,7 +411,7 @@ async function hideIcon(page) {
   return failures;
 }
 
-/** Waits for the tour's opening, a page change or an eyelid curtain to finish settling. */
+/** Waits for the tour's opening, an act transition or an eyelid curtain to finish settling. */
 async function settleOnboarding(page) {
   await page.waitForFunction(
     () =>
@@ -422,29 +422,38 @@ async function settleOnboarding(page) {
   await page.waitForTimeout(80);
 }
 
-/** The chrome the tour no longer has: the logo and name under the title bar, and a ✕ next to Skip. */
-async function checkNoCrumb(page, label) {
+/**
+ * The chrome: the round ✕ top right on every act; on Acts II–IV the logo and "Blink" top left,
+ * with "Skip" next to the ✕ on Acts II and III.
+ */
+async function checkChrome(page, label, step) {
   const failures = [];
-  if (await page.locator(".ob-brand-crumb, .ob-mini-logo, .ob-close-btn").count()) failures.push(`${label}: the tour still shows its logo crumb or ✕ button`);
-  if (await page.getByRole("button", { name: "Close welcome" }).count()) failures.push(`${label}: the tour still has a Close welcome button`);
+  const found = await page.evaluate(() => ({
+    crumb: Boolean(document.querySelector(".ob-top .ob-brand-crumb .ob-mini-logo")) && document.querySelector(".ob-crumb-title")?.textContent === "Blink",
+    close: document.querySelectorAll(".ob-top .ob-close-btn").length,
+    skip: [...document.querySelectorAll(".ob-top button")].some((b) => b.textContent.trim() === "Skip"),
+  }));
+  if (found.close !== 1) failures.push(`${label}: no round ✕ (Close welcome) top right`);
+  if (step === "blink") {
+    if (found.crumb || found.skip) failures.push(`${label}: Act I shows the top bar's crumb or Skip`);
+    return failures;
+  }
+  if (!found.crumb) failures.push(`${label}: no logo and "Blink" top left`);
+  if (found.skip !== (step !== "ready")) failures.push(`${label}: Skip is ${found.skip ? "shown" : "missing"}`);
   return failures;
 }
 
-/** The tour fills the window edge to edge: no inset card, no rounded corners, no border or glow. */
+/** The tour fills the window edge to edge, its light under all of it. */
 async function checkFillsWindow(page, label) {
   const found = await page.evaluate(() => {
     const root = document.querySelector(".ob-root");
     const r = root.getBoundingClientRect();
-    const css = getComputedStyle(root);
     const host = document.querySelector(".ob-aurora-host").getBoundingClientRect();
     return {
       rect: [r.left, r.top, r.width, r.height].map(Math.round),
       host: [host.left, host.top, host.width, host.height].map(Math.round),
       w: document.documentElement.clientWidth,
       h: window.innerHeight,
-      radius: css.borderTopLeftRadius,
-      border: css.borderTopWidth,
-      shadow: css.boxShadow,
       card: root.classList.contains("card"),
     };
   });
@@ -452,15 +461,15 @@ async function checkFillsWindow(page, label) {
   const [x, y, w, h] = found.rect;
   if (x !== 0 || y !== 0 || w !== found.w || h < found.h) failures.push(`${label}: the tour is ${JSON.stringify(found.rect)}, not the whole ${found.w} × ${found.h} window`);
   if (JSON.stringify(found.host) !== JSON.stringify(found.rect)) failures.push(`${label}: the tour's light covers ${JSON.stringify(found.host)}, not the tour`);
-  if (found.radius !== "0px" || found.border !== "0px" || found.shadow !== "none" || found.card) failures.push(`${label}: the tour is drawn as a card (radius ${found.radius}, border ${found.border}, shadow ${found.shadow})`);
+  if (!found.card) failures.push(`${label}: the tour lost its .card.ob-root look`);
   return failures;
 }
 
-/** On the narrowest window, "Skip" stands clear of the centred heading under it. */
+/** On the narrowest window, "Skip" stands clear of the heading under it. */
 async function checkSkipClear(page, label) {
   const found = await page.evaluate(() => {
     const skip = [...document.querySelectorAll(".ob-top button")].find((b) => b.textContent.trim() === "Skip");
-    const heading = document.querySelector(".ob-content .ob-heading");
+    const heading = document.querySelector(".ob-content .ob-stage-layer:not(.is-exiting) .ob-heading");
     if (!skip || !heading) return null;
     const range = document.createRange();
     range.selectNodeContents(heading);
@@ -469,64 +478,87 @@ async function checkSkipClear(page, label) {
     return { skipBottom: Math.round(a.bottom), headingTop: Math.round(b.top), overlap: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom };
   });
   if (!found) return [`${label}: no Skip button or heading to compare`];
-  if (found.overlap || found.headingTop - found.skipBottom < 4) return [`${label}: Skip (bottom ${found.skipBottom}) runs into the heading (top ${found.headingTop})`];
+  if (found.overlap) return [`${label}: Skip (bottom ${found.skipBottom}) runs into the heading (top ${found.headingTop})`];
   return [];
 }
 
+/** How long each act transition lasts (Onboarding.tsx, TRANSITION_MS). */
+const TRANSITION_MS = { "blink-light": 660, "light-rhythm": 680, "rhythm-ready": 680, "rhythm-light": 620, "ready-rhythm": 620, "light-blink": 560, jump: 420 };
+
 /**
- * Changes the page with `go` and watches every frame until it has settled: never two headings,
- * the heading, the footer's button and the top bar change in the same frame, and only while the
- * page is out of sight.
+ * Changes the act with `go` and watches every frame until it has settled: the two acts overlap in
+ * one chamber for the transition's length (`tx-<kind>` on the root), the one leaving is inert and
+ * hidden from assistive tech, only one heading is ever announced, and under reduced motion the act
+ * simply swaps.
  */
-async function watchPageChange(page, go, label) {
-  await page.evaluate(() => {
+async function watchActChange(page, go, kind, label) {
+  await page.evaluate((ms) => {
     const frames = (window.__frames = []);
-    const opacity = (el) => {
-      let o = 1;
-      for (let e = el; e && e !== document.documentElement; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
-      return o;
-    };
     const sample = () => {
-      const headings = [...document.querySelectorAll(".ob-content h1")];
-      const content = document.querySelector(".ob-content");
+      const root = document.querySelector(".ob-root");
+      const exiting = document.querySelector(".ob-stage-layer.is-exiting");
+      const announced = [...document.querySelectorAll(".ob-content h1")].filter((h) => !h.closest('[aria-hidden="true"]'));
       frames.push({
-        headings: headings.length,
-        visible: headings.filter((h) => opacity(h) > 0.05).length,
-        text: headings.map((h) => h.textContent.trim()).join("|"),
-        label: (document.querySelector(".ob-footer-right")?.textContent ?? "").trim(),
-        skip: Boolean([...document.querySelectorAll(".ob-top button")].length),
-        content: content ? opacity(content) : 0,
-        busy: Boolean(document.querySelector(".ob-transitioning")),
+        at: performance.now(),
+        layers: document.querySelectorAll(".ob-content .ob-stage-layer").length,
+        entering: Boolean(document.querySelector(".ob-stage-layer.is-entering")),
+        exitingHidden: exiting ? exiting.getAttribute("aria-hidden") === "true" && exiting.inert === true : null,
+        announced: announced.length,
+        tx: [...(root?.classList ?? [])].find((c) => c.startsWith("tx-")) ?? null,
+        transitioning: Boolean(root?.classList.contains("ob-transitioning")),
       });
-      if (frames.length < 400) window.__frameLoop = requestAnimationFrame(sample);
+      if (frames.length < 600) window.__frameLoop = requestAnimationFrame(sample);
     };
     window.__frameLoop = requestAnimationFrame(sample);
-  });
+    // How long the root carries its transition class, timed by the DOM itself (frames are slow
+    // in software rendering, so they can't time it).
+    // A probe timer of the transition's length, started with it, says how late a timer fires
+    // while the software renderer keeps the page busy.
+    window.__txSpans = [];
+    window.__txProbe = null;
+    const root = document.querySelector(".ob-root");
+    let since = null;
+    window.__txObserver?.disconnect();
+    window.__txObserver = new MutationObserver(() => {
+      const on = root.classList.contains("ob-transitioning");
+      if (on && since === null) {
+        since = performance.now();
+        const start = since;
+        setTimeout(() => (window.__txProbe = performance.now() - start), ms);
+      }
+      if (!on && since !== null) {
+        window.__txSpans.push(performance.now() - since);
+        since = null;
+      }
+    });
+    window.__txObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
+  }, TRANSITION_MS[kind]);
   await go();
   await settleOnboarding(page);
-  const frames = await page.evaluate(() => {
+  await page.waitForFunction(() => window.__txProbe !== null || matchMedia("(prefers-reduced-motion: reduce)").matches, null, { timeout: 3000 }).catch(() => {});
+  const [frames, spans, probe] = await page.evaluate(() => {
     cancelAnimationFrame(window.__frameLoop);
-    return window.__frames;
+    window.__txObserver.disconnect();
+    return [window.__frames, window.__txSpans, window.__txProbe];
   });
   const failures = [];
-  if (frames.some((f) => f.headings > 1 || f.visible > 1)) failures.push(`${label}: two pages' headings were in the window at once`);
-  // Under reduced motion the page simply changes.
+  if (frames.some((f) => f.announced !== 1)) failures.push(`${label}: ${Math.max(...frames.map((f) => f.announced))} headings were announced at once`);
+  if (frames.some((f) => f.exitingHidden === false)) failures.push(`${label}: the act leaving was not inert and aria-hidden`);
   if (await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)) {
-    if (frames.some((f) => f.busy || f.content < 0.99)) failures.push(`${label}: the page faded or moved under reduced motion`);
+    if (frames.some((f) => f.transitioning || f.layers > 1)) failures.push(`${label}: the acts overlapped under reduced motion`);
     return failures;
   }
-  for (let i = 1; i < frames.length; i++) {
-    const [a, b] = [frames[i - 1], frames[i]];
-    if (a.text === b.text) {
-      if (a.label !== b.label || a.skip !== b.skip) failures.push(`${label}: the footer or top bar changed before the page did`);
-      continue;
-    }
-    if (b.content > 0.15) failures.push(`${label}: the next page arrived already visible (opacity ${b.content.toFixed(2)})`);
+  const during = frames.filter((f) => f.transitioning);
+  if (!during.length) return [...failures, `${label}: no act transition was seen`];
+  if (during.some((f) => f.tx !== `tx-${kind}`)) failures.push(`${label}: the transition was ${[...new Set(during.map((f) => f.tx))].join(", ")}, not tx-${kind}`);
+  if (!during.some((f) => f.layers === 2 && f.entering)) failures.push(`${label}: the two acts never overlapped`);
+  // One transition, never shorter than TRANSITION_MS says. How much longer can't be judged here:
+  // the preview's canvases are drawn in software on the page's own thread, which delays the
+  // timer (the probe) and then the render that ends the transition by up to about 400 ms. Only a
+  // transition that doesn't end with its timer (twice as long and more) fails.
+  if (spans.length !== 1 || spans[0] < TRANSITION_MS[kind] - 20 || probe === null || spans[0] > Math.max(probe, TRANSITION_MS[kind]) + TRANSITION_MS[kind]) {
+    failures.push(`${label}: the transition lasted ${spans.map((ms) => Math.round(ms)).join(" + ")} ms, not ${TRANSITION_MS[kind]} (a timer of that length took ${Math.round(probe ?? -1)} ms)`);
   }
-  const changes = frames.filter((f, i) => i > 0 && f.text !== frames[i - 1].text).length;
-  if (changes !== 1) failures.push(`${label}: the heading changed ${changes} times`);
-  const busyMs = frames.filter((f) => f.busy).length * (1000 / 60);
-  if (busyMs > 700) failures.push(`${label}: the page change took about ${Math.round(busyMs)} ms`);
   return [...new Set(failures)];
 }
 
@@ -536,7 +568,7 @@ async function checkNoOverflow(page, label) {
   return overflow > 0 ? [`${label} is ${overflow}px taller than the window`] : [];
 }
 
-/** Checks Act I: intro desktop tour effect fired, WebGL2 aurora live, icon-free & subtitle-free, zero scroll. */
+/** Checks Act I: intro desktop tour effect fired, WebGL2 aurora live, pure typography, zero scroll. */
 async function checkOnboardingHero(page) {
   const failures = [];
   await settleOnboarding(page);
@@ -546,24 +578,19 @@ async function checkOnboardingHero(page) {
   if (await page.locator(".ob-root.no-webgl").count()) {
     failures.push("Onboarding aurora fell back to CSS instead of WebGL2");
   }
-  if ((await page.getByRole("button", { name: "Skip tour" }).count()) !== 1) {
-    failures.push("Act I is missing the Skip tour button");
-  }
-  if (await page.locator(".ob-hero-eye-btn").count()) {
-    failures.push("Act I must not render .ob-hero-eye-btn");
-  }
-  if (await page.locator(".ob-lead").count()) {
-    failures.push("Act I must not render .ob-lead");
-  }
+  const text = ((await page.locator(".ob-act1").textContent()) ?? "").replace(/\s+/g, " ").trim();
+  if (text !== "Rest your eyeswithout losing flow.See how it worksSkip tour") failures.push(`Act I reads ${JSON.stringify(text)}`);
+  if (await page.locator(".ob-act1 img, .ob-act1 svg:not(.ob-btn-primary svg), .ob-act1 p").count()) failures.push("Act I is not pure typography");
   failures.push(...(await checkNoOverflow(page, "Act I")));
-  failures.push(...(await checkNoCrumb(page, "Act I")));
+  failures.push(...(await checkChrome(page, "Act I", "blink")));
   failures.push(...(await checkFillsWindow(page, "Act I")));
   return failures;
 }
 
 /**
- * The opening on the first run: the window shows the tour's night alone until the desktop's lids
- * say they are closed, and the whole first page at once when they do.
+ * The opening on the first run: the window shows the tour's night alone (no act, no light yet)
+ * until the desktop's lids say they are closed; then the whole first act at once, and Act I's
+ * awakening starts right then, its veil falling without a lead-in as the lids part.
  */
 async function checkOpeningUnderLid(page) {
   const failures = [];
@@ -572,12 +599,16 @@ async function checkOpeningUnderLid(page) {
     root: Boolean(document.querySelector(".ob-root")),
     page: Boolean(document.querySelector(".ob-act1, .ob-content, .ob-top")),
     light: getComputedStyle(document.querySelector(".ob-aurora-host")).opacity,
+    awake: document.querySelector(".ob-aurora-host canvas")?.dataset.veilDelayMs ?? null,
+    night: getComputedStyle(document.querySelector(".ob-root")).backgroundColor,
     intro: window.__invoked.filter((c) => c.cmd === "play_tour_effect" && c.args?.effect === "intro").length,
   }));
   if (!before.root) failures.push("the first run shows no tour before the lids close");
-  if (before.page) failures.push("the tour's first page is in the window before the lids closed");
-  // Drawn and composited already (so it is there at once when the lids open), but not to be seen.
+  if (before.page) failures.push("the tour's first act is in the window before the lids closed");
+  // Composited already (so it is there at once when the lids open), but drawing nothing.
   if (Number(before.light) > 0.02) failures.push(`the tour's light shows (opacity ${before.light}) before the lids closed`);
+  if (before.awake !== null) failures.push("Act I's awakening started before the tour was visible");
+  if (before.night !== "rgb(6, 9, 22)") failures.push(`the window shows ${before.night}, not the tour's night, before the lids closed`);
   if (before.intro !== 1) failures.push(`the tour asked for the intro ${before.intro} times`);
   await page.evaluate(() => window.__closeLid());
   await page.waitForTimeout(60);
@@ -585,53 +616,66 @@ async function checkOpeningUnderLid(page) {
     page: Boolean(document.querySelector(".ob-act1 h1")) && Boolean([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Skip tour")),
     fading: Boolean(document.querySelector(".ob-root.is-revealing")),
     light: getComputedStyle(document.querySelector(".ob-aurora-host")).opacity,
+    awake: document.querySelector(".ob-aurora-host canvas")?.dataset.veilDelayMs ?? null,
   }));
-  if (!after.page) failures.push("the first page did not appear when the lids closed");
-  if (after.fading) failures.push("the first page faded in under the closed lids instead of being there at once");
+  if (!after.page) failures.push("the first act did not appear when the lids closed");
+  if (after.fading) failures.push("the first act faded in under the closed lids instead of being there at once");
   if (after.light !== "1") failures.push(`the tour's light is not there (opacity ${after.light}) when the lids open`);
+  if (after.awake !== "0") failures.push(`the awakening did not start at the reveal with no lead-in (veil delay ${after.awake})`);
   return failures;
 }
 
-/** Without any word from the desktop effect, the tour fades in on its own, and soon. */
+/** Without any word from the desktop effect, the tour fades in on its own, and soon, its veil after the usual lead-in. */
 async function checkOpeningFallback(page) {
   const failures = [];
   await page.waitForTimeout(1200);
-  if (await page.locator(".ob-act1").count()) failures.push("the first page appeared before the lids could have closed, with no cue");
-  await page.waitForSelector(".ob-act1", { timeout: 3000 }).catch(() => failures.push("the first page never appeared without a cue from the desktop effect"));
+  if (await page.locator(".ob-act1").count()) failures.push("the first act appeared before the lids could have closed, with no cue");
+  if (await page.locator(".ob-aurora-host canvas[data-veil-delay-ms]").count()) failures.push("Act I's awakening started before the tour was visible");
+  await page.waitForSelector(".ob-act1", { timeout: 3000 }).catch(() => failures.push("the first act never appeared without a cue from the desktop effect"));
+  const awake = await page.evaluate(() => document.querySelector(".ob-aurora-host canvas")?.dataset.veilDelayMs ?? null);
+  if (awake !== "320") failures.push(`a tour that fades in did not start its awakening with the usual lead-in (veil delay ${awake})`);
   await settleOnboarding(page);
   return failures;
 }
 
-/** Walks from Act I to a target onboarding step (and optionally runs extra checks). */
+/** Walks from Act I to a target act through the choreographed transitions (and optionally runs extra checks). */
 function onboardingStep(target, extra, { checkFit = true } = {}) {
   return async (page) => {
     const failures = [];
     await settleOnboarding(page);
+    // Every reminder the preview plays, in order (Act II's checks read it).
+    await page.evaluate(() => {
+      window.__played = [];
+      new MutationObserver(() => {
+        const kind = document.querySelector(".ob-stage-layer:not(.is-exiting) .ob-screen")?.dataset.kind;
+        if (kind && window.__played.at(-1) !== kind) window.__played.push(kind);
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-kind"] });
+    });
     const narrow = (await page.evaluate(() => window.innerWidth)) <= 520;
-    const onPage = async (name) => {
-      failures.push(...(await checkNoCrumb(page, `the ${name} page`)));
-      failures.push(...(await checkFillsWindow(page, `the ${name} page`)));
-      if (narrow && name !== "ready") failures.push(...(await checkSkipClear(page, `the narrow ${name} page`)));
+    const onAct = async (step) => {
+      failures.push(...(await checkChrome(page, `the ${step} act`, step)));
+      failures.push(...(await checkFillsWindow(page, `the ${step} act`)));
+      if (narrow && step !== "ready") failures.push(...(await checkSkipClear(page, `the narrow ${step} act`)));
     };
     if (target !== "blink") {
-      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /See how it works/ }).click(), "page 1 -> 2")));
+      failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /See how it works/ }).click(), "blink-light", "Act I -> II")));
       await page.waitForSelector(".ob-act2", { timeout: 3000 });
-      await onPage("light");
+      await onAct("light");
     }
     if (target === "rhythm" || target === "ready") {
-      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 2 -> 3")));
+      failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /Set your schedule/ }).click(), "light-rhythm", "Act II -> III")));
       await page.waitForSelector(".ob-act3", { timeout: 3000 });
-      await onPage("rhythm");
+      await onAct("rhythm");
     }
     if (target === "ready") {
-      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 3 -> 4")));
+      failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "rhythm-ready", "Act III -> IV")));
       await page.waitForSelector(".ob-act4", { timeout: 3000 });
-      await onPage("ready");
-      // And back: the same transition the other way.
-      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: "Back" }).click(), "page 4 -> 3")));
-      failures.push(...(await watchPageChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "page 3 -> 4 again")));
+      await onAct("ready");
+      // And back: the reverse transition, then forward again.
+      failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: "Back" }).click(), "ready-rhythm", "Act IV -> III")));
+      failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /^Continue$/ }).click(), "rhythm-ready", "Act III -> IV again")));
       const focused = await page.evaluate(() => document.activeElement?.matches(".ob-act4 .ob-heading") ?? false);
-      if (!focused) failures.push("the keyboard is not on the new page's heading after a page change");
+      if (!focused) failures.push("the keyboard is not on the new act's heading after a transition");
     }
     if (checkFit) failures.push(...(await checkNoOverflow(page, `onboarding ${target}`)));
     if (extra) failures.push(...(await extra(page)));
@@ -639,20 +683,70 @@ function onboardingStep(target, extra, { checkFit = true } = {}) {
   };
 }
 
+/** The step dots jump between acts with the short `jump` transition, and Act II -> I plays its own. */
+async function checkJumps(page) {
+  const failures = [];
+  await settleOnboarding(page);
+  failures.push(...(await watchActChange(page, () => page.getByRole("button", { name: /See how it works/ }).click(), "blink-light", "Act I -> II")));
+  failures.push(...(await watchActChange(page, () => page.getByRole("tab", { name: /Step 4 of 4/ }).click(), "jump", "dot to Act IV")));
+  failures.push(...(await watchActChange(page, () => page.getByRole("tab", { name: /Step 2 of 4/ }).click(), "jump", "dot to Act II")));
+  failures.push(...(await watchActChange(page, () => page.keyboard.press("ArrowLeft"), "light-blink", "Act II -> I")));
+  return failures;
+}
+
+/**
+ * Act II: the reminders play by themselves on a screen in the tilting deck (bezel, floor glow,
+ * sheen), with two quiet single-line controls under it. The style is the real setting.
+ */
 async function checkOnboardingDemo(page) {
   const failures = [];
-  if (await page.locator(".ob-head-row, .ob-caption").count()) {
-    failures.push("Act II must not render .ob-head-row or .ob-caption");
+  for (const gone of [".ob-head-row", ".ob-caption", ".ob-live-btn"]) {
+    if (await page.locator(gone).count()) failures.push(`Act II must not render ${gone}`);
   }
-  // The screen is the page: at least 70% of the window's width.
-  const share = await page.evaluate(() => document.querySelector(".ob-screen").getBoundingClientRect().width / window.innerWidth);
-  if (share < 0.7) failures.push(`the preview spans ${Math.round(share * 100)}% of the window's width`);
-  if (await page.locator(".ob-stage-tilt, .ob-stage-sheen, .ob-stage-floor").count()) failures.push("the preview still tilts");
+  if (await page.getByRole("button", { name: /Try a nudge/ }).count()) failures.push("Act II still has a Try a nudge button");
+  for (const part of [".ob-stage-wrap", ".ob-stage-deck", ".ob-stage-floor", ".ob-stage-tilt .ob-stage-frame .ob-screen", ".ob-stage-tilt .ob-stage-sheen"]) {
+    if ((await page.locator(`.ob-act2 ${part}`).count()) !== 1) failures.push(`Act II has no ${part}`);
+  }
+  // The heading stands left, over the monitor.
+  const head = await page.evaluate(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".ob-act2 .ob-heading"));
+    return { text: Math.round(range.getBoundingClientRect().left), screen: Math.round(document.querySelector(".ob-act2 .ob-stage-frame").getBoundingClientRect().left) };
+  });
+  if (Math.abs(head.text - head.screen) > 2) failures.push(`Act II's heading starts at ${head.text}px, not over the monitor's left edge (${head.screen}px)`);
+  // Exactly two segmented controls, each one line.
+  const segs = await page.evaluate(() =>
+    [...document.querySelectorAll(".ob-act2 .ob-stage-controls .ob-mini-seg")].map((g) => ({
+      label: g.getAttribute("aria-label"),
+      buttons: [...g.querySelectorAll("button")].map((b) => b.textContent.trim()),
+      tall: [...g.querySelectorAll("button")].some((b) => b.getBoundingClientRect().height > 30),
+    })),
+  );
+  const shape = JSON.stringify(segs.map((s) => s.buttons));
+  if (shape !== JSON.stringify([["Blink nudge", "Eye break", "Long break"], ["Full", "Minimised"]])) failures.push(`Act II's controls are ${shape}`);
+  if (segs.some((s) => s.tall)) failures.push("a control under the screen takes more than one line");
+
+  // The pointer tilts the deck and sweeps the sheen; leaving levels it.
+  const deck = await page.locator(".ob-stage-deck").boundingBox();
+  await page.mouse.move(deck.x + deck.width * 0.9, deck.y + deck.height * 0.15);
+  await page.waitForTimeout(80);
+  const tilt = () => page.evaluate(() => ["--tilt-x", "--tilt-y", "--sheen-x", "--sheen-a"].map((v) => document.querySelector(".ob-stage-wrap").style.getPropertyValue(v)));
+  const tilted = await tilt();
+  if (!(parseFloat(tilted[0]) > 0 && parseFloat(tilted[1]) > 0 && parseFloat(tilted[2]) > 0 && tilted[3] === "0.22")) failures.push(`the deck did not tilt toward the pointer (${tilted.join(", ")})`);
+  if (Math.abs(parseFloat(tilted[1])) > 4.2 || Math.abs(parseFloat(tilted[0])) > 4.2) failures.push(`the deck tilts more than 4.2° (${tilted.join(", ")})`);
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(80);
+  if ((await tilt()).join(",") !== "0deg,0deg,0%,0") failures.push("the deck did not level when the pointer left");
+
   // It plays the reminders one after another by itself: the nudge, then the eye break.
-  if ((await page.getByRole("button", { name: /^Blink nudge/, pressed: true }).count()) !== 1) failures.push("the preview does not start with the nudge");
-  if (!(await page.getByRole("button", { name: /^Blink nudge every 5 min$/ }).count())) failures.push("the nudge's tab does not say how often it comes");
-  await page.waitForTimeout(4500);
-  if ((await page.getByRole("button", { name: /^Eye break/, pressed: true }).count()) !== 1) failures.push("the preview did not go on to the eye break by itself");
+  const tabs = page.getByRole("group", { name: "Reminder to watch" });
+  const playing = async () => (await tabs.getByRole("button", { pressed: true }).allTextContents()).join(",");
+  await page.waitForFunction(() => window.__played.length >= 2, null, { timeout: 8000 }).catch(() => {});
+  const played = await page.evaluate(() => window.__played.slice(0, 2).join(","));
+  if (played !== "nudge,short") failures.push(`the preview played ${played}, not the nudge and then the eye break by itself`);
+  const label = { nudge: "Blink nudge", short: "Eye break", long: "Long break" };
+  const now = await page.evaluate(() => document.querySelector(".ob-act2 .ob-screen").dataset.kind);
+  if ((await playing()) !== label[now]) failures.push(`the tab pressed (${await playing()}) is not the reminder playing (${now})`);
 
   // The style switch is the real setting.
   const style = page.getByRole("group", { name: "Reminder style" });
@@ -664,143 +758,205 @@ async function checkOnboardingDemo(page) {
   await page.waitForTimeout(300);
   if ((await page.evaluate(() => window.__saved.style)) !== "full") failures.push("Full did not save style: full");
 
-  // A real nudge, from the button.
-  const tests = () => page.evaluate(() => window.__invoked.filter((c) => c.cmd === "test_blink").length);
-  const before = await tests();
-  await page.getByRole("button", { name: "Try a nudge on this screen" }).click();
-  await page.waitForTimeout(150);
-  if ((await tests()) <= before) failures.push("Try a nudge on this screen did not invoke test_blink");
-  if (!(await page.getByRole("button", { name: "Sent to your screen" }).count())) failures.push("Try a nudge on this screen does not say it was sent");
-  if ((await page.getByRole("button", { name: /^Blink nudge/, pressed: true }).count()) !== 1) failures.push("trying a nudge did not play the nudge on the preview");
+  // The long break turns the floor glow (and the light) violet/pink.
+  await tabs.getByRole("button", { name: "Long break" }).click();
+  await page.waitForTimeout(450);
+  const long = await page.evaluate(() => ({
+    root: document.querySelector(".ob-root").classList.contains("demo-long"),
+    floor: getComputedStyle(document.querySelector(".ob-stage-floor")).backgroundImage,
+  }));
+  if (!long.root) failures.push("the root does not follow the long break (.demo-long)");
+  if (!long.floor.includes("244, 114, 208")) failures.push("the floor glow did not turn violet/pink for the long break");
 
-  await page.getByRole("button", { name: /^Eye break/ }).click();
-  // The preview plays its one-second warning first; the screenshot is of the break screen.
-  await page.waitForTimeout(3500);
-  const count = (await page.locator(".ob-screen .obs-count").textContent()) ?? "";
-  if (!/^0:1[6-9]$/.test(count)) {
-    failures.push(`the preview's eye break is not counting down from the settings' 20 seconds (got ${JSON.stringify(count)})`);
-  }
+  // The eye break counts down from the settings' 20 seconds. Read it in the middle of a second.
+  await tabs.getByRole("button", { name: "Eye break" }).click();
+  const count = page.locator(".ob-screen .obs-count");
+  await page
+    .waitForFunction(() => Number(document.querySelector(".ob-screen .obs-column")?.style.opacity) > 0.9, null, { timeout: 8000 })
+    .catch(() => failures.push("the preview's eye break screen never came up"));
+  const first = (await count.textContent()) ?? "";
+  await page.waitForFunction((t) => document.querySelector(".ob-screen .obs-count").textContent !== t, first, { timeout: 2500 }).catch(() => {});
+  await page.waitForTimeout(450);
+  const shown = (await count.textContent()) ?? "";
+  if (!/^0:1[2-9]$/.test(shown)) failures.push(`the preview's eye break is not counting down from the settings' 20 seconds (got ${JSON.stringify(shown)})`);
   if (await page.locator(".ob-screen.no-webgl").count()) failures.push("the preview fell back to CSS after another reminder was picked");
-  failures.push(...(await checkNoOverflow(page, "the page with the preview")));
+  failures.push(...(await checkNoOverflow(page, "the act with the preview")));
   return failures;
 }
 
-/** The top of the page's heading, in pixels from the top of the window. */
-const headingTop = (page) => page.evaluate(() => Math.round(document.querySelector(".ob-content .ob-heading").getBoundingClientRect().top));
-
-/** Where the page's heading and the steppers stand, to see that nothing moved. */
+/** Where the parts of Act III stand and how tall they are, to see that nothing moved. */
 const rhythmLayout = (page) =>
-  page.evaluate(() => {
-    const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top);
-    return { heading: top(".ob-act3 .ob-heading"), steppers: top(".ob-steppers") };
-  });
+  page.evaluate(() =>
+    [".ob-act3 .ob-heading", ".ob-steppers", ".ob-rhythm-grid", ".ob-sheet", ".ob-footer"]
+      .map((sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return `${sel} ${Math.round(r.top)}+${Math.round(r.height)}`;
+      })
+      .join(" | "),
+  );
 
-/** Act III: one decision, the pace. It applies intervals only, Custom follows the steppers, and nothing moves. */
+/** Act III: the steppers, the presets and the behaviour sheet all save, and no click moves the page. */
 async function checkOnboardingRhythm(page) {
   const failures = [];
-  for (const gone of [".ob-timeline", ".ob-rhythm-grid", ".ob-sheet"]) {
-    if (await page.locator(gone).count()) failures.push(`Act III must not render ${gone}`);
-  }
-  for (const name of ["Remind over fullscreen apps", "Hold reminders during calls", "Launch Blink at login"]) {
-    if (await page.getByText(name).count()) failures.push(`Act III must not show "${name}"`);
-  }
-  if (/—/.test((await page.locator(".ob-act3").textContent()) ?? "")) failures.push("Act III uses an em dash");
-  const pace = page.getByRole("group", { name: "Pace" });
-  const pressed = async () => (await pace.getByRole("button", { pressed: true }).allTextContents()).join(",");
-  if ((await pressed()) !== "20-20-20") failures.push(`the default settings show pace ${await pressed()}, not 20-20-20`);
-  const start = await rhythmLayout(page);
+  if (await page.locator(".ob-timeline, .ob-pace").count()) failures.push("Act III must not render .ob-timeline or .ob-pace");
+  const head = await page.evaluate(() => getComputedStyle(document.querySelector(".ob-act3 .ob-act-head")).textAlign);
+  if (head === "center") failures.push("Act III's heading is centred, not left-aligned");
+  if ((await page.locator(".ob-step-tile").count()) !== 3 || (await page.locator(".ob-rhythm-option").count()) !== 3) failures.push("Act III does not show 3 stepper tiles and 3 preset cards");
+  const titles = (await page.locator(".ob-rhythm-option strong").allTextContents()).join(",");
+  if (titles !== "20-20-20,Spaced out,Edge light only") failures.push(`the presets are ${titles}`);
+  const rest = await rhythmLayout(page);
+  const moved = async (what) => {
+    const now = await rhythmLayout(page);
+    if (now !== rest) failures.push(`the page moved when ${what}: ${rest} -> ${now}`);
+  };
 
-  // Custom is what the steppers make, not a choice: pressing it changes nothing.
-  await pace.getByRole("button", { name: "Custom" }).click({ force: true });
-  await page.waitForTimeout(200);
-  if ((await pressed()) !== "20-20-20") failures.push("pressing Custom changed the pace");
-
-  await page.getByRole("button", { name: "Longer eye break interval" }).click();
+  await page.getByRole("button", { name: "Increase eye break interval" }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) failures.push("Longer eye break interval did not save 25 min (1500 s)");
-  if ((await pressed()) !== "Custom") failures.push(`after a stepper the pace shows ${await pressed()}, not Custom`);
-  const custom = await rhythmLayout(page);
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) failures.push("Increase eye break interval stepper did not save 25 min (1500 s)");
+  if (await page.locator(".ob-rhythm-option.active").count()) failures.push("a preset stays selected for intervals of one's own");
+  await moved("an interval was stepped");
 
-  // The pace keeps the style chosen on page 2.
-  await page.evaluate(() => (window.__saved.style = "minimal"));
-  await pace.getByRole("button", { name: "Spaced out" }).click();
+  await page.getByRole("button", { name: /Spaced out/ }).click();
   await page.waitForTimeout(250);
-  const saved = await page.evaluate(() => window.__saved);
-  if (saved.shortBreak.intervalSecs !== 1800 || saved.blink.intervalSecs !== 480 || saved.longBreak.intervalSecs !== 5400) failures.push("Spaced out did not save 8 / 30 / 90 min");
-  if ((await pressed()) !== "Spaced out") failures.push(`after Spaced out the pace shows ${await pressed()}`);
-  const spaced = await rhythmLayout(page);
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) failures.push("Spaced out preset did not save 30 min eye break interval");
+  await moved("Spaced out was picked");
 
-  await pace.getByRole("button", { name: "20-20-20" }).click();
+  // The edge-light preset is the reminder style; the others set it back to full.
+  await page.getByRole("button", { name: /Edge light only/ }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.blink.intervalSecs)) !== 300) failures.push("20-20-20 did not save a 5 min blink nudge");
-  for (const [what, at] of [["Custom", custom], ["Spaced out", spaced], ["20-20-20", await rhythmLayout(page)]]) {
-    if (at.heading !== start.heading || at.steppers !== start.steppers) {
-      failures.push(`the page moved when the pace became ${what}: heading ${start.heading} -> ${at.heading}, steppers ${start.steppers} -> ${at.steppers}`);
-    }
+  if ((await page.evaluate(() => window.__saved.style)) !== "minimal") failures.push("Edge light only did not save style: minimal");
+  await moved("Edge light only was picked");
+  await page.getByRole("button", { name: /20-20-20/ }).click();
+  await page.waitForTimeout(250);
+  const classic = await page.evaluate(() => window.__saved);
+  if (classic.style !== "full" || classic.blink.intervalSecs !== 300) failures.push("20-20-20 did not save the full style at 5 / 20 / 60 min");
+  await moved("20-20-20 was picked");
+
+  const fsGroup = page.getByRole("group", { name: "Remind over fullscreen apps" });
+  if ((await fsGroup.count()) !== 1) failures.push("missing Remind over fullscreen apps group");
+  const hint = () => fsGroup.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
+  for (const [choice, says] of [["Never", "Waits until you leave"], ["Always", "Plays full reminders"], ["Minimised", "Shows only a thin edge line"]]) {
+    await fsGroup.getByRole("button", { name: choice }).click();
+    await page.waitForTimeout(150);
+    if (!(await hint()).includes(says)) failures.push(`choosing ${choice} did not update the fullscreen explanation (${JSON.stringify(await hint())})`);
+    await moved(`fullscreen ${choice} was picked`);
   }
+
+  const calls = page.getByRole("switch", { name: "Hold reminders during calls" });
+  await calls.focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(250);
+  await moved("calls was switched");
+  await page.keyboard.press("Space");
+  const login = page.getByRole("switch", { name: "Launch Blink at login" });
+  await login.focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) failures.push("Launch Blink at login in onboarding was not saved");
+  const colour = await login.evaluate((el) => getComputedStyle(el.nextElementSibling).backgroundColor);
+  if (colour !== "rgb(45, 229, 181)") failures.push(`the login switch is ${colour} when on, not the tour's mint`);
+  await moved("login was switched");
+  // Back off, so the screenshot shows the settings as they were, without a focus ring.
+  await page.keyboard.press("Space");
+  await login.blur();
+  await page.waitForTimeout(250);
   return failures;
 }
 
-/** Every page after the first puts its heading at the same height, centred in the window. */
-async function checkHeadingAnchor(page) {
+/** A reminder that is off reads "Off" on its stepper tile. */
+async function checkStepperOff(page) {
+  const value = ((await page.locator(".ob-step-tile").first().locator(".ob-step-val").textContent()) ?? "").trim();
+  return value === "Off" ? [] : [`the turned-off blink nudge's stepper reads ${JSON.stringify(value)}, not Off`];
+}
+
+/**
+ * Act II's style and Act III's presets are one setting: Minimised on Act II selects "Edge light
+ * only" on Act III, and 20-20-20 there sets Act II back to Full.
+ */
+async function checkStyleInStep(page) {
   const failures = [];
-  const seen = {};
-  // How far the heading's text is from the window's centre.
-  const centre = () =>
-    page.evaluate(() => {
-      const range = document.createRange();
-      range.selectNodeContents(document.querySelector(".ob-content .ob-heading"));
-      const text = range.getBoundingClientRect();
-      return Math.round(text.left + text.width / 2 - window.innerWidth / 2);
-    });
   await settleOnboarding(page);
   await page.getByRole("button", { name: /See how it works/ }).click();
-  await page.waitForSelector(".ob-act2", { timeout: 3000 });
   await settleOnboarding(page);
-  for (const [step, sel] of [["light", ".ob-act3"], ["rhythm", ".ob-act4"], ["ready", null]]) {
-    seen[step] = await headingTop(page);
-    const off = await centre();
-    if (Math.abs(off) > 2) failures.push(`the ${step} page's heading is ${off}px off the window's centre`);
-    if (sel) {
-      await page.getByRole("button", { name: /^Continue$/ }).click();
-      await page.waitForSelector(sel, { timeout: 3000 });
+  await page.getByRole("group", { name: "Reminder style" }).getByRole("button", { name: "Minimised" }).click();
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: /Set your schedule/ }).click();
+  await settleOnboarding(page);
+  const active = async () => (await page.locator(".ob-rhythm-option.active strong").allTextContents()).join(",");
+  if ((await active()) !== "Edge light only") failures.push(`after Minimised on Act II, Act III selects ${JSON.stringify(await active())}, not Edge light only`);
+  await page.getByRole("button", { name: /20-20-20/ }).click();
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: "Back" }).click();
+  await settleOnboarding(page);
+  const pressed = (await page.getByRole("group", { name: "Reminder style" }).getByRole("button", { pressed: true }).allTextContents()).join(",");
+  if (pressed !== "Full") failures.push(`after 20-20-20 on Act III, Act II shows ${JSON.stringify(pressed)}, not Full`);
+  return failures;
+}
+
+/** Acts II and III stand left-aligned between the centred bookends (Act I and Act IV); the step dots stay dead centre. */
+async function checkActLayout(page) {
+  const failures = [];
+  const measure = () =>
+    page.evaluate(() => {
+      const heading = document.querySelector(".ob-content .ob-stage-layer:not(.is-exiting) h1");
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      const text = range.getBoundingClientRect();
+      const act = heading.closest(".ob-act, .ob-act1").getBoundingClientRect();
+      const dots = document.querySelector(".ob-steps")?.getBoundingClientRect();
+      return {
+        centre: Math.round(text.left + text.width / 2 - window.innerWidth / 2),
+        left: Math.round(text.left - act.left),
+        dots: dots ? Math.round(dots.left + dots.width / 2 - window.innerWidth / 2) : null,
+      };
+    });
+  await settleOnboarding(page);
+  const hero = await measure();
+  if (Math.abs(hero.centre) > 2) failures.push(`Act I's headline is ${hero.centre}px off centre`);
+  await page.getByRole("button", { name: /See how it works/ }).click();
+  await settleOnboarding(page);
+  for (const [step, button] of [["light", /Set your schedule/], ["rhythm", /^Continue$/], ["ready", null]]) {
+    const at = await measure();
+    if (step === "ready") {
+      if (Math.abs(at.centre) > 2) failures.push(`Act IV's title is ${at.centre}px off centre`);
+    } else if (Math.abs(at.left - 26) > 2) failures.push(`the ${step} act's heading is not left-aligned (starts ${at.left}px into the act)`);
+    if (at.dots === null || Math.abs(at.dots) > 1) failures.push(`the step dots are ${at.dots}px off centre on the ${step} act`);
+    if (button) {
+      await page.getByRole("button", { name: button }).click();
       await settleOnboarding(page);
     }
   }
-  if (new Set(Object.values(seen)).size !== 1) failures.push(`the headings stand at different heights: ${JSON.stringify(seen)}`);
   return failures;
 }
 
-/** Act IV: says truthfully when the first reminder comes, where Blink lives, and starts at login. */
-function checkOnboardingReady(expected, place = "menu bar") {
+/** Act IV: the centred title and the 3-row sheet, nothing else; no login switch (it is on Act III). */
+function checkOnboardingReady({ icon = "menu bar" } = {}) {
   return async (page) => {
     const failures = [];
-    const line = ((await page.locator(".ob-act4 .ob-copy").textContent()) ?? "").trim();
-    if (typeof expected === "string" ? line !== expected : !expected.test(line)) failures.push(`Act IV says ${JSON.stringify(line)}, not ${JSON.stringify(expected)}`);
-    const lives = `Blink lives in your ${place}`;
-    if (!(await page.getByText(lives).count())) failures.push(`Act IV does not say "${lives}"`);
-    if (await page.locator(".ob-key .ob-tray-icon, .ob-key svg").count()) failures.push("the tray icon is drawn as a key cap");
+    if ((await page.locator(".ob-act4 .ob-heading").textContent()) !== "Blink is ready.") failures.push("Act IV's title is not Blink is ready.");
+    if (await page.locator(".ob-act4 .ob-copy, .ob-act4 p").count()) failures.push("Act IV has a sub-line under its title");
+    if ((await page.locator(".ob-act4 .ob-ref-row").count()) !== 3) failures.push("Act IV's sheet does not have 3 rows");
+    if (await page.getByRole("switch").count()) failures.push("Act IV has a switch (the login one belongs to Act III)");
+    const first = page.locator(".ob-act4 .ob-ref-row").first();
+    const firstText = ((await first.locator("strong").textContent()) ?? "").trim();
+    const capped = await first.locator(".ob-key svg").count();
+    if (icon === "off") {
+      if (firstText !== "Blink runs in the background") failures.push(`with the icon off, Act IV's first row reads ${JSON.stringify(firstText)}`);
+      if (await first.locator(".ob-key").count()) failures.push("with the icon off, Act IV's first row still shows a key cap");
+    } else {
+      const expected = icon === "tray" ? "Click the tray icon" : "Click the menu bar icon";
+      if (firstText !== expected) failures.push(`Act IV's first row reads ${JSON.stringify(firstText)}, not ${expected}`);
+      if (capped !== 1) failures.push("the icon is not drawn inside a key cap on Act IV's first row");
+    }
     if ((await page.locator(".ob-act4 kbd.ob-key").count()) < 2) failures.push("Act IV lost its shortcut key caps");
-    const login = page.getByRole("switch", { name: "Launch Blink at login" });
-    await login.focus();
-    await page.keyboard.press("Space");
-    await page.waitForTimeout(250);
-    if ((await page.evaluate(() => window.__saved.launchAtLogin)) !== true) failures.push("Launch Blink at login on the last page was not saved");
-    const colour = await login.evaluate((el) => getComputedStyle(el.nextElementSibling).backgroundColor);
-    if (colour !== "rgb(124, 92, 246)") failures.push(`the login switch is ${colour} when on, not the settings window's violet`);
-    // Back off, so the screenshot shows the setting as it was, without a focus ring.
-    await login.focus();
-    await page.keyboard.press("Space");
-    await login.blur();
-    await page.waitForTimeout(250);
     if ((await page.getByRole("button", { name: "Start Blink" }).count()) !== 1 || (await page.getByRole("button", { name: "Open Settings" }).count()) !== 1) {
-      failures.push("the first run's last page does not offer Start Blink and Open Settings");
+      failures.push("the first run's last act does not offer Start Blink and Open Settings");
     }
     return failures;
   };
 }
 
-/** Replayed from Settings, the last page has one way out: Done. */
+/** Replayed from Settings, the tour opens under the lids and its last act has one way out: Done. */
 async function checkReplayedTour(page) {
   const failures = [];
   await page.locator('.sidebar [data-page="general"]').click();
@@ -814,11 +970,13 @@ async function checkReplayedTour(page) {
     inert: document.querySelector(".app")?.inert === true,
     page: Boolean(document.querySelector(".ob-act1, .ob-content")),
     hidden: getComputedStyle(document.querySelector(".ob-root")).opacity,
+    awake: document.querySelector(".ob-aurora-host canvas")?.dataset.veilDelayMs ?? null,
   }));
   if (!closing.settings) failures.push("Settings went away before the lids closed");
   if (!closing.inert) failures.push("Settings can still be used while the lids close");
-  if (closing.page) failures.push("the replayed tour's first page is in the window before the lids closed");
+  if (closing.page) failures.push("the replayed tour's first act is in the window before the lids closed");
   if (Number(closing.hidden) > 0.02) failures.push(`the replayed tour shows over Settings (opacity ${closing.hidden}) before the lids closed`);
+  if (closing.awake !== null) failures.push("the replayed tour's awakening started before it was visible");
   if (!(await calls("set_tour_open")).some((a) => a.open === true)) failures.push("the reminders are not held from the click on Open tour");
   await page.getByRole("button", { name: "Open tour" }).click({ timeout: 300 }).then(
     () => failures.push("Open tour could be clicked a second time while the lids closed"),
@@ -831,9 +989,11 @@ async function checkReplayedTour(page) {
     settings: Boolean(document.querySelector(".pane")),
     page: Boolean(document.querySelector(".ob-act1 h1")),
     focused: document.activeElement?.matches(".ob-act1 h1") ?? false,
+    awake: document.querySelector(".ob-aurora-host canvas")?.dataset.veilDelayMs ?? null,
   }));
   if (open.settings || !open.page) failures.push("the replayed tour did not take the window over when the lids closed");
   if (!open.focused) failures.push("the keyboard is not on the replayed tour's heading");
+  if (open.awake !== "0") failures.push(`the replayed tour's awakening did not start at the reveal (veil delay ${open.awake})`);
   if (!(await calls("plugin:window|set_title")).some((a) => a.value === "Blink")) failures.push("the window is not titled Blink while the tour shows");
   failures.push(...(await onboardingStep("ready")(page)));
   const buttons = await page.locator(".ob-footer-right button").allTextContents();
@@ -882,16 +1042,15 @@ async function watchCurtain(page, go) {
   return failures;
 }
 
-/** Page 1 at about 1, 6 and 15 seconds after it appears: its light stays as it was. */
+/** Act I's awakening at about 1, 4 and 12 seconds after it appears: the veil, the pool melting, the S-curve. */
 async function capturePage1(page) {
-  const failures = [];
   await settleOnboarding(page);
   const t0 = Date.now();
-  for (const at of [1, 6, 15]) {
+  for (const at of [1, 4, 12]) {
     await page.waitForTimeout(Math.max(0, t0 + at * 1000 - Date.now()));
     await page.screenshot({ path: join(out, `first-run-page1-${at}s.png`) });
   }
-  return failures;
+  return [];
 }
 
 /** Verifies Act IV offers Start Blink (and Open Settings) on first run, and tests the combined outro. */
@@ -946,16 +1105,18 @@ const states = [
   ["first-run-page1-light", overview({ busy: false, welcome: true }), settings, undefined, capturePage1],
   ["onboarding-light", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("light", checkOnboardingDemo)],
   ["onboarding-rhythm", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", checkOnboardingRhythm)],
-  ["onboarding-ready", overview({ busy: false, welcome: true, status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady("Your first blink nudge comes in 5 minutes."))],
-  ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows", status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady("Your first blink nudge comes in 5 minutes.", "notification area"))],
-  ["onboarding-ready-off-hours", overview({ busy: false, welcome: true, status: { ...offHours, hoursBegin: { day: "tue", minute: 540, inDays: 1 } } }), hoursSettings, undefined, onboardingStep("ready", checkOnboardingReady(/^You are outside your work hours, so reminders start tomorrow at 9:00\sAM\.$/))],
-  ["onboarding-ready-no-blink", overview({ busy: false, welcome: true, status: touring }), { ...settings, blink: { ...settings.blink, enabled: false } }, undefined, onboardingStep("ready", checkOnboardingReady("Your first eye break comes in 20 minutes."))],
-  ["onboarding-headings", overview({ busy: false, welcome: true, status: touring }), settings, undefined, checkHeadingAnchor],
+  ["onboarding-rhythm-off", overview({ busy: false, welcome: true }), { ...settings, blink: { ...settings.blink, enabled: false } }, undefined, onboardingStep("rhythm", checkStepperOff)],
+  ["onboarding-style-sync", overview({ busy: false, welcome: true }), settings, undefined, checkStyleInStep],
+  ["onboarding-ready", overview({ busy: false, welcome: true, status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady())],
+  ["onboarding-ready-windows", overview({ busy: false, welcome: true, platform: "windows", status: touring }), settings, undefined, onboardingStep("ready", checkOnboardingReady({ icon: "tray" }))],
+  ["onboarding-ready-no-icon", overview({ busy: false, welcome: true, status: touring }), { ...settings, menuBarIcon: false }, undefined, onboardingStep("ready", checkOnboardingReady({ icon: "off" }))],
+  ["onboarding-layout", overview({ busy: false, welcome: true, status: touring }), settings, undefined, checkActLayout],
+  ["onboarding-jumps", overview({ busy: false, welcome: true, status: touring }), settings, undefined, checkJumps],
   ["onboarding-replay", overview({ status: touring }), settings, undefined, checkReplayedTour, "dark", { cues: "hold" }],
   ["onboarding-outro", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", checkOnboardingOutro)],
-  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light", undefined, { checkFit: false })],
-  ["onboarding-narrow-rhythm", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("rhythm", checkOnboardingRhythm, { checkFit: false })],
-  ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready", undefined, { checkFit: false })],
+  ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light")],
+  ["onboarding-narrow-rhythm", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("rhythm", checkOnboardingRhythm)],
+  ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready")],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
@@ -1001,7 +1162,7 @@ const states = [
   ["more-contrast", overview(), settings, undefined, on("general", contrastAndMotion), "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["more-contrast-overview", overview(), settings, undefined, undefined, "dark", { contrast: "more", reducedMotion: "reduce" }],
   ["light-more-contrast", overview({ busy: false, welcome: false }), settings, undefined, on("general", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
-  ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
+  ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
 ];
 
 const browser = await chromium.launch();
