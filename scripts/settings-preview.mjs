@@ -483,7 +483,7 @@ async function checkSkipClear(page, label) {
 }
 
 /** How long each act transition lasts (Onboarding.tsx, TRANSITION_MS). */
-const TRANSITION_MS = { "blink-light": 660, "light-rhythm": 680, "rhythm-ready": 680, "rhythm-light": 620, "ready-rhythm": 620, "light-blink": 560, jump: 420 };
+const TRANSITION_MS = { "blink-light": 1450, "light-rhythm": 1500, "rhythm-ready": 1500, "rhythm-light": 1100, "ready-rhythm": 1100, "light-blink": 1000, jump: 650 };
 
 /**
  * Changes the act with `go` and watches every frame until it has settled: the two acts overlap in
@@ -1072,7 +1072,7 @@ async function capturePage1(page) {
 async function checkOnboardingOutro(page) {
   const failures = [];
   await page.getByRole("button", { name: /Start Blink/ }).click();
-  await page.waitForFunction(() => window.__invoked.some((c) => c.cmd === "plugin:window|close"), { timeout: 1500 }).catch(() => {});
+  await page.waitForFunction(() => window.__invoked.some((c) => c.cmd === "plugin:window|close"), { timeout: 3500 }).catch(() => {});
   const calls = await page.evaluate(() => window.__invoked);
   if (!calls.some((c) => c.cmd === "play_tour_effect" && c.args?.effect === "outro")) {
     failures.push("Start Blink did not invoke play_tour_effect (outro)");
@@ -1257,7 +1257,7 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
                 window.__closeLid = () => cue("closed");
                 setTimeout(() => {
                   cue("started");
-                  if (cues === "lid") setTimeout(() => cue("closed"), 1100);
+                  if (cues === "lid") setTimeout(() => cue("closed"), 1400);
                 }, 80);
               }
               return null;

@@ -626,8 +626,9 @@ export class OnboardingAurora {
       this.actMix = approach(this.actMix, target.act, dtSec, 5.5);
       this.minimalMix = approach(this.minimalMix, target.minimal, dtSec, 6.5);
       this.longMix = approach(this.longMix, target.long, dtSec, 5.0);
-      this.zoomCur = approach(this.zoomCur, target.zoom, dtSec, 14.0);
-      this.outroCur = approach(this.outroCur, target.outro, dtSec, 14.0);
+      // Eased over most of a page turn (about 1.5 s) and of the window's outro dissolve (1.3 s).
+      this.zoomCur = approach(this.zoomCur, target.zoom, dtSec, 4.5);
+      this.outroCur = approach(this.outroCur, target.outro, dtSec, 3.4);
     }
 
     const [w, h] = this.resizeBuffer();

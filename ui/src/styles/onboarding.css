@@ -77,7 +77,7 @@
   opacity: 0;
   transform: scale(0.975);
   pointer-events: none;
-  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 860ms cubic-bezier(0.4, 0, 0.2, 1) 160ms, transform 860ms cubic-bezier(0.4, 0, 0.2, 1) 160ms;
 }
 
 /* While it dissolves, nothing on the act plays (or replays) an entrance. */
@@ -1257,31 +1257,31 @@ html.ob-curtain-on::-webkit-scrollbar {
 .tx-blink-light .ob-brand-crumb,
 .tx-blink-light .ob-top .ob-text-btn,
 .tx-blink-light .ob-footer {
-  animation: ob-chrome-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+  animation: ob-chrome-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
 }
 
 .tx-blink-light .is-exiting .ob-hero {
-  animation: ob-t3-hero-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-t3-hero-out 530ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-blink-light .is-entering .ob-stage-tilt {
-  animation: ob-t3-dolly-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+  animation: ob-t3-dolly-in 1230ms cubic-bezier(0.22, 1, 0.36, 1) 150ms both;
 }
 
 .tx-blink-light .is-entering .ob-stage-sheen::after {
-  animation: ob-t3-sheen 400ms cubic-bezier(0.4, 0, 0.2, 1) 210ms both;
+  animation: ob-t3-sheen 880ms cubic-bezier(0.4, 0, 0.2, 1) 460ms both;
 }
 
 .tx-blink-light .is-entering .ob-stage-floor {
-  animation: ob-fade-in 380ms ease-out 220ms both;
+  animation: ob-fade-in 840ms ease-out 480ms both;
 }
 
 .tx-blink-light .is-entering .ob-act-head {
-  animation: ob-slide-down-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+  animation: ob-slide-down-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
 }
 
 .tx-blink-light .is-entering .ob-stage-controls {
-  animation: ob-slide-up-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+  animation: ob-slide-up-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 570ms both;
 }
 
 @keyframes ob-t3-hero-out {
@@ -1325,170 +1325,170 @@ html.ob-curtain-on::-webkit-scrollbar {
 
 /* 2. Act II -> Act III (S1-A Multi-Plane Fly-Through) */
 .tx-light-rhythm .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-up 530ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-light-rhythm .is-exiting .ob-stage-controls {
-  animation: ob-s1-peel-down 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-down 530ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-light-rhythm .is-exiting .ob-stage-tilt {
-  animation: ob-s1-mon-recede 340ms cubic-bezier(0.4, 0, 0.2, 1) 30ms forwards;
+  animation: ob-s1-mon-recede 750ms cubic-bezier(0.4, 0, 0.2, 1) 70ms forwards;
 }
 
 .tx-light-rhythm .is-exiting .ob-stage-floor {
-  animation: ob-fade-out 200ms ease-out forwards;
+  animation: ob-fade-out 440ms ease-out forwards;
 }
 
 .tx-light-rhythm .is-entering .ob-act-head {
-  animation: ob-s1-head-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+  animation: ob-s1-head-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 350ms both;
 }
 
 .tx-light-rhythm .is-entering .ob-step-tile {
-  animation: ob-s1-plane-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ob-s1-plane-in 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 190ms; }
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 225ms; }
-.tx-light-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 260ms; }
+.tx-light-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 420ms; }
+.tx-light-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 500ms; }
+.tx-light-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 570ms; }
 
 .tx-light-rhythm .is-entering .ob-rhythm-option {
-  animation: ob-s1-card-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ob-s1-card-in 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 230ms; }
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 270ms; }
-.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 310ms; }
+.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 510ms; }
+.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 590ms; }
+.tx-light-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 680ms; }
 
 .tx-light-rhythm .is-entering .ob-sheet {
-  animation: ob-s1-sheet-in 340ms cubic-bezier(0.22, 1, 0.36, 1) 290ms both;
+  animation: ob-s1-sheet-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 640ms both;
 }
 
 /* 3. Act III -> Act IV (Multi-Plane Depth Transition) */
 .tx-rhythm-ready .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-up 480ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-rhythm-ready .is-exiting .ob-sheet {
-  animation: ob-s1-peel-down 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-down 530ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-rhythm-ready .is-exiting .ob-steppers,
 .tx-rhythm-ready .is-exiting .ob-rhythm-grid {
-  animation: ob-a3-cards-out 300ms cubic-bezier(0.4, 0, 0.2, 1) 25ms forwards;
+  animation: ob-a3-cards-out 660ms cubic-bezier(0.4, 0, 0.2, 1) 60ms forwards;
 }
 
 .tx-rhythm-ready .is-entering .ob-ready-title {
-  animation: ob-a4-head-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  animation: ob-a4-head-in 790ms cubic-bezier(0.22, 1, 0.36, 1) 400ms both;
 }
 
 .tx-rhythm-ready .is-entering .ob-ref-sheet {
-  animation: ob-a4-sheet-in 350ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+  animation: ob-a4-sheet-in 770ms cubic-bezier(0.22, 1, 0.36, 1) 530ms both;
 }
 
 .tx-rhythm-ready .is-entering .ob-ref-row {
-  animation: ob-slide-up-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ob-slide-up-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(1) { animation-delay: 280ms; }
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(2) { animation-delay: 325ms; }
-.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(3) { animation-delay: 370ms; }
+.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(1) { animation-delay: 620ms; }
+.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(2) { animation-delay: 720ms; }
+.tx-rhythm-ready .is-entering .ob-ref-row:nth-child(3) { animation-delay: 810ms; }
 
 /* 4. Reverse Multi-Plane Transitions (Back) */
 
 /* Act III -> Act II */
 .tx-rhythm-light .is-exiting .ob-act-head {
-  animation: ob-rev-head-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-rev-head-out 400ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-rhythm-light .is-exiting .ob-steppers,
 .tx-rhythm-light .is-exiting .ob-rhythm-grid {
-  animation: ob-rev-planes-out 260ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: ob-rev-planes-out 470ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 .tx-rhythm-light .is-exiting .ob-sheet {
-  animation: ob-rev-sheet-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-rev-sheet-out 430ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-rhythm-light .is-entering .ob-stage-tilt {
-  animation: ob-rev-mon-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  animation: ob-rev-mon-in 760ms cubic-bezier(0.22, 1, 0.36, 1) 250ms both;
 }
 
 .tx-rhythm-light .is-entering .ob-stage-floor {
-  animation: ob-fade-in 320ms ease-out 240ms both;
+  animation: ob-fade-in 580ms ease-out 430ms both;
 }
 
 .tx-rhythm-light .is-entering .ob-act-head {
-  animation: ob-slide-down-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+  animation: ob-slide-down-in 580ms cubic-bezier(0.22, 1, 0.36, 1) 360ms both;
 }
 
 .tx-rhythm-light .is-entering .ob-stage-controls {
-  animation: ob-slide-up-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+  animation: ob-slide-up-in 580ms cubic-bezier(0.22, 1, 0.36, 1) 430ms both;
 }
 
 /* Act IV -> Act III */
 .tx-ready-rhythm .is-exiting .ob-ready-title {
-  animation: ob-rev-head-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-rev-head-out 400ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-ready-rhythm .is-exiting .ob-ref-sheet {
-  animation: ob-rev-sheet-out 260ms cubic-bezier(0.4, 0, 0.2, 1) 20ms forwards;
+  animation: ob-rev-sheet-out 470ms cubic-bezier(0.4, 0, 0.2, 1) 40ms forwards;
 }
 
 .tx-ready-rhythm .is-entering .ob-act-head {
-  animation: ob-slide-down-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+  animation: ob-slide-down-in 580ms cubic-bezier(0.22, 1, 0.36, 1) 290ms both;
 }
 
 .tx-ready-rhythm .is-entering .ob-step-tile {
-  animation: ob-rev-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ob-rev-card-in 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 180ms; }
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 210ms; }
-.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 240ms; }
+.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(1) { animation-delay: 320ms; }
+.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(2) { animation-delay: 380ms; }
+.tx-ready-rhythm .is-entering .ob-step-tile:nth-child(3) { animation-delay: 430ms; }
 
 .tx-ready-rhythm .is-entering .ob-rhythm-option {
-  animation: ob-rev-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ob-rev-card-in 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 210ms; }
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 245ms; }
-.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 280ms; }
+.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(1) { animation-delay: 380ms; }
+.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(2) { animation-delay: 440ms; }
+.tx-ready-rhythm .is-entering .ob-rhythm-option:nth-child(3) { animation-delay: 500ms; }
 
 .tx-ready-rhythm .is-entering .ob-sheet {
-  animation: ob-slide-up-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 250ms both;
+  animation: ob-slide-up-in 580ms cubic-bezier(0.22, 1, 0.36, 1) 450ms both;
 }
 
 /* Act II -> Act I */
 .tx-light-blink .is-exiting .ob-act-head {
-  animation: ob-s1-peel-up 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-up 360ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-light-blink .is-exiting .ob-stage-controls {
-  animation: ob-s1-peel-down 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-s1-peel-down 360ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-light-blink .is-exiting .ob-stage-floor {
-  animation: ob-fade-out 180ms ease-out forwards;
+  animation: ob-fade-out 320ms ease-out forwards;
 }
 
 .tx-light-blink .is-exiting .ob-stage-tilt {
-  animation: ob-t3-dolly-out 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: ob-t3-dolly-out 540ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 .tx-light-blink .is-entering .ob-hero {
-  animation: ob-t3-hero-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+  animation: ob-t3-hero-in 650ms cubic-bezier(0.22, 1, 0.36, 1) 290ms both;
 }
 
 /* 5. Step-dot Jump Transition */
 .tx-jump .is-exiting .ob-act,
 .tx-jump .is-exiting .ob-act1 {
-  animation: ob-jump-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: ob-jump-out 310ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .tx-jump .is-entering .ob-act,
 .tx-jump .is-entering .ob-act1 {
-  animation: ob-jump-in 300ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both;
+  animation: ob-jump-in 460ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
 }
 
 @keyframes ob-chrome-in {

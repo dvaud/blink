@@ -64,14 +64,17 @@ interface ActTransition {
   kind: TransitionKind;
 }
 
+// The user found the first build's page turns (about 0.65 s) too fast to read; the mock-ups ran
+// several seconds. Every animation and delay of a `.tx-*` block in onboarding.css must end within
+// its length here.
 const TRANSITION_MS: Record<TransitionKind, number> = {
-  "blink-light": 660,
-  "light-rhythm": 680,
-  "rhythm-ready": 680,
-  "rhythm-light": 620,
-  "ready-rhythm": 620,
-  "light-blink": 560,
-  jump: 420,
+  "blink-light": 1450,
+  "light-rhythm": 1500,
+  "rhythm-ready": 1500,
+  "rhythm-light": 1100,
+  "ready-rhythm": 1100,
+  "light-blink": 1000,
+  jump: 650,
 };
 
 const TRANSITION_ZOOM: Record<TransitionKind, number> = {
@@ -84,8 +87,12 @@ const TRANSITION_ZOOM: Record<TransitionKind, number> = {
   jump: 1.1,
 };
 
-/** Duration (ms) for the Act IV window dissolution before closing into the desktop outro. */
-const OUTRO_DISSOLVE_MS = 340;
+/**
+ * How long (ms) Act IV takes to dissolve before the window closes into the desktop outro: the
+ * page lets go first (`.is-exiting` in onboarding.css) while the desktop's aurora, which starts
+ * after a lead-in (`tourOverlay.ts`), fades in over it.
+ */
+const OUTRO_DISSOLVE_MS = 1300;
 
 export function Onboarding(props: {
   overview: Overview;

@@ -46,11 +46,11 @@ describe("tourEffectFrame — intro", () => {
     expect(start.u.close).toBe(0);
     expect(start.u.seal).toBe(0);
 
-    expect(at(300).u.spent).toBeGreaterThan(0);
-    expect(at(300).u.spent).toBeLessThan(0.5);
-    expect(at(600).u.spent).toBeCloseTo(0);
-    expect(at(600).u.edge).toBeCloseTo(0.85);
-    expect(at(900).u.hair).toBe(0);
+    expect(at(340).u.spent).toBeGreaterThan(0);
+    expect(at(340).u.spent).toBeLessThan(0.5);
+    expect(at(680).u.spent).toBeCloseTo(0);
+    expect(at(680).u.edge).toBeCloseTo(0.85);
+    expect(at(1000).u.hair).toBe(0);
   });
 
   it("closes the lids from closeMs to closedMs", () => {
@@ -124,9 +124,10 @@ describe("tourEffectFrame — outro", () => {
     expect(win.u.targetY).toBe(0.974);
   });
 
-  it("fades in the wide diagonal gaseous aurora (uMorph = 0) over 0.00..0.18", () => {
+  it("fades in the wide diagonal gaseous aurora (uMorph = 0) over 0.10..0.26, after a lead-in", () => {
     expect(at(0).u.streamA).toBe(0);
-    const early = at(0.09);
+    expect(at(0.1).u.streamA).toBe(0);
+    const early = at(0.18);
     expect(early.done).toBe(false);
     expect(early.u.morph).toBe(0);
     expect(early.u.travel).toBeCloseTo(0.42);
@@ -134,35 +135,35 @@ describe("tourEffectFrame — outro", () => {
     expect(early.u.impact).toBe(0);
     expect(early.u.raceA).toBe(0);
 
-    const fullIn = at(0.18);
+    const fullIn = at(0.26);
     expect(fullIn.u.streamA).toBeCloseTo(0.94);
   });
 
-  it("contracts (uMorph 0 -> 1 over 0.14..0.48) ahead of travel (0.42 -> 1.10 over 0.12..0.60)", () => {
-    expect(at(0.12).u.morph).toBe(0);
-    expect(at(0.12).u.travel).toBeCloseTo(0.42);
-    expect(at(0.14).u.morph).toBe(0);
-    expect(at(0.14).u.travel).toBeGreaterThan(0.42);
+  it("contracts (uMorph 0 -> 1 over 0.22..0.54) ahead of travel (0.42 -> 1.10 over 0.20..0.64)", () => {
+    expect(at(0.2).u.morph).toBe(0);
+    expect(at(0.2).u.travel).toBeCloseTo(0.42);
+    expect(at(0.22).u.morph).toBe(0);
+    expect(at(0.22).u.travel).toBeGreaterThan(0.42);
 
-    const midMorph = at(0.31);
+    const midMorph = at(0.38);
     expect(midMorph.u.morph).toBeCloseTo(0.5, 2);
     expect(midMorph.u.travel).toBeGreaterThan(0.55);
     expect(midMorph.u.travel).toBeLessThan(0.7);
 
-    // Contraction finishes at p = 0.48 while the braided ribbons are still traveling toward target.
-    const morphed = at(0.48);
+    // Contraction finishes at p = 0.54 while the braided ribbons are still traveling toward target.
+    const morphed = at(0.54);
     expect(morphed.u.morph).toBeCloseTo(1);
     expect(morphed.u.travel).toBeGreaterThan(0.95);
     expect(morphed.u.travel).toBeLessThan(1.06);
 
-    const landed = at(0.6);
+    const landed = at(0.64);
     expect(landed.u.morph).toBeCloseTo(1);
     expect(landed.u.travel).toBeCloseTo(1.1);
 
     // Monotonic contraction and travel across the full window.
     let prevMorph = 0;
     let prevTravel = 0.42;
-    for (let p = 0.12; p <= 0.6; p += 0.02) {
+    for (let p = 0.2; p <= 0.64; p += 0.02) {
       const { u } = at(p);
       expect(u.morph).toBeGreaterThanOrEqual(prevMorph - 1e-9);
       expect(u.travel).toBeGreaterThanOrEqual(prevTravel - 1e-9);
@@ -171,16 +172,16 @@ describe("tourEffectFrame — outro", () => {
     }
   });
 
-  it("pulses a soft impact bloom right on target over 0.54..0.70", () => {
-    expect(at(0.54).u.impact).toBe(0);
-    expect(at(0.62).u.impact).toBeCloseTo(0.85, 2);
-    expect(at(0.7).u.impact).toBeCloseTo(0);
-    expect(at(0.75).u.impact).toBe(0);
+  it("pulses a soft impact bloom right on target over 0.56..0.72", () => {
+    expect(at(0.56).u.impact).toBe(0);
+    expect(at(0.64).u.impact).toBeCloseTo(0.85, 2);
+    expect(at(0.72).u.impact).toBeCloseTo(0);
+    expect(at(0.77).u.impact).toBe(0);
   });
 
   it("launches the dual perimeter hairline race over 0.58..0.98 and ends cleanly", () => {
     expect(at(0.58).u.raceA).toBe(0);
-    expect(at(0.58).u.raceP).toBe(0);
+    expect(at(0.6).u.raceP).toBe(0);
 
     const midRace = at(0.78);
     expect(midRace.u.raceA).toBeCloseTo(0.94, 2);
@@ -189,7 +190,7 @@ describe("tourEffectFrame — outro", () => {
     expect(midRace.u.streamA).toBe(0);
     expect(midRace.u.impact).toBe(0);
 
-    expect(at(0.96).u.raceP).toBeCloseTo(1.08);
+    expect(at(0.95).u.raceP).toBeCloseTo(1.08);
     expect(at(0.98).u.raceA).toBeCloseTo(0);
 
     const end = tourEffectFrame("outro", D, "windows", false);

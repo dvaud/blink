@@ -15,11 +15,11 @@ import { clamp01, easeInOutCubic, easeOutCubic, segment } from "./timeline";
  */
 export const TOUR_LID = {
   /** The lids start to close (the line of light is still pouring round the edges). */
-  closeMs: 300,
+  closeMs: 480,
   /** They meet: from here nothing of the desktop shows. The overlay sends `closed`. */
-  closedMs: 1100,
+  closedMs: 1400,
   /** They start to part. */
-  openMs: 1500,
+  openMs: 1800,
   /** How long before `openMs` a `closed` cue may still be sent: the settings window needs the
    *  time to swap its page (the cue's trip through the shell, one render). Later, it is `skipped`. */
   cueMarginMs: 150,
@@ -27,8 +27,8 @@ export const TOUR_LID = {
 
 /** Total playback duration of each tour effect, in milliseconds. */
 export const TOUR_DURATION_MS: Record<TourEffect, number> = {
-  intro: 2400,
-  outro: 2800,
+  intro: 3100,
+  outro: 4800,
 };
 
 /** Normalized screen coordinates (`uv`, origin top-left) of Blink's tray / menu bar icon. */
@@ -124,12 +124,12 @@ export function tourEffectFrame(
 
   if (effect === "intro") {
     const { closeMs, closedMs, openMs } = TOUR_LID;
-    // 0..600 ms: the hairline pours round the screen, handing over to the edge rim.
-    const pourP = easeOutCubic(segment(ms, 0, 600));
-    const hair = 1 - segment(ms, 600, 900);
+    // 0..680 ms: the hairline pours round the screen, handing over to the edge rim.
+    const pourP = easeOutCubic(segment(ms, 0, 680));
+    const hair = 1 - segment(ms, 680, 1000);
     const spent = 1 - pourP;
     const edge = 0.85 * segment(ms, 0, 460) * (1 - segment(ms, openMs + 400, duration));
-    // 300..1100 ms: the lids close; 1100..1500 ms: closed; 1500..2400 ms: they part.
+    // 480..1400 ms: the lids close; 1400..1800 ms: closed; 1800..3100 ms: they part.
     const close = easeInOutCubic(segment(ms, closeMs, closedMs));
     const aperture = easeInOutCubic(segment(ms, openMs, duration));
     const deep = close * (1 - aperture * 0.25);
@@ -153,18 +153,20 @@ export function tourEffectFrame(
 
   const p = clamp01(ms / duration);
 
-  // Outro (2800 ms): O2-C wide diagonal aurora -> O2-A twin braided ribbons -> impact -> O2-B dual perimeter race.
-  // 0.00..0.18: wide diagonal gaseous aurora (uMorph = 0) fades cleanly in over the desktop.
-  const streamIn = smootherstep(segment(p, 0.0, 0.18));
-  const streamOut = 1 - smootherstep(segment(p, 0.54, 0.66));
-  // 0.14..0.48: contracts (uMorph: 0 -> 1) into twin braided S-ribbons while still traveling
-  // 0.12..0.60 (uTravel: 0.42 -> 1.10) across the desktop into target.
-  const morph = smootherstep(segment(p, 0.14, 0.48));
-  const travel = 0.42 + 0.68 * Math.pow(smootherstep(segment(p, 0.12, 0.6)), 1.15);
-  // 0.54..0.70: soft impact bloom right on target.
-  const impact = sinPeak(segment(p, 0.54, 0.7)) * 0.85;
-  // 0.58..0.98: dual perimeter hairlines race in both directions around all 4 desktop edges from target.
-  const raceP = smootherstep(segment(p, 0.58, 0.96)) * 1.08;
+  // Outro (4800 ms, the pace of the approved mock-up): O2-C wide diagonal aurora -> O2-A twin
+  // braided ribbons -> impact -> O2-B dual perimeter race.
+  // 0.10..0.26: after a lead-in in which the tour's window lets go first, the wide diagonal
+  // gaseous aurora (uMorph = 0) fades in over the desktop.
+  const streamIn = smootherstep(segment(p, 0.1, 0.26));
+  const streamOut = 1 - smootherstep(segment(p, 0.56, 0.68));
+  // 0.22..0.54: contracts (uMorph: 0 -> 1) into twin braided S-ribbons while still traveling
+  // 0.20..0.64 (uTravel: 0.42 -> 1.10) across the desktop into target.
+  const morph = smootherstep(segment(p, 0.22, 0.54));
+  const travel = 0.42 + 0.68 * Math.pow(smootherstep(segment(p, 0.2, 0.64)), 1.15);
+  // 0.56..0.72: soft impact bloom right on target.
+  const impact = sinPeak(segment(p, 0.56, 0.72)) * 0.85;
+  // 0.60..0.98: dual perimeter hairlines race in both directions around all 4 desktop edges from target.
+  const raceP = smootherstep(segment(p, 0.6, 0.95)) * 1.08;
   const raceA = sinPeak(segment(p, 0.58, 0.98)) * 0.94;
 
   return {
