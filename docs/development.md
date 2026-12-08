@@ -1,0 +1,333 @@
+# Blink — Development, Testing & Releases
+
+Engineering guide for building, testing, and releasing Blink. For an overview of the app, see the [README](../README.md).
+
+## Architecture
+
+```text
+crates/core   blink-core: pure Rust, no OS or UI code; the caller passes the time in, so tests run
+              hours of simulated use instantly.
+  scheduler     the reminder state machine, and the snapshot of it that survives a restart
+  hours         work hours: inside them now, and when they next begin, in local time the shell passes in
+  settings      defaults, validation, lenient loading (old and new files keep every valid value)
+  stats         per-day counters
+  shortcuts     the shortcut format (parsing, validation) and what each shortcut does
+  ipc, layout   what the pages receive: overview, update state, command errors, overlay geometry
+src-tauri     Tauri 2 shell
+  engine.rs     ticker thread (500 ms: sample OS signals → scheduler.tick()) and dispatcher thread
+                (events → windows, tray, pages, in the order the scheduler produced them)
+  surfaces.rs   windows: per-monitor nudge overlays (pre-created, hidden), per-monitor break screens
+                (created at the warning, closed after the break), warning toast, settings
+  platform/     idle time, fullscreen and microphone detection, overlay window levels (Windows, macOS)
+  shortcuts.rs  registers the global shortcuts with the OS
+  updater.rs    background update check, download, install on restart
+  tray.rs, commands.rs, persist.rs
+ui            Vite multi-page frontend, one entry per window
+  settings      React
+  nudge, break, toast   framework-free TypeScript
+  effects/      the design's tokens and timings (design.ts), its shader (material.ts), what each reminder
+                looks like at a moment in time (frames.ts), the chime
+  lib/          bindings.ts (generated types), api.ts (typed commands and events), log.ts, tips.ts
+design        reminders.html: the mock-up the reminders' look and motion were agreed on (open it in a browser)
+              icon.html, menu-bar-icon.html: source designs rendered by scripts/render-icon.mjs
+schema        JSON Schemas generated from the core types shared with the frontend
+scripts       check-targets.sh: lint the shell for Windows and macOS from Linux
+              linux-smoke.sh: run the real app in a container and check a short session
+              settings-preview.mjs: the settings window in Chromium with a stand-in backend:
+                screenshots of its states and an accessibility audit (axe-core)
+              set-version.sh, check-version.sh, ci-signing.sh: releases (see "Releases")
+```
+
+The Rust types are the single source of truth for everything the pages exchange with the shell:
+`ui/src/lib/bindings.ts` and `schema/` are generated from them, and a core test fails while either is stale.
+Commands reject with an `AppError` (`{ code, message, fields }`), so pages can react to `strict`,
+`invalidSettings` and so on without parsing messages.
+
+### Frontend principles
+
+- Visual effects are GPU fragment shaders (WebGL2) in framework-agnostic modules that take progress values.
+  All reminders are drawn with one shader ("the material") and one set of colours and timings, so they look
+  like one design; `design/reminders.html` is the reference.
+- Every overlay computes its animation from timestamps set by the Rust core, so the windows on different
+  monitors show the same frame.
+- One window per monitor, at that monitor's scale.
+- Windows appear only after their first frame is drawn, and animation loops stop when a window is hidden.
+- Pages subscribe to events first and then ask for the current state, so nothing is missed while a window loads.
+
+## Development
+
+Requirements: Rust (stable, 1.90+), Node 22.
+
+```bash
+npm ci
+cargo test -p blink-core                      # core tests
+PROPTEST_CASES=20000 cargo test -p blink-core --test scheduler_props   # deeper scheduler property tests
+cargo run -p blink-core --example simulate    # print a simulated 2-hour session
+npm run build                                 # type-check + build the frontend
+npm test                                      # frontend unit tests (vitest)
+npm run tauri dev                             # run the app (Windows/macOS)
+npm run tauri build                           # installers for the current OS
+```
+
+After changing core types shared with the frontend, run `cargo run -p blink-core --example codegen` to
+regenerate `ui/src/lib/bindings.ts` and `schema/` (a core test fails while they are stale).
+
+Settings live in the OS config folder (`settings.json`); stats (`stats.json`) and the timers saved for the next
+start (`state.json`, rewritten every minute) live in the data folder, under the app identifier
+`com.blinkreminder.desktop`.
+
+### Type-checking on Linux
+
+Building the app on Linux needs the WebKitGTK development packages. Without them you can still lint the shell
+for the real targets, since `cargo clippy` never links:
+
+```bash
+scripts/check-targets.sh            # Windows and macOS; or pass `windows` or `macos`
+```
+
+It adds the Rust targets if needed and puts stand-ins for the Windows resource compiler and the macOS C
+toolchain on `PATH` (they only create empty output files).
+
+### Running on Linux
+
+`scripts/linux-smoke.sh` builds the app in a podman container with WebKitGTK and plays a short session on a
+virtual display: the settings window (opened by a second launch, with a week of made-up stats), a blink nudge, a
+warning and a break, then a restart that must pick up the saved timers. It checks the log for those events and
+for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
+`target/linux-smoke/`.
+
+- `scripts/linux-smoke.sh minimal` plays the same session with the minimal reminder style (no warning, the break
+  drawn by the light overlay) into `target/linux-smoke-minimal/`.
+- `scripts/linux-smoke.sh recover` is the minimal session with the pages' web processes killed after the nudge:
+  the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`).
+- `scripts/linux-smoke.sh first-run` launches twice from no settings file: the first launch must write it and
+  open the settings window, the second neither (`target/linux-smoke-first-run/`).
+
+The windows, pages, commands and events are the same code as on Windows and macOS, so it is a quick end-to-end
+check after changing the shell or the pages. The first run builds the image and the app (a few minutes); later
+runs take about two.
+
+CI runs all four sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each
+one's screenshots, `Blink.log`, stdout and console output as an artifact, also when it fails.
+
+### Settings window preview & accessibility audit
+
+```bash
+npm run build && node scripts/settings-preview.mjs
+```
+
+Renders the settings window and welcome tour in headless Chromium with a stand-in backend, writes screenshots of
+all states (dark, light, narrow, high contrast, first run) into `target/settings-preview/`, and runs an
+`axe-core` accessibility audit on each.
+
+## Testing on Windows and macOS
+
+Installers are built by GitHub Actions (`.github/workflows/ci.yml`) on every push to `main`, on pull requests, and on
+demand ("Run workflow"). Download them from the run's **Artifacts**: `Blink-Windows` (`.exe` and `.msi`) and
+`Blink-macOS` (universal `.dmg` for Apple Silicon and Intel). Releases are built from tags (see [Releases](#releases)).
+
+Builds are code-signed once the signing secrets are set up (see [Code signing](#code-signing)); until then:
+
+- **Windows**: SmartScreen warns about an unknown publisher — click **More info → Run anyway**.
+- **macOS**: drag Blink to Applications, then run `xattr -dr com.apple.quarantine /Applications/Blink.app` once
+  (or right-click the app → **Open**).
+
+A signed Windows build shows the publisher in the installer's UAC prompt and in the file's
+Properties → Digital Signatures. A signed and notarized macOS build opens without any warning;
+`spctl -a -vv /Applications/Blink.app` says `source=Notarized Developer ID`.
+
+### Manual test checklist
+
+Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → break cycle quickly.
+
+1. First launch: the tray/menu bar icon appears and the settings window opens with the welcome tour.
+2. **Blink nudge** (settings): the edges of every monitor light up, light dips from the top edge (no
+   word or box), and everything is gone after 3 s. You can click and type through it, and keyboard focus
+   stays in your app.
+3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
+   work, and it ends on its own after 20 s with a soft chime (Kalimba by default, changeable in settings to
+   Marimba, Felt piano or Modern; once, also with several monitors). No chime after Skip or Snooze, or with
+   "Chime when a break ends" switched off. A **long break** looks the same in other colours, with a ring round
+   the text that swells and settles ("Breathe in" / "Breathe out").
+4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
+   and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
+   Skip. When the break starts, the edge light fades under the closing sky without a flash.
+5. **Idle**: stop touching the keyboard and mouse. The idle counter (Settings → Advanced → Detection right
+   now) climbs, and after 2 min the state becomes "Away".
+6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
+   "Microphone in use" (under Advanced) turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
+7. **Fullscreen**: play a video fullscreen. "Fullscreen app" (under Advanced) turns yes, and the status card says that
+   reminders are minimised. Leave fullscreen: it turns no within 2 s. It must stay no for a window that is
+   merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
+   a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
+   Space), also on a MacBook with a notch, and a video player's own fullscreen.
+8. macOS only: with an app in native fullscreen, choose "Take a break now" from the menu bar (move the
+   pointer to the top of the screen). The break's line of light must appear over the fullscreen app.
+9. Tray: the menu is short (status, Take a break now, Pause, Settings, Quit). Pause → For 30 minutes shows
+   "Paused for 30 min" (macOS: the menu bar eye closes) and Resume takes the place of Pause; Resume works.
+   During a warning or break the menu offers "Skip this break" and "Snooze this break" under the status line.
+   Strict mode (Settings → Advanced) hides Skip/Snooze on the break screen and in the menu, and greys out
+   Pause and "Take a break now" during a break. macOS: Settings → General → turn off the menu bar time: only
+   the eye is left.
+   Turn off "Show Blink in the menu bar" (Windows: "… in the notification area"): the icon goes at once, a
+   **Quit Blink** button appears under General, and reminders and shortcuts carry on. Close settings and
+   open Blink again (Spotlight, Applications, the Start menu): the settings window comes back. Quit and
+   start Blink with the icon off: no icon appears, not even for a moment. Turn it on again: the icon is
+   back with its time, and (macOS, VoiceOver) still reads "Blink, Eye break in …".
+10. Launch at login: switch it on (it applies at once), log out and in.
+11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
+    break continues where it was, and a pause is still on.
+12. Settings: "Last 7 days" shows today's bar growing; pointing at a day shows its numbers under the chart.
+    Let an eye break run without touching anything, then type through the next one: the first adds one to
+    "Breaks taken", the second to "worked through". The arrows step to earlier weeks and back, and stop at
+    the oldest.
+    Entering an out-of-range value (an eye break every 0.1 min) puts back the value in effect, marks the field
+    and says what is allowed; a switch flipped right after it still applies. A number typed and then left
+    with ⌘W (or the close button) without Return is applied before the window closes.
+13. **Shortcuts**, while another app is in front: Ctrl+Alt+Shift+B (⌥⇧⌘B) starts an eye break; during a warning
+    it starts the announced break. Ctrl+Alt+Shift+P pauses ("Paused" in the tray), pressing it again resumes.
+    During a break, …+S skips and …+N snoozes it (not with strict mode on).
+14. Settings → Shortcuts: click one and press new keys (the old shortcut must not fire while you do),
+    and try it (it applies at once). Backspace while recording removes it; a plain letter without Ctrl/Alt/⌘ is refused.
+15. **macOS keyboard and VoiceOver**, with System Settings → Keyboard → Keyboard navigation **off**: in
+    settings, Tab reaches every switch, button and shortcut field; ⌘, opens settings and ⌘W closes it while
+    a Blink window is in front, ⌘Q quits, ⌘C/⌘V work in the number fields, ⌘+ / ⌘− / ⌘0 zoom the page and
+    its window together (a badge shows the level). While settings is open Blink is in the Dock and ⌘Tab;
+    after closing it, it isn't. With settings open behind another app, a break that ends hands the
+    keyboard back to that app, and settings stays behind it. On a break screen Tab reaches Snooze and Skip.
+    With VoiceOver (⌘F5): the menu bar item reads "Blink, Eye break in …"; each switch, number and shortcut
+    field reads its name; a break screen reads "Eye break" when it opens. With Appearance → Light the settings
+    window is light; with Accessibility → Display → Increase contrast, its softer text turns full strength.
+16. **Updates** (needs two published releases, see [Releases](#releases)): install the older one, wait a minute or click
+    **Check now** in settings. It shows "Blink x.y.z is ready" and the tray offers **Restart to update**; after
+    the restart, settings shows the new version, and the timers and stats are kept.
+17. **Reduce motion** on: a blink nudge fades in and out over every monitor as a still image; the warning pill
+    appears without sliding; the break screen fades in with a still sky. Switched off again, the light moves as before.
+18. **Always minimised** (Settings → Advanced → Always minimised). Blink nudge: a thin line of light fades
+    in round every monitor, its top line bows down and its bottom line rises once, and it fades; no word, no
+    box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
+    the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
+    sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
+    break. Each should be easy to notice and easy to ignore. "Take a break now" from the tray while a
+    minimal break runs starts the break over.
+19. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
+    (the default), play a video fullscreen: the breaks and nudges appear over it in their minimal form, the
+    video keeps playing and keeps the keyboard focus (space still pauses it). Leave fullscreen: the next
+    break has its warning and closes the screen again. Try a game too, in borderless and in exclusive
+    fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
+    app is in front", and the held break comes when you leave fullscreen. With *Always*: the warning and
+    the break screen come over the video.
+20. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
+    `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
+    on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
+    choice, so it becomes the new default. *Never* shows only for a file that says `"fullscreen": "never"`.
+21. **Work hours** (Settings → Work hours): switch them on and set them to end a few minutes from now. When
+    they end, a warning that is showing goes away, the tray says "Outside your hours · back …" (the menu bar
+    "Off hours"), the status card "Back …", and no reminder comes by itself; Eye break now and Blink nudge
+    still work. Set the start a minute ahead: when it comes, the tray counts down a full eye-break interval.
+    "Pause until tomorrow" outside them pauses until the next work day's start. Taking away the last day, or
+    setting the end to the start, is refused with the reason shown. With 12-hour time in the system's
+    settings, the From and To fields show AM and PM. Change the time zone (or wait for daylight saving): the
+    hours follow local time.
+
+### Logs
+
+Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach it to bug reports:
+
+- **Windows**: `%LOCALAPPDATA%\com.blinkreminder.desktop\logs\Blink.log`
+- **macOS**: `~/Library/Logs/com.blinkreminder.desktop/Blink.log`
+
+When a reminder didn't come, the log says why. At the start it has the settings that decide it
+(`reminders: style …, over fullscreen apps …`, and `work hours: Mon Tue Wed Thu Fri 09:00-18:00` or `off`, also
+logged when they change). Every change of state is a line (`state: active`, `state: away, timers stopped`,
+`state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line, and the light
+overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a warning when
+it was probably not on screen. Leaving the work hours is a state line too (`state: outside your hours, reminders
+back Mon 09:00`), and so is their start (`your work hours have begun`). An overlay that stops answering is
+replaced (`a light overlay is not responding; building new ones`), and a panic is logged without ending the
+timers.
+
+### Known platform notes
+
+- Games running in exclusive fullscreen on Windows may not display click-through overlays over them.
+- macOS fullscreen detection reads the window list: the app in front is fullscreen when one of its windows
+  covers a display, or covers all of it below the notch in a Space with no other app's windows and no desktop
+  behind it. Two apps side by side in one fullscreen Space are not treated as fullscreen. On a Mac with a
+  notch whose desktop icons are disabled altogether (`CreateDesktop = false`), a single maximised window alone
+  on a desktop may look like a fullscreen Space and get minimised reminders.
+- Windows microphone detection checks both the OS app list and whether the audio engine has an active
+  recording stream (avoiding stale entries from crashed apps). An app that genuinely keeps the microphone open
+  all day (a noise filter, a voice chat left connected, a streaming tool) still counts as a call.
+- macOS microphone detection watches the default input device. A headset used for both input and output may
+  count as "in use" while audio plays.
+- Linux runs via `scripts/linux-smoke.sh` for testing, but has no idle, fullscreen, call detection or
+  self-updates and is not a supported desktop target.
+- The tray writes the time work hours begin as `09:00` regardless of the system's 12- or 24-hour setting; the
+  settings window follows the system format.
+- Shortcuts reserved by the OS (some Win+ combinations, for example) may register without firing.
+- A warning or break that is showing when Blink quits is not resumed on restart: its timer stays due, so the
+  warning appears again after a quick restart.
+
+## Releases
+
+Releases are built by `.github/workflows/release.yml` when a version tag is pushed:
+
+```bash
+scripts/set-version.sh 0.2.0        # Cargo.toml, Cargo.lock, package.json, package-lock.json
+git commit -am "Blink 0.2.0" && git tag v0.2.0 && git push origin main v0.2.0
+```
+
+The workflow checks that the tag matches the version, builds signed installers for Windows and macOS (universal)
+plus the signed update packages, and attaches them with `latest.json` (the update feed) to a **draft** GitHub
+release. Review it and click **Publish**: installed copies only see a release once it is published and marked
+latest.
+
+### Update feed and key
+
+Installed apps fetch `https://github.com/dvaud/blink/releases/latest/download/latest.json` (set in
+`src-tauri/tauri.conf.json`, `plugins.updater.endpoints`) and accept only packages signed with the updater key
+whose public half is `plugins.updater.pubkey` there. The private key is not in the repo: it must be in the
+repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+A release without them fails. Losing the private key means installed copies can't be updated any more (they
+would need a manual reinstall of a build with a new public key), so keep a backup of it.
+
+The feed must be reachable without signing in. While this repository is private, GitHub release downloads are
+not; either make it public, or publish releases from a public repository and set the repository variable
+`BLINK_UPDATE_URL` to that repository's `latest.json` URL (the release workflow builds it into the app).
+
+Only builds made by the release workflow update themselves (it sets `BLINK_SELF_UPDATE` when building). Test
+builds from CI and local builds show "This build doesn't update itself" and never contact the feed. On Windows
+the update runs the installer in passive mode (a progress bar, no questions) and starts Blink again; on macOS
+the app bundle is replaced and Blink restarts.
+
+### Code signing
+
+`scripts/ci-signing.sh` sets up signing in both workflows from whichever secrets exist, so a fork or a pull
+request still builds (unsigned, with a warning in the job summary).
+
+**macOS** (Developer ID, needs a paid Apple Developer account). Repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | The "Developer ID Application" certificate with its private key, exported from Keychain Access as `.p12`, then `base64 -i cert.p12 \| pbcopy` |
+| `APPLE_CERTIFICATE_PASSWORD` | The password chosen for the `.p12` export |
+| `APPLE_SIGNING_IDENTITY` | The certificate's name, such as `Developer ID Application: Jane Doe (ABCDE12345)` |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | For notarization: the Apple ID, an [app-specific password](https://account.apple.com) for it, and the team ID |
+
+Without the certificate the app is signed ad hoc, which runs on Apple Silicon but needs the quarantine command above.
+
+**Windows** ([Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/)): create a Trusted
+Signing account and a public-trust certificate profile, and an app registration (service principal) with the
+"Trusted Signing Certificate Profile Signer" role on the account. Then:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` | The app registration's credentials |
+| Variable | `AZURE_SIGNING_ENDPOINT` | The account's region endpoint, such as `https://weu.codesigning.azure.net` |
+| Variable | `AZURE_SIGNING_ACCOUNT` | The Trusted Signing account name |
+| Variable | `AZURE_SIGNING_PROFILE` | The certificate profile name |
+
+Tauri then signs `blink.exe`, the NSIS installer and the MSI with
+[`trusted-signing-cli`](https://crates.io/crates/trusted-signing-cli). An EV or OV certificate on a hardware
+token can't be used from GitHub-hosted runners; to use one, sign on a machine that has the token with
+`bundle.windows.signCommand` (see the Tauri docs on Windows code signing).
