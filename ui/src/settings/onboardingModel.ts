@@ -25,7 +25,7 @@ export function nextStep(step: OnboardingStep): OnboardingStep | null {
   return i >= 0 && i + 1 < STEPS.length ? STEPS[i + 1] : null;
 }
 
-export type RhythmPresetId = "classic" | "gentle" | "minimal";
+export type RhythmPresetId = "classic" | "gentle";
 
 export interface RhythmPreset {
   id: RhythmPresetId;
@@ -40,10 +40,9 @@ export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
     id: "classic",
     title: "20-20-20",
     summary: "5m · 20m · 60m",
-    detail: "Short blinks, 20 s eye breaks, hourly rest.",
+    detail: "A small break every 20 minutes with a long hourly rest.",
     apply: (s) => ({
       ...s,
-      style: "full",
       blink: { enabled: true, intervalSecs: 300, durationSecs: 3 },
       shortBreak: { enabled: true, intervalSecs: 1200, durationSecs: 20 },
       longBreak: { enabled: true, intervalSecs: 3600, durationSecs: 300 },
@@ -51,58 +50,46 @@ export const RHYTHM_PRESETS: readonly RhythmPreset[] = [
   },
   {
     id: "gentle",
-    title: "Spaced out",
+    title: "Relaxed",
     summary: "8m · 30m · 90m",
-    detail: "Fewer interruptions during long stretches.",
+    detail: "Sparser reminders if you want fewer distractions.",
     apply: (s) => ({
       ...s,
-      style: "full",
       blink: { enabled: true, intervalSecs: 480, durationSecs: 3 },
       shortBreak: { enabled: true, intervalSecs: 1800, durationSecs: 20 },
       longBreak: { enabled: true, intervalSecs: 5400, durationSecs: 300 },
     }),
   },
-  {
-    id: "minimal",
-    title: "Edge light only",
-    summary: "Always minimised",
-    detail: "Thin edge lines only; screens never close.",
-    apply: (s) => ({
-      ...s,
-      style: "minimal",
-      blink: { ...s.blink, enabled: true },
-      shortBreak: { ...s.shortBreak, enabled: true },
-      longBreak: { ...s.longBreak, enabled: true },
-    }),
-  },
 ];
 
-/** Clear, action-oriented fullscreen choices and live per-choice explanations. */
+/**
+ * The third card: intervals of one's own, set with the stepper tiles. It changes nothing when
+ * picked, and it is the card selected whenever the intervals match no preset.
+ */
+export const CUSTOM_PRESET = {
+  title: "Custom",
+  summary: "Your own intervals",
+  detail: "Set each one with − and + above.",
+} as const;
+
+/**
+ * How reminders play over a fullscreen app. The labels say how, not when, and reuse the words of
+ * the preview's style switch (Full / Minimised), so the row reads without a line of explanation.
+ */
 export const FULLSCREEN_OPTIONS: readonly {
   value: FullscreenReminders;
   label: string;
-  hint: string;
 }[] = [
-  {
-    value: "never",
-    label: "Never",
-    hint: "Waits until you leave the film, game, or slides.",
-  },
-  {
-    value: "minimal",
-    label: "Minimised",
-    hint: "Shows only a thin edge line over films, games, or slides.",
-  },
-  {
-    value: "always",
-    label: "Always",
-    hint: "Plays full reminders even over fullscreen apps.",
-  },
+  { value: "never", label: "Off" },
+  { value: "minimal", label: "Minimised" },
+  { value: "always", label: "Full" },
 ];
 
-/** Which schedule preset matches `settings`, or `null` if customised. */
+/**
+ * Which schedule preset matches `settings`, or `null` for intervals of one's own. A preset is
+ * intervals only: the reminder style (page 2's Full / Minimised) is neither set nor read here.
+ */
 export function matchingPreset(s: Settings): RhythmPresetId | null {
-  if (s.style === "minimal") return "minimal";
   if (
     s.blink.enabled &&
     s.blink.intervalSecs === 300 &&

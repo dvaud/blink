@@ -401,13 +401,6 @@ html.ob-curtain-on::-webkit-scrollbar {
 .ob-heading:focus { outline: none; }
 .ob-heading:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 4px; border-radius: 4px; }
 
-.ob-copy {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--ink-soft);
-}
-
 /* ── Act II: the reminders, played on a small 3D-tilting screen ──────────── */
 
 .ob-act2 {
@@ -1083,26 +1076,6 @@ html.ob-curtain-on::-webkit-scrollbar {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.ob-row-text small {
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: var(--ink-soft);
-}
-
-/* Every fullscreen choice's line takes its place in one cell, the others unseen, so the row is as
-   tall as the longest of them and nothing on the page moves when another choice is picked. */
-.ob-row-hints {
-  display: grid;
-}
-
-.ob-row-hints > small {
-  grid-area: 1 / 1;
-}
-
-.ob-row-hints > [aria-hidden="true"] {
-  visibility: hidden;
 }
 
 .ob-switch-wrap {

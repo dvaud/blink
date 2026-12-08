@@ -60,7 +60,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   tilted by the pointer): the nudge, the eye break, the long break, and around again (a tab jumps to one;
   nothing plays by itself under reduced motion). Under it are only two single-line controls, the reminder
   and "Full / Minimised", which is the real `Settings::style` (the user removed a "Try a nudge" button and
-  two-line tabs; don't bring them back). Page 3's "Edge light only" preset is the same setting.
+  two-line tabs; don't bring them back). Page 3's presets ("20-20-20", "Relaxed") set intervals only and
+  leave the style alone; its third card, "Custom", is the one selected for intervals of one's own.
   It must show the real thing: the light is the same material (through `MaterialLayer`), the moments come
   from the frame functions at their real pace (`previewModel.ts`, with tests; it shortens only how much is
   shown, so the eye break's screen closes within about 6 s), and the break's column and the warning pill

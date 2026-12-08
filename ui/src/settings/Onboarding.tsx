@@ -9,6 +9,7 @@ import { curtainFrame, type CurtainMode } from "./onboardingCurtain";
 import {
   FULLSCREEN_OPTIONS,
   INTERVAL_STEPPERS,
+  CUSTOM_PRESET,
   RHYTHM_PRESETS,
   STEP_META,
   STEPS,
@@ -370,7 +371,7 @@ export function Onboarding(props: {
       case "light":
         return <Act2Light headingRef={ref} draft={draft} change={change} demoKind={demoKind} setDemoKind={setDemoKind} />;
       case "rhythm":
-        return <Act3Schedule headingRef={ref} mac={mac} draft={draft} change={change} />;
+        return <Act3Schedule headingRef={ref} draft={draft} change={change} />;
       case "ready":
         return <Act4Ready headingRef={ref} mac={mac} platform={overview.platform} draft={draft} />;
     }
@@ -723,7 +724,7 @@ function Act2Light(props: {
     <div className="ob-act ob-act2">
       <header className="ob-act-head">
         <h1 ref={headingRef} tabIndex={-1} className="ob-heading">
-          Light that respects your focus.
+          How Blink reminds you.
         </h1>
       </header>
 
@@ -768,20 +769,18 @@ function Act2Light(props: {
 
 function Act3Schedule(props: {
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
-  mac: boolean;
   draft: Settings;
   change: (patch: (s: Settings) => Settings) => Promise<boolean>;
 }) {
-  const { headingRef, mac, draft, change } = props;
-  const currentPreset = matchingPreset(draft);
-  const activeFullscreen = FULLSCREEN_OPTIONS.find((o) => o.value === draft.smartPause.fullscreen) ?? FULLSCREEN_OPTIONS[1];
-
+  const { headingRef, draft, change } = props;
+  // Custom is the card for intervals that match no preset, and stays picked once chosen by hand
+  // (it changes no setting) until a preset is picked.
+  const [customPicked, setCustomPicked] = useState(false);
+  const matched = matchingPreset(draft);
+  const currentPreset = customPicked ? null : matched;
   const fullscreenLabel = useId();
-  const fullscreenHint = useId();
   const callsLabel = useId();
-  const callsHint = useId();
   const loginLabel = useId();
-  const loginHint = useId();
 
   return (
     <div className="ob-act ob-act3">
@@ -789,9 +788,6 @@ function Act3Schedule(props: {
         <h1 ref={headingRef} tabIndex={-1} className="ob-heading">
           Set your schedule.
         </h1>
-        <p className="ob-copy">
-          Pick a starting pace — every interval and work-hours rule stays editable in Settings.
-        </p>
       </header>
 
       {/* R2: Live interactive interval steppers */}
@@ -807,7 +803,7 @@ function Act3Schedule(props: {
                   <i className="ob-step-dot" style={{ backgroundColor: st.accent }} aria-hidden="true" />
                   {st.label}
                 </span>
-                <span className="ob-step-val">{draft[st.key].enabled ? `${mins} min` : "Off"}</span>
+                <span className="ob-step-val">{draft[st.key].enabled ? `${mins} ${mins === 1 ? "minute" : "minutes"}` : "Off"}</span>
               </div>
               <div className="ob-step-btns">
                 <button
@@ -846,7 +842,10 @@ function Act3Schedule(props: {
               tabIndex={0}
               aria-pressed={active}
               className={`ob-rhythm-option ${active ? "active" : ""}`}
-              onClick={() => void change(preset.apply)}
+              onClick={() => {
+                setCustomPicked(false);
+                void change(preset.apply);
+              }}
             >
               <span className="ob-rhythm-top">
                 <span className={`ob-radio ${active ? "checked" : ""}`} aria-hidden="true" />
@@ -857,24 +856,29 @@ function Act3Schedule(props: {
             </button>
           );
         })}
+        <button
+          type="button"
+          tabIndex={0}
+          aria-pressed={currentPreset === null}
+          className={`ob-rhythm-option ${currentPreset === null ? "active" : ""}`}
+          onClick={() => setCustomPicked(true)}
+        >
+          <span className="ob-rhythm-top">
+            <span className={`ob-radio ${currentPreset === null ? "checked" : ""}`} aria-hidden="true" />
+            <strong>{CUSTOM_PRESET.title}</strong>
+          </span>
+          <span className="ob-rhythm-cadence">{CUSTOM_PRESET.summary}</span>
+          <small>{CUSTOM_PRESET.detail}</small>
+        </button>
       </div>
 
       {/* Unified behavior sheet with clear, verb-first labels */}
       <div className="ob-sheet">
-        <div className="ob-sheet-row" role="group" aria-labelledby={fullscreenLabel} aria-describedby={fullscreenHint}>
+        {/* The choices name how a reminder plays there, in the words of the preview's own switch
+            (Full / Minimised), so the row needs no line of explanation. */}
+        <div className="ob-sheet-row" role="group" aria-labelledby={fullscreenLabel}>
           <div className="ob-row-text">
-            <strong id={fullscreenLabel}>Remind over fullscreen apps</strong>
-            {/* Every choice's line holds its place, so the page keeps its height whichever is picked. */}
-            <span className="ob-row-hints">
-              {FULLSCREEN_OPTIONS.map((opt) => {
-                const shown = opt.value === activeFullscreen.value;
-                return (
-                  <small key={opt.value} id={shown ? fullscreenHint : undefined} aria-hidden={shown ? undefined : true}>
-                    {opt.hint}
-                  </small>
-                );
-              })}
-            </span>
+            <strong id={fullscreenLabel}>Reminders in fullscreen apps</strong>
           </div>
           <div className="ob-mini-seg">
             {FULLSCREEN_OPTIONS.map((opt) => (
@@ -893,8 +897,7 @@ function Act3Schedule(props: {
 
         <label className="ob-sheet-row ob-sheet-toggle">
           <div className="ob-row-text">
-            <strong id={callsLabel}>Hold reminders during calls</strong>
-            <small id={callsHint}>Waits automatically while your microphone is active.</small>
+            <strong id={callsLabel}>Pause reminders during calls</strong>
           </div>
           <span className="toggle ob-switch-wrap">
             <input
@@ -902,7 +905,6 @@ function Act3Schedule(props: {
               role="switch"
               tabIndex={0}
               aria-labelledby={callsLabel}
-              aria-describedby={callsHint}
               checked={draft.smartPause.callsEnabled}
               onChange={(e) => void change((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled: e.target.checked } }))}
             />
@@ -913,7 +915,6 @@ function Act3Schedule(props: {
         <label className="ob-sheet-row ob-sheet-toggle">
           <div className="ob-row-text">
             <strong id={loginLabel}>Launch Blink at login</strong>
-            <small id={loginHint}>Starts quietly in your {mac ? "menu bar" : "notification area"} when you sign in.</small>
           </div>
           <span className="toggle ob-switch-wrap">
             <input
@@ -921,7 +922,6 @@ function Act3Schedule(props: {
               role="switch"
               tabIndex={0}
               aria-labelledby={loginLabel}
-              aria-describedby={loginHint}
               checked={draft.launchAtLogin}
               onChange={(e) => void change((s) => ({ ...s, launchAtLogin: e.target.checked }))}
             />
@@ -958,7 +958,6 @@ function Act4Ready(props: {
             <>
               <div className="ob-ref-text">
                 <strong>{mac ? "Click the menu bar icon" : "Click the tray icon"}</strong>
-                <small>Take a break, pause, or return to Settings</small>
               </div>
               <span className="ob-key-group" aria-hidden="true">
                 <span className="ob-key">
@@ -984,8 +983,7 @@ function Act4Ready(props: {
 
         <div className="ob-ref-row">
           <div className="ob-ref-text">
-            <strong>Take a break anytime</strong>
-            <small>Start an eye break from any app</small>
+            <strong>Take a break now</strong>
           </div>
           <span className="ob-key-group">
             {takeKeys.length > 0 ? takeKeys.map((k, i) => <kbd key={i} className="ob-key">{k}</kbd>) : <kbd className="ob-key">Off</kbd>}
@@ -994,8 +992,7 @@ function Act4Ready(props: {
 
         <div className="ob-ref-row">
           <div className="ob-ref-text">
-            <strong>Skip or dismiss</strong>
-            <small>Clear a warning or break without the mouse</small>
+            <strong>Skip a break</strong>
           </div>
           <span className="ob-key-group">
             {skipKeys.length > 0 ? skipKeys.map((k, i) => <kbd key={i} className="ob-key">{k}</kbd>) : <kbd className="ob-key">Off</kbd>}

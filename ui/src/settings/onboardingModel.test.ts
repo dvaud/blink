@@ -55,6 +55,15 @@ describe("schedule presets", () => {
     }
   });
 
+  it("is intervals only: the reminder style is neither changed nor read", () => {
+    const minimal: Settings = { ...baseSettings, style: "minimal" };
+    for (const preset of RHYTHM_PRESETS) {
+      const next = preset.apply(minimal);
+      expect(next.style).toBe("minimal");
+      expect(matchingPreset(next)).toBe(preset.id);
+    }
+  });
+
   it("returns null for customised intervals", () => {
     const custom = { ...baseSettings, shortBreak: { ...baseSettings.shortBreak, intervalSecs: 900 } };
     expect(matchingPreset(custom)).toBeNull();
@@ -62,11 +71,9 @@ describe("schedule presets", () => {
 });
 
 describe("fullscreen options", () => {
-  it("provides a plain-English hint for every fullscreen option", () => {
+  it("names how reminders play for every fullscreen choice", () => {
     expect(FULLSCREEN_OPTIONS.map((o) => o.value)).toEqual(["never", "minimal", "always"]);
-    for (const opt of FULLSCREEN_OPTIONS) {
-      expect(opt.hint.length).toBeGreaterThan(10);
-    }
+    expect(FULLSCREEN_OPTIONS.map((o) => o.label)).toEqual(["Off", "Minimised", "Full"]);
   });
 });
 

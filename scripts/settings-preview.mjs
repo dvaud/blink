@@ -803,7 +803,10 @@ async function checkOnboardingRhythm(page) {
   if (head === "center") failures.push("Act III's heading is centred, not left-aligned");
   if ((await page.locator(".ob-step-tile").count()) !== 3 || (await page.locator(".ob-rhythm-option").count()) !== 3) failures.push("Act III does not show 3 stepper tiles and 3 preset cards");
   const titles = (await page.locator(".ob-rhythm-option strong").allTextContents()).join(",");
-  if (titles !== "20-20-20,Spaced out,Edge light only") failures.push(`the presets are ${titles}`);
+  if (titles !== "20-20-20,Relaxed,Custom") failures.push(`the presets are ${titles}`);
+  const picked = async () => (await page.locator(".ob-rhythm-option.active strong").allTextContents()).join(",");
+  const tile = ((await page.locator(".ob-step-tile").nth(1).locator(".ob-step-val").textContent()) ?? "").trim();
+  if (tile !== "20 minutes") failures.push(`the eye break's tile reads ${JSON.stringify(tile)}, not 20 minutes`);
   const rest = await rhythmLayout(page);
   const moved = async (what) => {
     const now = await rhythmLayout(page);
@@ -813,36 +816,42 @@ async function checkOnboardingRhythm(page) {
   await page.getByRole("button", { name: "Increase eye break interval" }).click();
   await page.waitForTimeout(250);
   if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1500) failures.push("Increase eye break interval stepper did not save 25 min (1500 s)");
-  if (await page.locator(".ob-rhythm-option.active").count()) failures.push("a preset stays selected for intervals of one's own");
+  if ((await picked()) !== "Custom") failures.push(`intervals of one's own select ${JSON.stringify(await picked())}, not Custom`);
   await moved("an interval was stepped");
 
-  await page.getByRole("button", { name: /Spaced out/ }).click();
+  await page.getByRole("button", { name: /Relaxed/ }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) failures.push("Spaced out preset did not save 30 min eye break interval");
-  await moved("Spaced out was picked");
+  if ((await page.evaluate(() => window.__saved.shortBreak.intervalSecs)) !== 1800) failures.push("Relaxed preset did not save 30 min eye break interval");
+  if ((await picked()) !== "Relaxed") failures.push(`after Relaxed was picked, ${JSON.stringify(await picked())} is selected`);
+  await moved("Relaxed was picked");
 
-  // The edge-light preset is the reminder style; the others set it back to full.
-  await page.getByRole("button", { name: /Edge light only/ }).click();
+  // Custom is picked by hand too: it is selected and changes no setting.
+  const before = await page.evaluate(() => JSON.stringify(window.__saved));
+  await page.getByRole("button", { name: /Custom/ }).click();
   await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.style)) !== "minimal") failures.push("Edge light only did not save style: minimal");
-  await moved("Edge light only was picked");
+  if ((await picked()) !== "Custom") failures.push(`after Custom was picked, ${JSON.stringify(await picked())} is selected`);
+  if ((await page.evaluate(() => JSON.stringify(window.__saved))) !== before) failures.push("picking Custom changed the settings");
+  await moved("Custom was picked");
   await page.getByRole("button", { name: /20-20-20/ }).click();
   await page.waitForTimeout(250);
   const classic = await page.evaluate(() => window.__saved);
-  if (classic.style !== "full" || classic.blink.intervalSecs !== 300) failures.push("20-20-20 did not save the full style at 5 / 20 / 60 min");
+  if (classic.blink.intervalSecs !== 300 || classic.shortBreak.intervalSecs !== 1200 || classic.longBreak.intervalSecs !== 3600) failures.push("20-20-20 did not save 5 / 20 / 60 min");
+  if ((await picked()) !== "20-20-20") failures.push(`after 20-20-20 was picked, ${JSON.stringify(await picked())} is selected`);
   await moved("20-20-20 was picked");
 
-  const fsGroup = page.getByRole("group", { name: "Remind over fullscreen apps" });
-  if ((await fsGroup.count()) !== 1) failures.push("missing Remind over fullscreen apps group");
-  const hint = () => fsGroup.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
-  for (const [choice, says] of [["Never", "Waits until you leave"], ["Always", "Plays full reminders"], ["Minimised", "Shows only a thin edge line"]]) {
-    await fsGroup.getByRole("button", { name: choice }).click();
-    await page.waitForTimeout(150);
-    if (!(await hint()).includes(says)) failures.push(`choosing ${choice} did not update the fullscreen explanation (${JSON.stringify(await hint())})`);
+  // The sheet's rows are a label and a control: no sub-line under the heading or under a label.
+  if (await page.locator(".ob-act3 .ob-act-head p, .ob-sheet small").count()) failures.push("Act III has a line of explanation under its heading or in its sheet");
+  const fsGroup = page.getByRole("group", { name: "Reminders in fullscreen apps" });
+  if ((await fsGroup.count()) !== 1) failures.push("missing Reminders in fullscreen apps group");
+  for (const [choice, value] of [["Off", "never"], ["Full", "always"], ["Minimised", "minimal"]]) {
+    await fsGroup.getByRole("button", { name: choice, exact: true }).click();
+    await page.waitForTimeout(250);
+    const saved = await page.evaluate(() => window.__saved.smartPause.fullscreen);
+    if (saved !== value) failures.push(`choosing ${choice} for fullscreen apps saved ${JSON.stringify(saved)}, not ${value}`);
     await moved(`fullscreen ${choice} was picked`);
   }
 
-  const calls = page.getByRole("switch", { name: "Hold reminders during calls" });
+  const calls = page.getByRole("switch", { name: "Pause reminders during calls" });
   await calls.focus();
   await page.keyboard.press("Space");
   await page.waitForTimeout(250);
@@ -870,8 +879,8 @@ async function checkStepperOff(page) {
 }
 
 /**
- * Act II's style and Act III's presets are one setting: Minimised on Act II selects "Edge light
- * only" on Act III, and 20-20-20 there sets Act II back to Full.
+ * Act II's style and Act III's presets are separate: Minimised on Act II leaves the preset
+ * selected on Act III, and picking a preset there leaves Act II on Minimised.
  */
 async function checkStyleInStep(page) {
   const failures = [];
@@ -883,13 +892,14 @@ async function checkStyleInStep(page) {
   await page.getByRole("button", { name: /Set your schedule/ }).click();
   await settleOnboarding(page);
   const active = async () => (await page.locator(".ob-rhythm-option.active strong").allTextContents()).join(",");
-  if ((await active()) !== "Edge light only") failures.push(`after Minimised on Act II, Act III selects ${JSON.stringify(await active())}, not Edge light only`);
-  await page.getByRole("button", { name: /20-20-20/ }).click();
+  if ((await active()) !== "20-20-20") failures.push(`after Minimised on Act II, Act III selects ${JSON.stringify(await active())}, not 20-20-20`);
+  await page.getByRole("button", { name: /Relaxed/ }).click();
   await page.waitForTimeout(250);
+  if ((await page.evaluate(() => window.__saved.style)) !== "minimal") failures.push("picking a preset changed the reminder style");
   await page.getByRole("button", { name: "Back" }).click();
   await settleOnboarding(page);
   const pressed = (await page.getByRole("group", { name: "Reminder style" }).getByRole("button", { pressed: true }).allTextContents()).join(",");
-  if (pressed !== "Full") failures.push(`after 20-20-20 on Act III, Act II shows ${JSON.stringify(pressed)}, not Full`);
+  if (pressed !== "Minimised") failures.push(`after a preset on Act III, Act II shows ${JSON.stringify(pressed)}, not Minimised`);
   return failures;
 }
 
@@ -936,6 +946,11 @@ function checkOnboardingReady({ icon = "menu bar" } = {}) {
     if ((await page.locator(".ob-act4 .ob-heading").textContent()) !== "Blink is ready.") failures.push("Act IV's title is not Blink is ready.");
     if (await page.locator(".ob-act4 .ob-copy, .ob-act4 p").count()) failures.push("Act IV has a sub-line under its title");
     if ((await page.locator(".ob-act4 .ob-ref-row").count()) !== 3) failures.push("Act IV's sheet does not have 3 rows");
+    const rows = (await page.locator(".ob-act4 .ob-ref-row strong").allTextContents()).slice(1).join(",");
+    if (rows !== "Take a break now,Skip a break") failures.push(`Act IV's shortcut rows read ${JSON.stringify(rows)}`);
+    // Only the icon-off row explains itself: it is the one way back to Settings.
+    const subs = await page.locator(".ob-act4 .ob-ref-row small").count();
+    if (subs !== (icon === "off" ? 1 : 0)) failures.push(`Act IV's rows have ${subs} line(s) of explanation`);
     if (await page.getByRole("switch").count()) failures.push("Act IV has a switch (the login one belongs to Act III)");
     const first = page.locator(".ob-act4 .ob-ref-row").first();
     const firstText = ((await first.locator("strong").textContent()) ?? "").trim();
