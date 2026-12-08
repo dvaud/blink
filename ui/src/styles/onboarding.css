@@ -175,45 +175,16 @@ html.ob-curtain-on::-webkit-scrollbar {
   z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 14px 22px 4px;
   min-height: 46px;
 }
 
 /* macOS: the window has no title bar strip while the tour fills it (`set_tour_chrome`), so the
-   page reaches under it and only the traffic lights remain, top left (their line is 14 px down).
-   The crumb stands on that line to their right, and the bar is the window's drag region. */
+   page reaches under it and only the traffic lights remain, top left. The bar is the window's
+   drag region, and the ✕ sits a little higher, nearer the lights' line. */
 .card.ob-root.is-seamless .ob-top {
-  align-items: flex-start;
-  padding: 3px 14px 4px 80px;
-}
-
-.card.ob-root.is-seamless .ob-top-actions {
-  margin-top: 6px;
-}
-
-.card.ob-root.is-seamless .ob-top :is(.ob-brand-crumb, .ob-mini-logo, .ob-crumb-title) {
-  pointer-events: none;
-}
-
-.ob-brand-crumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ob-mini-logo {
-  width: 22px;
-  height: 22px;
-  display: block;
-  border-radius: 5.5px;
-}
-
-.ob-crumb-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ink);
+  padding: 9px 14px 4px 22px;
 }
 
 .ob-top-actions {
@@ -1277,7 +1248,6 @@ html.ob-curtain-on::-webkit-scrollbar {
 /* ── Choreographed Multi-Plane Act Transitions ───────────────────────────── */
 
 /* 1. Act I -> Act II (T3-A 3D Camera Dolly-Out) */
-.tx-blink-light .ob-brand-crumb,
 .tx-blink-light .ob-footer {
   animation: ob-chrome-in 750ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
 }

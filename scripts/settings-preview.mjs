@@ -423,23 +423,17 @@ async function settleOnboarding(page) {
 }
 
 /**
- * The chrome: the round ✕ top right on every act, alone (the user had a "Skip" next to it
- * removed: both did the same); on Acts II–IV the logo and "Blink" top left.
+ * The chrome: the round ✕ top right on every act and nothing else in the top bar (the user had
+ * the "Skip" next to it removed, which did the same, and then the logo and "Blink" top left).
  */
-async function checkChrome(page, label, step) {
+async function checkChrome(page, label) {
   const failures = [];
   const found = await page.evaluate(() => ({
-    crumb: Boolean(document.querySelector(".ob-top .ob-brand-crumb .ob-mini-logo")) && document.querySelector(".ob-crumb-title")?.textContent === "Blink",
     close: document.querySelectorAll(".ob-top .ob-close-btn").length,
-    skip: [...document.querySelectorAll(".ob-top button")].some((b) => b.textContent.trim() === "Skip"),
+    rest: document.querySelector(".ob-top").textContent.trim() !== "" || document.querySelectorAll(".ob-top button, .ob-top img, .ob-top svg").length !== 2,
   }));
   if (found.close !== 1) failures.push(`${label}: no round ✕ (Close welcome) top right`);
-  if (found.skip) failures.push(`${label}: the top bar has a Skip next to the ✕`);
-  if (step === "blink") {
-    if (found.crumb) failures.push(`${label}: Act I shows the top bar's crumb`);
-    return failures;
-  }
-  if (!found.crumb) failures.push(`${label}: no logo and "Blink" top left`);
+  if (found.rest) failures.push(`${label}: the top bar holds more than the ✕`);
   return failures;
 }
 

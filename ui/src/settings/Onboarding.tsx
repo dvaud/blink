@@ -448,16 +448,9 @@ export function Onboarding(props: {
 
       {!waiting && (
         <>
-          {/* Minimal top chrome. On macOS it lies under the hidden title bar and drags the window. */}
+          {/* Minimal top chrome: the ✕ alone (the user had the logo and "Blink" taken off the bar).
+              On macOS it lies under the hidden title bar and drags the window. */}
           <div className="ob-top" data-tauri-drag-region={mac || undefined}>
-            {step !== "blink" ? (
-              <div className="ob-brand-crumb">
-                <BrandMark className="ob-mini-logo" />
-                <span className="ob-crumb-title">Blink</span>
-              </div>
-            ) : (
-              <span />
-            )}
             <div className="ob-top-actions">
               <button
                 type="button"
