@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "blink-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blink-core",
  "chrono",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "blink-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "proptest",
  "schemars 1.2.3",
