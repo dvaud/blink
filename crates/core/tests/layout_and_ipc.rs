@@ -1,5 +1,10 @@
-use blink_core::layout::{self, DESKTOP_ICON_LAYER, Display, Rect, ScreenWindow};
-use blink_core::{AppError, CommandError, ErrorCode, SettingsError, TourCue};
+use blink_core::layout::{
+    self, DESKTOP_ICON_LAYER, Display, Form, FrontWindow, Fullscreen, Plan, Rect, ScreenWindow,
+};
+use blink_core::{
+    AppError, BreakKind, CommandError, CurrentPhase, ErrorCode, Event, FullscreenReminders,
+    Outcome, PhaseKind, SettingsError, TourCue,
+};
 
 fn display(x: f64, y: f64, width: f64, height: f64, primary: bool) -> Display {
     Display {
@@ -24,6 +29,8 @@ fn every_display_gets_a_surface_and_one_is_the_primary() {
     let surfaces = layout::surfaces(&displays);
     assert_eq!(surfaces.len(), 2);
     assert!(surfaces[0].primary && !surfaces[1].primary);
+    // Without a plan that says otherwise, the primary display leads.
+    assert!(surfaces[0].lead && !surfaces[1].lead);
     assert_eq!(surfaces[1].rect, displays[1].rect);
 }
 
@@ -216,12 +223,15 @@ fn an_app_in_a_fullscreen_space_is_fullscreen_also_below_a_notch() {
         &fullscreen_space(),
         PLAYER
     ));
-    // Another app coming to the front without leaving the Space (a panel, Spotlight) ends it.
-    assert!(!layout::fullscreen_in_front(
+    // An app that comes to the front without a window of its own (a launcher's panel) leaves
+    // the user where they were, in the fullscreen app: a break due just then must not cover it.
+    assert!(layout::fullscreen_in_front(
         &[NOTCHED],
         &fullscreen_space(),
         EDITOR
     ));
+    // Blink itself in front (its settings window, a break screen) is never a fullscreen app.
+    assert!(!layout::fullscreen(&[NOTCHED], &fullscreen_space(), None).in_front);
     // Two apps side by side in one fullscreen Space: neither fills the screen.
     let mut split = always_there();
     split.extend([
@@ -261,4 +271,450 @@ fn a_window_covering_a_whole_display_is_fullscreen_if_its_app_is_in_front() {
     // Nothing on screen, no displays: nothing is fullscreen.
     assert!(!layout::fullscreen_in_front(&displays, &[], PLAYER));
     assert!(!layout::fullscreen_in_front(&[], &windows, PLAYER));
+}
+
+// ── a fullscreen app on one display, the user at work on another ─────────────────────────────────
+
+/// An external monitor to the right of the MacBook.
+const MONITOR: Rect = Rect {
+    x: 1512.0,
+    y: 0.0,
+    width: 2560.0,
+    height: 1440.0,
+};
+
+/// The MacBook's desktop with `app`'s window over the whole of the external monitor (a film),
+/// the desktop behind it.
+fn film_on_the_monitor(app: i64) -> Vec<ScreenWindow> {
+    let mut windows = desktop();
+    windows.push(window(app, 0, 1.0, (1512.0, 0.0), (2560.0, 1440.0)));
+    windows.push(window(
+        FINDER,
+        DESKTOP_ICON_LAYER,
+        1.0,
+        (1512.0, 0.0),
+        (2560.0, 1440.0),
+    ));
+    windows
+}
+
+#[test]
+fn a_film_on_another_display_is_fullscreen_there_and_not_in_front() {
+    let displays = [NOTCHED, MONITOR];
+    // The user works in the editor on the laptop while the film runs on the monitor.
+    let seen = layout::fullscreen(&displays, &film_on_the_monitor(PLAYER), Some(EDITOR));
+    assert_eq!(
+        seen,
+        Fullscreen {
+            in_front: false,
+            displays: vec![MONITOR],
+            front_display: Some(NOTCHED),
+        }
+    );
+    // In the film: fullscreen in front, as on one display.
+    let seen = layout::fullscreen(&displays, &film_on_the_monitor(PLAYER), Some(PLAYER));
+    assert!(seen.in_front);
+    assert_eq!(seen.displays, [MONITOR]);
+    assert_eq!(seen.front_display, Some(MONITOR));
+    // Blink's settings window in front (its windows are not in the list): the film is still
+    // on the monitor.
+    let seen = layout::fullscreen(&displays, &film_on_the_monitor(PLAYER), None);
+    assert!(!seen.in_front);
+    assert_eq!(seen.displays, [MONITOR]);
+    assert_eq!(seen.front_display, None);
+}
+
+#[test]
+fn the_same_app_in_a_window_on_one_display_and_fullscreen_on_another() {
+    let displays = [NOTCHED, MONITOR];
+    // A browser's film on the monitor, and the user in another window of that browser on the
+    // laptop: its window there is the one in front. Not "a fullscreen app in front", which it
+    // once was, minimising every reminder for somebody at work in a window.
+    let mut windows = film_on_the_monitor(BROWSER);
+    let seen = layout::fullscreen(&displays, &windows, Some(BROWSER));
+    assert!(!seen.in_front);
+    assert_eq!(seen.displays, [MONITOR]);
+    assert_eq!(seen.front_display, Some(NOTCHED));
+    // The film's window in front (the user clicked it): now they are in the film.
+    let film = windows.remove(windows.len() - 2);
+    windows.insert(0, film);
+    let seen = layout::fullscreen(&displays, &windows, Some(BROWSER));
+    assert!(seen.in_front);
+    assert_eq!(seen.front_display, Some(MONITOR));
+}
+
+#[test]
+fn a_veil_or_a_covered_window_on_another_display_is_no_fullscreen_app() {
+    let displays = [NOTCHED, MONITOR];
+    // A dimming utility dims the display the user is not working on, strongly.
+    let mut windows = desktop();
+    windows.push(window(DIMMER, 0, 0.8, (1512.0, 0.0), (2560.0, 1440.0)));
+    let seen = layout::fullscreen(&displays, &windows, Some(EDITOR));
+    assert!(!seen.in_front);
+    assert!(seen.displays.is_empty());
+    // A film's window that another app's window lies on is not what that display shows.
+    let mut windows = desktop();
+    windows.push(window(EDITOR, 0, 1.0, (1700.0, 200.0), (900.0, 700.0)));
+    windows.push(window(PLAYER, 0, 1.0, (1512.0, 0.0), (2560.0, 1440.0)));
+    let seen = layout::fullscreen(&displays, &windows, Some(BROWSER));
+    assert!(seen.displays.is_empty());
+    // The film's own small window on it (its controls) changes nothing.
+    let mut windows = desktop();
+    windows.push(window(PLAYER, 0, 1.0, (2400.0, 1200.0), (600.0, 120.0)));
+    windows.push(window(PLAYER, 0, 1.0, (1512.0, 0.0), (2560.0, 1440.0)));
+    let seen = layout::fullscreen(&displays, &windows, Some(EDITOR));
+    assert_eq!(seen.displays, [MONITOR]);
+}
+
+#[test]
+fn a_launcher_in_front_counts_as_fullscreen_only_if_every_display_is() {
+    // The launcher (no window of its own) over a fullscreen Space on the laptop, an ordinary
+    // desktop on the monitor: the user may as well be at the monitor.
+    let displays = [NOTCHED, MONITOR];
+    let mut windows = fullscreen_space();
+    windows.push(window(EDITOR, 0, 1.0, (1600.0, 100.0), (1200.0, 900.0)));
+    let seen = layout::fullscreen(&displays, &windows, Some(FINDER));
+    assert!(!seen.in_front);
+    assert_eq!(seen.displays, [NOTCHED]);
+    // A film on the monitor too: fullscreen apps are all there is to look at.
+    let mut windows = fullscreen_space();
+    windows.push(window(BROWSER, 0, 1.0, (1512.0, 0.0), (2560.0, 1440.0)));
+    let seen = layout::fullscreen(&displays, &windows, Some(FINDER));
+    assert!(seen.in_front);
+    assert_eq!(seen.displays, [NOTCHED, MONITOR]);
+}
+
+// ── Windows: the app windows front to back, and the shell's word ─────────────────────────────────
+
+/// Two 1920 x 1080 monitors, the second to the left of the primary.
+const RIGHT: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1920.0,
+    height: 1080.0,
+};
+const LEFT: Rect = Rect {
+    x: -1920.0,
+    y: 0.0,
+    width: 1920.0,
+    height: 1080.0,
+};
+
+/// A maximised window on `display`: it overhangs the display by its frame and stops at the
+/// taskbar.
+fn maximised(display: Rect) -> Rect {
+    Rect {
+        x: display.x - 8.0,
+        y: display.y - 8.0,
+        width: display.width + 16.0,
+        height: display.height - 32.0,
+    }
+}
+
+/// A window in front that is not maximised.
+fn front(rect: Rect) -> Option<FrontWindow> {
+    Some(FrontWindow {
+        rect,
+        maximised: false,
+    })
+}
+
+#[test]
+fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
+    let displays = [RIGHT, LEFT];
+    let editor = maximised(RIGHT);
+    // A film over the whole left monitor, the user in a maximised editor on the right one.
+    // Whatever the shell says about "a fullscreen app": the user is not in it.
+    for shell_says in [true, false] {
+        let seen = layout::fullscreen_on_top(&displays, &[editor, LEFT], front(editor), shell_says);
+        assert_eq!(
+            seen,
+            Fullscreen {
+                in_front: false,
+                displays: vec![LEFT],
+                front_display: Some(RIGHT),
+            },
+            "{shell_says}"
+        );
+    }
+    // The same with a taskbar that hides itself: the maximised editor then reaches every edge
+    // of its monitor and beyond, and is still only maximised.
+    let wide = Rect {
+        height: RIGHT.height + 16.0,
+        ..editor
+    };
+    let in_editor = Some(FrontWindow {
+        rect: wide,
+        maximised: true,
+    });
+    let seen = layout::fullscreen_on_top(&displays, &[wide, LEFT], in_editor, true);
+    assert!(!seen.in_front);
+    assert_eq!(seen.displays, [LEFT]);
+    // In the film: the shell's word stands.
+    let seen = layout::fullscreen_on_top(&displays, &[LEFT, editor], front(LEFT), true);
+    assert!(seen.in_front);
+    assert_eq!(seen.displays, [LEFT]);
+    // A window on top of the film on its monitor: the film is not what that monitor shows.
+    let chat = Rect {
+        x: -1500.0,
+        y: 200.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let seen = layout::fullscreen_on_top(&displays, &[editor, chat, LEFT], front(editor), false);
+    assert!(seen.displays.is_empty());
+}
+
+#[test]
+fn windows_the_shell_decides_unless_another_display_explains_it() {
+    // One monitor, a game: as it always was.
+    let seen = layout::fullscreen_on_top(&[RIGHT], &[RIGHT], front(RIGHT), true);
+    assert!(seen.in_front);
+    assert_eq!(seen.displays, [RIGHT]);
+    // The shell says fullscreen and no window covers a display (presentation settings, a
+    // window that is no app's): the shell knows better.
+    let odd = maximised(RIGHT);
+    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[odd], front(odd), true).in_front);
+    // A game whose window is larger than its monitor, a film on the other: the game does not
+    // measure like a fullscreen app, but it leaves nothing of its monitor open, so the shell's
+    // word about the user is not doubted and no break covers the game.
+    let game = Rect {
+        x: -1.0,
+        y: -24.0,
+        width: 1922.0,
+        height: 1105.0,
+    };
+    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[game, LEFT], front(game), true);
+    assert!(seen.in_front);
+    // Nor is the shell doubted when the window in front is not known.
+    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[LEFT], None, true).in_front);
+    // A window that covers the display the user works on, which the shell does not call
+    // fullscreen: the reminder is never taken off the display in use on that evidence.
+    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[RIGHT], front(RIGHT), false);
+    assert!(!seen.in_front);
+    assert!(seen.displays.is_empty());
+    // A maximised window is not fullscreen, and nothing is without displays.
+    let seen = layout::fullscreen_on_top(&[RIGHT], &[maximised(RIGHT)], None, false);
+    assert!(seen.displays.is_empty());
+    assert_eq!(
+        layout::fullscreen_on_top(&[], &[RIGHT], front(RIGHT), false),
+        Fullscreen::default()
+    );
+}
+
+// ── how a reminder is laid out over the displays ─────────────────────────────────────────────────
+
+/// A laptop (primary) and a monitor to its right, as displays.
+fn laptop_and_monitor() -> [Display; 2] {
+    [
+        display(0.0, 0.0, 1512.0, 982.0, true),
+        display(1512.0, 0.0, 2560.0, 1440.0, false),
+    ]
+}
+
+fn film_on(display: Rect, front_display: Option<Rect>) -> Fullscreen {
+    Fullscreen {
+        in_front: false,
+        displays: vec![display],
+        front_display,
+    }
+}
+
+#[test]
+fn a_reminder_steps_back_on_the_display_with_the_fullscreen_app() {
+    let displays = laptop_and_monitor();
+    let film = film_on(MONITOR, Some(NOTCHED));
+    assert_eq!(layout::aside(&displays, &film), [MONITOR]);
+    // "Only minimised": the hairline there, the reminder in full where the user works.
+    let plan = Plan::new(&displays, &film, FullscreenReminders::Minimal);
+    assert_eq!(plan.form(NOTCHED), Form::AsSent);
+    assert_eq!(plan.form(MONITOR), Form::Minimal);
+    assert_eq!(
+        (plan.aside_form(), plan.aside_count()),
+        (Some(Form::Minimal), 1)
+    );
+    // "Never": nothing there.
+    let plan = Plan::new(&displays, &film, FullscreenReminders::Never);
+    assert_eq!(plan.form(NOTCHED), Form::AsSent);
+    assert_eq!(plan.form(MONITOR), Form::Hidden);
+    // "Always": a break covers the film as it covers anything else.
+    let plan = Plan::new(&displays, &film, FullscreenReminders::Always);
+    assert_eq!(plan, Plan::default());
+    assert_eq!(plan.form(MONITOR), Form::AsSent);
+    assert_eq!((plan.aside_form(), plan.aside_count()), (None, 0));
+}
+
+#[test]
+fn a_reminder_is_always_drawn_somewhere_and_as_the_scheduler_says_in_front() {
+    let displays = laptop_and_monitor();
+    for policy in [
+        FullscreenReminders::Never,
+        FullscreenReminders::Minimal,
+        FullscreenReminders::Always,
+    ] {
+        // The fullscreen app is the one in front: the scheduler has decided for every display
+        // (held, minimal, or after two hours of holding minimal all the same).
+        let in_front = Fullscreen {
+            in_front: true,
+            displays: vec![MONITOR],
+            front_display: Some(MONITOR),
+        };
+        assert_eq!(Plan::new(&displays, &in_front, policy), Plan::default());
+        // Every display has one and none is in front: no display would be left.
+        let everywhere = Fullscreen {
+            in_front: false,
+            displays: vec![NOTCHED, MONITOR],
+            front_display: None,
+        };
+        assert!(layout::aside(&displays, &everywhere).is_empty());
+        assert_eq!(Plan::new(&displays, &everywhere, policy), Plan::default());
+        // No fullscreen app at all, one display, no display.
+        assert_eq!(
+            Plan::new(&displays, &Fullscreen::default(), policy),
+            Plan::default()
+        );
+        let one = [displays[0]];
+        assert_eq!(
+            Plan::new(&one, &film_on(NOTCHED, None), policy),
+            Plan::default()
+        );
+        assert_eq!(
+            Plan::new(&[], &film_on(NOTCHED, None), policy),
+            Plan::default()
+        );
+    }
+    // The display the user works on is never the one that steps back, whatever is said to
+    // cover it.
+    let odd = film_on(NOTCHED, Some(NOTCHED));
+    assert!(layout::aside(&displays, &odd).is_empty());
+}
+
+#[test]
+fn the_pill_the_keyboard_and_the_chime_go_to_a_display_that_shows_the_reminder() {
+    let displays = laptop_and_monitor();
+    let surfaces = layout::surfaces(&displays);
+    // The film on the monitor: the primary display leads, as ever.
+    let plan = Plan::new(
+        &displays,
+        &film_on(MONITOR, Some(NOTCHED)),
+        FullscreenReminders::Minimal,
+    );
+    assert!(plan.info(surfaces[0]).lead && !plan.info(surfaces[1]).lead);
+    assert_eq!(plan.lead(&displays), Some(&displays[0]));
+    // The film on the primary display: the monitor leads, and is still not the primary.
+    let plan = Plan::new(
+        &displays,
+        &film_on(NOTCHED, Some(MONITOR)),
+        FullscreenReminders::Minimal,
+    );
+    let (laptop, monitor) = (plan.info(surfaces[0]), plan.info(surfaces[1]));
+    assert!(!laptop.lead && laptop.primary);
+    assert!(monitor.lead && !monitor.primary);
+    assert_eq!(plan.lead(&displays), Some(&displays[1]));
+    // Three displays, the film on the primary: the display the user works on leads, not just
+    // the first that is free.
+    let three = [
+        displays[0],
+        displays[1],
+        display(4072.0, 0.0, 1920.0, 1080.0, false),
+    ];
+    let plan = Plan::new(
+        &three,
+        &film_on(NOTCHED, Some(three[2].rect)),
+        FullscreenReminders::Never,
+    );
+    assert_eq!(plan.lead(&three), Some(&three[2]));
+    let plan = Plan::new(&three, &film_on(NOTCHED, None), FullscreenReminders::Never);
+    assert_eq!(plan.lead(&three), Some(&three[1]));
+    // No plan: the primary. A display unplugged since the plan was made: the primary as well.
+    assert_eq!(Plan::default().lead(&displays), Some(&displays[0]));
+    assert!(Plan::default().info(surfaces[0]).lead);
+    assert_eq!(plan.lead(&displays[..1]), Some(&displays[0]));
+}
+
+#[test]
+fn a_window_is_told_what_its_display_shows() {
+    let nudge = Event::BlinkNudge {
+        started_at: 5,
+        duration_ms: 3000,
+        minimal: false,
+    };
+    let warning = Event::WarningStarted {
+        kind: BreakKind::Short,
+        started_at: 5,
+        ends_at: 10,
+    };
+    let rest = Event::BreakStarted {
+        kind: BreakKind::Long,
+        started_at: 10,
+        ends_at: 70,
+        strict: true,
+        minimal: false,
+    };
+    let ends = [
+        Event::WarningEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Started,
+        },
+        Event::BreakEnded {
+            kind: BreakKind::Long,
+            outcome: Outcome::Completed,
+        },
+        Event::Paused { until: None },
+        Event::Resumed,
+    ];
+    for event in [&nudge, &warning, &rest].into_iter().chain(&ends) {
+        assert_eq!(event.on(Form::AsSent).as_ref(), Some(event));
+    }
+    // The hairline: no warning, and the nudge and the break in their minimal form.
+    assert_eq!(
+        nudge.on(Form::Minimal),
+        Some(Event::BlinkNudge {
+            started_at: 5,
+            duration_ms: 3000,
+            minimal: true,
+        })
+    );
+    assert_eq!(warning.on(Form::Minimal), None);
+    assert_eq!(
+        rest.on(Form::Minimal),
+        Some(Event::BreakStarted {
+            kind: BreakKind::Long,
+            started_at: 10,
+            ends_at: 70,
+            strict: true,
+            minimal: true,
+        })
+    );
+    // Nothing starts on a display that shows nothing.
+    for event in [&nudge, &warning, &rest] {
+        assert_eq!(event.on(Form::Hidden), None);
+    }
+    // What ends a reminder, and a pause, reaches every window.
+    for event in &ends {
+        assert_eq!(event.on(Form::Minimal).as_ref(), Some(event));
+        assert_eq!(event.on(Form::Hidden).as_ref(), Some(event));
+    }
+
+    // A window that loads late asks what is running, and gets the same answer.
+    let running = |phase| CurrentPhase {
+        phase,
+        kind: BreakKind::Short,
+        started_at: 10,
+        ends_at: 30,
+        strict: false,
+        minimal: false,
+    };
+    for phase in [PhaseKind::Warning, PhaseKind::Break] {
+        assert_eq!(running(phase).on(Form::AsSent), Some(running(phase)));
+        assert_eq!(running(phase).on(Form::Hidden), None);
+    }
+    assert_eq!(running(PhaseKind::Warning).on(Form::Minimal), None);
+    assert_eq!(
+        running(PhaseKind::Break).on(Form::Minimal),
+        Some(CurrentPhase {
+            minimal: true,
+            ..running(PhaseKind::Break)
+        })
+    );
 }

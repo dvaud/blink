@@ -21,7 +21,7 @@ pub use hours::{HoursStart, LocalMillis, Weekday, WorkHours};
 pub use ipc::{
     AppError, ErrorCode, Overview, TourCue, TourEffect, TourEffectPayload, UpdateStatus,
 };
-pub use layout::{Display, Rect, SurfaceInfo};
+pub use layout::{Display, Form, Fullscreen, Plan, Rect, SurfaceInfo};
 pub use scheduler::{
     Activity, BreakKind, CommandError, CurrentPhase, Event, Hold, IN_USE_AFTER_INPUT_MS,
     MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, Scheduler, Signals, Snapshot,

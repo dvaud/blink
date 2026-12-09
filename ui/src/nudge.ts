@@ -3,11 +3,14 @@
 //
 // It draws three things. The blink nudge: light on the screen edges while the lid dips like a
 // blink. The light of the pre-break warning, under the pill (which has its own small window,
-// toast.ts): light leaking from behind the pill on the primary monitor, and the screen edges
+// toast.ts): light leaking from behind the pill on the monitor that has it, and the screen edges
 // lighting up on every monitor before the break. When the break starts, its window opens on top
 // of this one and this light fades out under the closing lid. And the minimal reminders, breaks
 // included: a hairline on the screen edges, which covers nothing and takes no click, so they need
 // no window of their own.
+//
+// What it is told is meant for its monitor: on one with a fullscreen app, while the user works on
+// another, the app sends it a break or a nudge as `minimal` and no warning, or nothing at all.
 //
 // The window lives as long as the app, and the minimal reminders have nothing else to draw them.
 // So the page tells the app when it has loaded and answers its pings (`surfaceAlive`): the app
@@ -188,8 +191,8 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
     );
     if (frame.done) warning = null;
     else {
-      // Only the primary monitor has the pill.
-      if (!info?.primary) frame.u.leak = 0;
+      // Only one monitor has the pill.
+      if (!info?.lead) frame.u.leak = 0;
       light = { frame, since: warning.startedAt };
     }
   }
@@ -382,6 +385,14 @@ function startWarning(next: Omit<Warning, "ended">) {
   if (warning?.startedAt === next.startedAt) return;
   cancelTour();
   warning = { ...next, ended: null };
+  // Which monitor has the pill is decided for each warning: the primary one, unless a fullscreen
+  // app keeps the warning off it.
+  void api
+    .surfaceInfo()
+    .then((fresh) => {
+      if (fresh) info = fresh;
+    })
+    .catch(() => {});
   // A nudge that is playing goes on in the warning's colours.
   if (running) prepare();
   void play();

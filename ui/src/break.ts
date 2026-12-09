@@ -2,8 +2,10 @@
 // the break. The lid closes into a night sky, a countdown runs over a line of light, and at the
 // end the lid lifts. Both breaks show the same column, and it holds only what the break is, how
 // long is left and the way out of it: no tips, no instructions. The long break's light adds a ring.
-// A break that ran its full length ends with a chime (if the setting is on), played by the
-// primary monitor's window only.
+// A break that ran its full length ends with a chime (if the setting is on), played by one
+// window only: the one on the monitor that leads (the primary one, unless a fullscreen app keeps
+// the break off it). A monitor with a fullscreen app the user is not in gets no break screen:
+// its window is told the break is `minimal`, and stays away like for any minimal break.
 // The buttons carry an explicit tabindex: macOS's WebKit leaves buttons out of the Tab order
 // unless "Keyboard navigation" is on in System Settings, and a break screen takes the keyboard.
 
@@ -69,7 +71,7 @@ async function start(next: ActiveBreak) {
   applyDesign(ROLES[next.kind]);
   const webgl = layer.prepare(ROLES[next.kind]);
   document.body.classList.toggle("no-webgl", !webgl);
-  if (info.primary) {
+  if (info.lead) {
     void api.getSettings().then((settings) => {
       if (my !== token) return;
       chimeAtEnd = settings.breakEndSound;
@@ -120,9 +122,9 @@ async function start(next: ActiveBreak) {
   };
 
   draw(Date.now());
-  // Only the primary display's screen takes the keyboard: with several, they would take it from
-  // one another, and Tab and VoiceOver would land on whichever came last.
-  await api.showSurface(info.primary);
+  // Only one display's screen takes the keyboard: with several, they would take it from one
+  // another, and Tab and VoiceOver would land on whichever came last.
+  await api.showSurface(info.lead);
   try {
     await animate(draw);
   } catch (err) {

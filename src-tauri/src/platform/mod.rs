@@ -17,8 +17,10 @@ mod other;
 #[cfg(not(any(windows, target_os = "macos")))]
 use other as imp;
 
-use blink_core::{DesktopApp, Signals, open_excluded};
+use blink_core::{DesktopApp, Fullscreen, Signals, open_excluded};
 
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use imp::split_for_test;
 pub use imp::{prepare_overlay, set_above_overlays, set_seamless_title_bar, show_without_focus};
 #[cfg(target_os = "macos")]
 pub use imp::{remember_front_app, return_to_front_app};
@@ -28,7 +30,7 @@ pub use imp::{remember_front_app, return_to_front_app};
 #[derive(Default)]
 pub struct Sampler {
     tick: u32,
-    fullscreen: bool,
+    fullscreen: Fullscreen,
     in_call: bool,
     /// The ids of the apps that were open at the last probe. `None` while no app is excluded:
     /// then nobody asks which apps are open.
@@ -42,6 +44,9 @@ pub struct Sample {
     pub signals: Signals,
     /// The name of the excluded app that is open (the first in the user's list).
     pub excluded_app: Option<String>,
+    /// Where the fullscreen apps are: `in_front` is `signals.fullscreen`, the rest decides how
+    /// a reminder is drawn on each display.
+    pub fullscreen: Fullscreen,
 }
 
 impl Sampler {
@@ -49,7 +54,7 @@ impl Sampler {
     pub fn sample(&mut self, excluded: &[DesktopApp]) -> Sample {
         let slow = self.tick.is_multiple_of(SLOW_PROBE_EVERY);
         if slow {
-            self.fullscreen = imp::fullscreen_app_in_front();
+            self.fullscreen = imp::fullscreen();
             self.in_call = imp::microphone_in_use();
         }
         if excluded.is_empty() {
@@ -68,7 +73,7 @@ impl Sampler {
         Sample {
             signals: Signals {
                 idle_ms: imp::idle_ms(),
-                fullscreen: self.fullscreen,
+                fullscreen: self.fullscreen.in_front,
                 in_call: self.in_call,
                 excluded_app: excluded_app.is_some(),
                 // The welcome tour is the settings window's word, not the OS's: the ticker adds
@@ -76,6 +81,7 @@ impl Sampler {
                 tour: false,
             },
             excluded_app,
+            fullscreen: self.fullscreen.clone(),
         }
     }
 }

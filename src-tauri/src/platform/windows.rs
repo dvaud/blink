@@ -1,12 +1,13 @@
-//! Windows: Win32 idle time, the shell's "quiet hours" state for fullscreen apps, the privacy
-//! registry with the audio engine's sessions for microphone use, and the desktop's windows for
-//! the apps that are open.
+//! Windows: Win32 idle time, the shell's "quiet hours" state and the app windows' rectangles for
+//! fullscreen apps, the privacy registry with the audio engine's sessions for microphone use, and
+//! the desktop's windows for the apps that are open.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
-use blink_core::DesktopApp;
+use blink_core::layout::{self, FrontWindow, Rect};
+use blink_core::{DesktopApp, Fullscreen};
 use tauri::WebviewWindow;
 use windows::Win32::{
     Media::Audio::{
@@ -16,8 +17,9 @@ use windows::Win32::{
     System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM},
+    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT},
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+    Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
     Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
     System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -33,10 +35,11 @@ use windows_sys::Win32::{
         SHQueryUserNotificationState,
     },
     UI::WindowsAndMessaging::{
-        EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow,
-        GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, HWND_TOPMOST,
-        IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
-        WS_EX_TOOLWINDOW,
+        EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow,
+        GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+        GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WS_CAPTION,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     },
 };
 use windows_sys::core::BOOL;
@@ -63,22 +66,151 @@ fn blink_in_front() -> bool {
     pid == std::process::id()
 }
 
-/// True while a fullscreen app, a Direct3D game or presentation mode is active: the same signal
-/// Windows uses to hold back its own notifications. Blink in front is never "a fullscreen app":
-/// its own break screen covers the display and has the focus.
-pub fn fullscreen_app_in_front() -> bool {
-    if blink_in_front() {
-        return false;
-    }
+/// Where the fullscreen apps are. Whether the user is in one is the shell's word, the signal
+/// Windows holds back its own notifications by: a fullscreen app, a Direct3D game or
+/// presentation mode. It says nothing about which monitor, so the app windows are measured as
+/// well (`layout::fullscreen_on_top`, with tests): the monitors whose window in front covers
+/// them, and whether the shell's word is about a monitor the user is not working on. Blink in
+/// front is never "a fullscreen app": its own break screen covers the display and has the focus.
+pub fn fullscreen() -> Fullscreen {
+    let own = blink_in_front();
     let mut state = 0;
     // SAFETY: `state` is a valid out pointer.
     if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {
-        return false;
+        state = 0;
     }
-    matches!(
-        state,
-        QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
-    )
+    let shell_says = !own && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN);
+    // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone; the
+    // shell's desktop is no app's window.
+    let front = unsafe {
+        let front = GetForegroundWindow();
+        (!front.is_null() && front != GetShellWindow())
+            .then(|| window_rect(front))
+            .flatten()
+            .map(|rect| FrontWindow {
+                rect,
+                // A fullscreen window may be "maximised" too, but then it has no title bar.
+                maximised: IsZoomed(front) != 0
+                    && (GetWindowLongW(front, GWL_STYLE) as u32) & WS_CAPTION == WS_CAPTION,
+            })
+    };
+    let seen = layout::fullscreen_on_top(&monitors(), &app_window_rects(), front, shell_says);
+    log_fullscreen(shell_says, &seen);
+    Fullscreen {
+        // Presentation mode is the user's own word that they are presenting, wherever the
+        // slides are.
+        in_front: seen.in_front || (!own && state == QUNS_PRESENTATION_MODE),
+        ..seen
+    }
+}
+
+/// Says in the log when Windows reports a fullscreen app that the user is not in (it is on
+/// another monitor), and when that ends: why a break came in full "over a fullscreen app" is
+/// then answered by Blink.log.
+fn log_fullscreen(shell_says: bool, seen: &Fullscreen) {
+    static SAID: Mutex<bool> = Mutex::new(false);
+    let elsewhere = shell_says && !seen.in_front;
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if *said != elsewhere {
+        *said = elsewhere;
+        if elsewhere {
+            log::info!(
+                "fullscreen: Windows reports a fullscreen app, but the window in front leaves \
+                 its monitor open and another monitor is covered; not counted as in front"
+            );
+        }
+    }
+}
+
+/// A window's rectangle in physical pixels of the desktop, if it has one.
+fn window_rect(window: HWND) -> Option<Rect> {
+    let mut r = RECT::default();
+    // SAFETY: `r` is a valid RECT; the call fails harmlessly if the window is gone.
+    if unsafe { GetWindowRect(window, &mut r) } == 0 {
+        return None;
+    }
+    let rect = rect_of(&r);
+    (rect.width > 0.0 && rect.height > 0.0).then_some(rect)
+}
+
+fn rect_of(r: &RECT) -> Rect {
+    Rect {
+        x: f64::from(r.left),
+        y: f64::from(r.top),
+        width: f64::from(r.right - r.left),
+        height: f64::from(r.bottom - r.top),
+    }
+}
+
+/// `EnumDisplayMonitors` callback: collects every monitor's rectangle.
+///
+/// # Safety
+/// `found` must be the `*mut Vec<Rect>` the enumeration was started with.
+unsafe extern "system" fn collect_monitor(
+    _monitor: HMONITOR,
+    _dc: HDC,
+    rect: *mut RECT,
+    found: LPARAM,
+) -> BOOL {
+    // SAFETY: the caller's; Windows passes the monitor's rectangle, and the vector outlives the
+    // enumeration, which runs on this thread.
+    unsafe {
+        if let Some(rect) = rect.as_ref() {
+            (*(found as *mut Vec<Rect>)).push(rect_of(rect));
+        }
+    }
+    1 // go on
+}
+
+/// Every monitor of the desktop, in physical pixels.
+fn monitors() -> Vec<Rect> {
+    let mut found: Vec<Rect> = Vec::new();
+    // SAFETY: `collect_monitor` gets the vector it expects, which lives until the call returns.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect_monitor),
+            &mut found as *mut Vec<Rect> as LPARAM,
+        );
+    }
+    found
+}
+
+/// The rectangles of the app windows on view, front to back: windows as Alt+Tab lists them
+/// (`app_window`), without minimised ones, ones kept from view, Blink's own, the shell's
+/// desktop, and windows no app is "in": click-through overlays (a game overlay, a screen dimmer)
+/// and ones that never take the focus.
+fn app_window_rects() -> Vec<Rect> {
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: `collect_window` gets the vector it expects, which lives until the call returns;
+    // the other calls are plain calls on window handles that fail harmlessly if a window is gone.
+    unsafe {
+        if EnumWindows(
+            Some(collect_window),
+            &mut windows as *mut Vec<HWND> as LPARAM,
+        ) == 0
+        {
+            return Vec::new();
+        }
+        let own_pid = std::process::id();
+        let shell = GetShellWindow();
+        windows
+            .into_iter()
+            .filter(|&window| {
+                let overlay = (GetWindowLongW(window, GWL_EXSTYLE) as u32)
+                    & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+                    != 0;
+                app_window(window)
+                    && !overlay
+                    && window != shell
+                    && IsIconic(window) == 0
+                    && !cloaked(window)
+                    && window_pid(window) != own_pid
+            })
+            .filter_map(window_rect)
+            .collect()
+    }
 }
 
 /// Whether an app is recording from a microphone right now.

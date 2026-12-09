@@ -102,12 +102,19 @@ for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
   the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`).
 - `scripts/linux-smoke.sh first-run` launches twice from no settings file: the first launch must write it and
   open the settings window, the second neither (`target/linux-smoke-first-run/`).
+- `scripts/linux-smoke.sh displays` plays the full session on two displays with a fullscreen app on the second:
+  the nudge, the warning and the break must play in full on the first, and the nudge and the break as their
+  line on the second (`target/linux-smoke-displays/`). Both are stand-ins, since a virtual display has one
+  output and nothing is detected on Linux: the screen is twice as wide and counts as two displays
+  (`BLINK_TEST_DISPLAYS`), and the second is said to have a fullscreen app (`BLINK_TEST_FULLSCREEN`; see
+  `platform/other.rs`). What it runs for real is everything after detection: the plan, what each window is
+  told, where the pill and the break screen open.
 
 The windows, pages, commands and events are the same code as on Windows and macOS, so it is a quick end-to-end
 check after changing the shell or the pages. The first run builds the image and the app (a few minutes); later
 runs take about two.
 
-CI runs all four sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each
+CI runs all five sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each
 one's screenshots, `Blink.log`, stdout and console output as an artifact, also when it fails.
 
 ### Settings window preview & accessibility audit
@@ -162,11 +169,11 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    now) climbs, and after 2 min the state becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
    "Microphone in use" (under Advanced) turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
-7. **Fullscreen**: play a video fullscreen. "Fullscreen app" (under Advanced) turns yes, and the status card says that
-   reminders are minimised. Leave fullscreen: it turns no within 2 s. It must stay no for a window that is
-   merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
-   a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
-   Space), also on a MacBook with a notch, and a video player's own fullscreen.
+7. **Fullscreen**: play a video fullscreen. "Fullscreen app" (under Advanced) says "in front", and the status card
+   says that reminders are minimised. Leave fullscreen: it says "no" within 2 s. It must stay "no" for a window
+   that is merely maximised, and while a utility that dims or tints the whole screen is running. macOS: try the
+   green button (a fullscreen Space), also on a MacBook with a notch, and a video player's own fullscreen. With
+   a launcher's panel (Raycast, Alfred) open over the fullscreen app it stays "in front".
    **Excluded apps**: Settings → Smart pause → "Add an app" lists the apps that are open (not Blink; on
    macOS not the Finder). Choose one: within 2 s the state becomes "Paused while … is open", the tray's eye
    closes and its menu says the same, and "Excluded app open" (under Advanced) names it. No reminder comes
@@ -229,6 +236,19 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
     app is in front", and the held break comes when you leave fullscreen. With *Always*: the warning and
     the break screen come over the video.
+    **Two displays** (the same settings): play a video fullscreen on one display and click a window on the
+    other. "Fullscreen app" says "other display" and the status card "A fullscreen app is on another display:
+    reminders are minimised there". The nudge plays in full on the display you work on and as its line on the
+    video's; the warning pill and the break screen come on the display you work on only (also when the video
+    is on the primary display), the break's line runs round the video, and the video is never covered or
+    stopped. The same when the window you work in belongs to the video's app (a browser's film on one
+    display, another window of that browser on the other). Click the video: within 2 s it says "in front",
+    and the next reminder is minimised on both displays. With *Never*: nothing shows on the video's display
+    while you work on the other one (and the tray does not say "Holding reminders"); with *Always*: break
+    screens on both. With the settings window in front, a fullscreen video on the other display counts the
+    same way ("other display"). Blink.log says `fullscreen: an app is fullscreen on a display the user is not
+    working on` and, for each reminder, `a fullscreen app is on another display (1): this reminder is
+    minimised there`.
 20. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
     `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
     on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
@@ -252,8 +272,9 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 When a reminder didn't come, the log says why. At the start it has the settings that decide it
 (`reminders: style …, over fullscreen apps …`, and `work hours: Mon Tue Wed Thu Fri 09:00-18:00` or `off`, also
 logged when they change). Every change of state is a line (`state: active`, `state: away, timers stopped`,
-`state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line, and the light
-overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a warning when
+`state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line (followed by
+`a fullscreen app is on another display (1): this reminder is minimised there` when it steps back on a
+display), and the light overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a warning when
 it was probably not on screen. Leaving the work hours is a state line too (`state: outside your hours, reminders
 back Mon 09:00`), and so is their start (`your work hours have begun`). An overlay that stops answering is
 replaced (`a light overlay is not responding; building new ones`), and a panic is logged without ending the
@@ -262,11 +283,28 @@ timers.
 ### Known platform notes
 
 - Games running in exclusive fullscreen on Windows may not display click-through overlays over them.
-- macOS fullscreen detection reads the window list: the app in front is fullscreen when one of its windows
-  covers a display, or covers all of it below the notch in a Space with no other app's windows and no desktop
-  behind it. Two apps side by side in one fullscreen Space are not treated as fullscreen. On a Mac with a
-  notch whose desktop icons are disabled altogether (`CreateDesktop = false`), a single maximised window alone
-  on a desktop may look like a fullscreen Space and get minimised reminders.
+- Fullscreen apps count in two ways. The window you work in being fullscreen decides what kind of reminder
+  comes (held, minimised or as usual) on every display. A fullscreen app on a display you are *not* working on
+  only changes how a reminder is drawn there: its line of light, or nothing with *Never*; the pill, the break
+  screen that takes the keyboard and the chime then go to a display that shows the reminder in full. A mistake
+  in the second reading costs a line in place of a break screen on one display and never holds a reminder back;
+  the display you work on is never the one that steps back.
+- macOS fullscreen detection reads the window list, front to back: a display has a fullscreen app when the
+  app whose window is in front there has a window that covers the display, or covers all of it below the notch
+  in a Space with no other app's windows and no desktop behind it. You are "in" it when it is the app in front
+  and its frontmost window is on that display. Two apps side by side in one fullscreen Space are not treated as
+  fullscreen. On a Mac with a notch whose desktop icons are disabled altogether (`CreateDesktop = false`), a
+  single maximised window alone on a desktop may look like a fullscreen Space and get minimised reminders. A
+  window of an app that is not in front must be opaque to count: a dimming utility's veil over the other
+  display does not.
+- Windows: whether you are in a fullscreen app is what Windows itself reports (the state it holds its own
+  notifications by), which says nothing about the monitor. So the app windows are measured too: a monitor has a
+  fullscreen app when the app window in front on it covers it exactly (a maximised window overhangs it by its
+  frame). When Windows reports a fullscreen app while the window in front leaves its monitor open (it does not
+  reach every edge, or is merely maximised) and another monitor is covered, you are not counted as in it
+  (Blink.log says so). A borderless window that
+  covers a monitor without being fullscreen (some terminals and editors) looks like a fullscreen app on a
+  monitor you are not working on, and gets the line there.
 - Windows microphone detection checks both the OS app list and whether the audio engine has an active
   recording stream (avoiding stale entries from crashed apps). An app that genuinely keeps the microphone open
   all day (a noise filter, a voice chat left connected, a streaming tool) still counts as a call.

@@ -15,6 +15,10 @@ pub struct Overview {
     pub status: Status,
     /// The latest detection readings, to make smart pause easy to test.
     pub signals: Signals,
+    /// A fullscreen app shows on a display other than the one the user works on
+    /// ([`crate::layout::aside`]): reminders step back there (they are minimised, or don't show,
+    /// as "Remind on fullscreen" says) and play as usual on the other displays.
+    pub fullscreen_elsewhere: bool,
     /// The name of the excluded app that is open (the first, if several are); `None` while none
     /// is. Blink is paused for as long as one is (`State::Excluded`).
     pub excluded_app: Option<String>,

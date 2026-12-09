@@ -1,5 +1,5 @@
-// Pre-break warning: a pill at the top of the primary monitor, counting down to the break, in a
-// window just big enough for it. The light behind it is drawn by the overlay under it (nudge.ts).
+// Pre-break warning: a pill at the top of one monitor (the primary one, unless a fullscreen app
+// keeps the warning off it), counting down to the break, in a window just big enough for it. The light behind it is drawn by the overlay under it (nudge.ts).
 
 import "./lib/log";
 import "./styles/overlay.css";

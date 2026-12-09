@@ -108,6 +108,7 @@ function overview(patch = {}) {
       ...patch.status,
     },
     signals: { idleMs: 2_000, fullscreen: false, inCall: false, excludedApp: false, ...patch.signals },
+    fullscreenElsewhere: patch.fullscreenElsewhere ?? false,
     excludedApp: patch.excludedApp ?? null,
     history: history(patch.busy ?? true),
     // The oldest day of the made-up weeks; nothing before the first run.
@@ -159,6 +160,24 @@ async function followNote(page) {
   await page.waitForTimeout(150);
   const group = page.getByRole("group", { name: "Remind on fullscreen" });
   return (await group.count()) === 1 ? [] : ["the note's link didn't open the page with “Remind on fullscreen”"];
+}
+
+/**
+ * A fullscreen app on a display the user is not working on: reminders come as usual, the status
+ * says how they are drawn on that display, and the detection names it.
+ */
+function elsewhere(says) {
+  return async (page) => {
+    const failures = [];
+    const note = await page.locator(".status .note").textContent();
+    if (!note?.includes(says)) failures.push(`the status card says ${JSON.stringify(note)}, not “${says}”`);
+    failures.push(...(await followNote(page)));
+    await page.locator('.sidebar [data-page="advanced"]').click();
+    await page.waitForTimeout(150);
+    const reading = await page.locator(".signals").textContent();
+    if (!reading?.includes("other display")) failures.push(`the detection doesn't name the other display: ${JSON.stringify(reading)}`);
+    return failures;
+  };
 }
 
 /** The apps the made-up desktop has open (`open_apps`), as on a Mac. */
@@ -1185,6 +1204,9 @@ const states = [
   ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready")],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
+  ["fullscreen-elsewhere", overview({ fullscreenElsewhere: true }), settings, undefined, elsewhere("reminders are minimised there")],
+  ["fullscreen-elsewhere-never", overview({ fullscreenElsewhere: true }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, elsewhere("reminders don’t show there")],
+  ["fullscreen-elsewhere-narrow", overview({ fullscreenElsewhere: true }), settings, NARROW, elsewhere("reminders are minimised there")],
   // Excluded apps: none by default (the pages above), then one added, and Blink paused by one.
   ["excluded-apps-add", overview(), settings, undefined, on("smartPause", excludeApp)],
   ["excluded-apps", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "us.zoom.xos", name: "zoom.us" }] }, undefined, on("smartPause")],

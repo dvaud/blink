@@ -12,13 +12,19 @@
 //! Every overlay learns about its monitor through `surface_info`. The geometry itself is computed
 //! in `blink_core::layout`.
 //!
+//! A reminder is not the same on every monitor: on one with a fullscreen app, while the user
+//! works on another, it is only its line of light, or nothing (`plan_reminder`). The windows
+//! are not asked to work that out: each is told what its monitor shows (`engine::emit`,
+//! `current_phase`), and which monitor has the pill, the keyboard and the chime
+//! (`SurfaceInfo::lead`).
+//!
 //! The nudge overlays live for as long as the app does, hidden most of the time, and the minimal
 //! reminders are drawn by nothing else. So they are checked whenever they have something to
 //! draw (`engine::watch_overlays`): each page says when it has loaded and answers a ping
 //! (`surface_alive`), and overlays that stay silent are built again.
 
 use crate::{engine, platform, shortcuts};
-use blink_core::layout::{self, Display, Rect, SurfaceInfo};
+use blink_core::layout::{self, Display, Form, Plan, Rect, SurfaceInfo};
 use blink_core::{PhaseKind, TourCue, TourEffect, TourEffectPayload};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -32,6 +38,8 @@ use tauri::{
 #[derive(Default)]
 pub struct Surfaces {
     info: Mutex<HashMap<String, SurfaceInfo>>,
+    /// How the reminder that started last is laid out over the displays (`plan_reminder`).
+    plan: Mutex<Plan>,
     /// The displays the nudge overlays were built for.
     nudge_layout: Mutex<Vec<Display>>,
     generation: AtomicU32,
@@ -48,6 +56,10 @@ impl Surfaces {
 
     fn alive(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
         self.alive.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn plan(&self) -> MutexGuard<'_, Plan> {
+        self.plan.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -131,13 +143,13 @@ fn display(m: &Monitor, primary: bool) -> Display {
     }
 }
 
-fn displays(app: &AppHandle) -> Vec<Display> {
+pub fn displays(app: &AppHandle) -> Vec<Display> {
     let primary = app.primary_monitor().ok().flatten();
     let mut monitors = app.available_monitors().unwrap_or_default();
     if monitors.is_empty() {
         monitors.extend(primary.clone());
     }
-    monitors
+    let displays = monitors
         .iter()
         .map(|m| {
             let is_primary = primary
@@ -145,7 +157,53 @@ fn displays(app: &AppHandle) -> Vec<Display> {
                 .is_some_and(|p| p.position() == m.position() && p.size() == m.size());
             display(m, is_primary)
         })
-        .collect()
+        .collect();
+    // Linux only, where Blink runs to be tested: one display may stand in for several.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let displays = platform::split_for_test(displays);
+    displays
+}
+
+/// Decides how the reminder that starts now is laid out over the displays, from where the
+/// fullscreen apps were at the last sample: on a display with one, while the user works on
+/// another, the reminder is only its line, or nothing ("Remind on fullscreen"). The plan holds
+/// until the next reminder starts: the windows are told accordingly (`form`, `info`), and the
+/// warning pill opens on the display that leads.
+pub fn plan_reminder(app: &AppHandle) -> Plan {
+    let (fullscreen, policy) = {
+        let engine = engine::lock(app);
+        (
+            engine.fullscreen.clone(),
+            engine.scheduler.settings().smart_pause.fullscreen,
+        )
+    };
+    // The displays are asked for only when there is something to decide.
+    let plan = if fullscreen.in_front || fullscreen.displays.is_empty() {
+        Plan::default()
+    } else {
+        Plan::new(&displays(app), &fullscreen, policy)
+    };
+    if let Some(form) = plan.aside_form() {
+        log::info!(
+            "a fullscreen app is on another display ({}): this reminder {} there",
+            plan.aside_count(),
+            if form == Form::Hidden {
+                "is not shown"
+            } else {
+                "is minimised"
+            }
+        );
+    }
+    *app.state::<Surfaces>().plan() = plan.clone();
+    plan
+}
+
+/// How the reminder that started last is drawn on the display of the window `label`. Windows
+/// that are no overlay (settings, the pill) get every event as it is.
+pub fn form(app: &AppHandle, label: &str) -> Form {
+    let surfaces = app.state::<Surfaces>();
+    let rect = surfaces.info().get(label).map(|info| info.rect);
+    rect.map_or(Form::AsSent, |rect| surfaces.plan().form(rect))
 }
 
 /// Moves a window onto its rectangle, in desktop units.
@@ -503,15 +561,17 @@ pub fn open_toast(app: &AppHandle) {
         return;
     }
     let displays = displays(app);
-    let Some(primary) = layout::primary(&displays) else {
+    // The primary display, unless a fullscreen app keeps the warning off it.
+    let plan = app.state::<Surfaces>().plan().clone();
+    let Some(lead) = plan.lead(&displays) else {
         log::warn!("no display for the warning toast");
         return;
     };
-    let unit = layout::unit(primary);
+    let unit = layout::unit(lead);
     let (width, height) = TOAST_SIZE;
     let top = (TOAST_TOP * unit).max(TOAST_TOP_MIN);
-    let rect = layout::top_centre(primary, width, height, top);
-    let built = overlay_builder(app, TOAST, "toast.html", primary, rect)
+    let rect = layout::top_centre(lead, width, height, top);
+    let built = overlay_builder(app, TOAST, "toast.html", lead, rect)
         .focusable(false)
         .build()
         .and_then(|window| {
@@ -651,6 +711,10 @@ pub fn close_settings(app: &AppHandle) {
     }
 }
 
+/// What the overlay window `label` needs to know about its display, for the reminder that
+/// started last: which display leads is part of its plan.
 pub fn info(app: &AppHandle, label: &str) -> Option<SurfaceInfo> {
-    app.state::<Surfaces>().info().get(label).copied()
+    let surfaces = app.state::<Surfaces>();
+    let info = surfaces.info().get(label).copied()?;
+    Some(surfaces.plan().info(info))
 }

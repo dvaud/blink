@@ -5,11 +5,20 @@
 # with the pages' web processes killed after the nudge: the break must be drawn all the same.
 # "first-run" starts without a settings file instead: the first launch writes it and opens the
 # settings window (the welcome), the second launch does neither.
+# "displays" is the full session on a screen twice as wide that counts as two displays, with a
+# fullscreen app on the right one (BLINK_TEST_DISPLAYS, BLINK_TEST_FULLSCREEN: stand-ins in
+# platform/other.rs): the reminders must play in full on the left and as their line on the right.
 set -uo pipefail
 out=/out
 mode="${SMOKE_STYLE:-full}"
 style="$mode"
 [ "$mode" = recover ] && style=minimal
+[ "$mode" = displays ] && style=full
+screen=1600x1000
+if [ "$mode" = displays ]; then
+  screen=3200x1000
+  export BLINK_TEST_DISPLAYS=2 BLINK_TEST_FULLSCREEN=1600,0,1600,1000
+fi
 rm -rf "${out:?}"/* && mkdir -p "$out/home"
 
 echo "==> building blink-app (debug, frontend embedded)"
@@ -88,7 +97,7 @@ JSON
   printf '"%s":{}}}' "$(date +%F)"
 } > "$data/stats.json"
 
-Xvfb :99 -screen 0 1600x1000x24 > "$out/xvfb.log" 2>&1 &
+Xvfb :99 -screen 0 "${screen}x24" > "$out/xvfb.log" 2>&1 &
 export DISPLAY=:99
 sleep 1
 eval "$(dbus-launch --sh-syntax)"
@@ -194,6 +203,20 @@ else
   expect "the nudge is full" grep -q "event: BlinkNudge {.*minimal: false" "$log"
   expect "warning, then break" grep -q "event: WarningEnded { kind: Short, outcome: Started }" "$log"
   expect "the break is full" grep -q "event: BreakStarted { kind: Short.*minimal: false" "$log"
+fi
+if [ "$mode" = displays ]; then
+  # The left display is the one in use, the right one has the fullscreen app. A window list
+  # names every window with its size and place, shown or not; the break screen is titled when
+  # it starts, so only the one that plays is called "Eye break".
+  expect "two displays" grep -q "building nudge overlays for 2 display(s)" "$log"
+  expect "the fullscreen app on the other display is noticed" grep -q "fullscreen: an app is fullscreen on a display the user is not working on" "$log"
+  expect "every reminder steps back there" test "$(grep -c "a fullscreen app is on another display (1): this reminder is minimised there" "$log")" -ge 3
+  expect "the nudge plays in full on the display in use" grep -q "\[nudge\] nudge played" "$log"
+  expect "and as its line on the other" grep -q "\[nudge\] minimal nudge played" "$log"
+  expect "the warning pill is on the display in use" grep -Eq '"Blink": \("blink" "Blink"\) +420x76\+590\+' "$out/3-warning.windows.txt"
+  expect "the break screen plays on the display in use" grep -Eq '"Eye break": \("blink" "Blink"\) +1600x1000\+0\+0' "$out/4-break.windows.txt"
+  expect "and not on the other" not grep -Eq '"Eye break": .*\+1600\+0' "$out/4-break.windows.txt"
+  expect "where the break is its line" grep -q "minimal eye break played" "$log"
 fi
 # Linux has no idle detection (`platform/other.rs` reports input on every tick), so the break
 # that runs its length counts as worked through here; on Windows and macOS it depends on the input.

@@ -50,7 +50,7 @@
   <img src="docs/images/minimal.png" alt="Minimal eye break hairline running around the edges of a fullscreen video" width="720" />
 </p>
 
-Over fullscreen apps — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays.
+Over fullscreen apps — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays. With a fullscreen app on one display and your work on another, the break covers only the display you work on; the fullscreen app gets the hairline.
 
 A break you snooze twice in a row comes back this way too (**Minimise on second snooze**, on by default): the first return closes the screen as promised, and after a second "not now" Blink stops covering it.
 

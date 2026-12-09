@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type {
   AppError,
   BlinkEvent,
@@ -41,6 +42,7 @@ export const api = {
   getHistory: (weeksBack: number) => invoke<HistoryDay[]>("get_history", { weeksBack }),
   /** Settings window: the apps open now, by name, to choose the ones to exclude from. */
   openApps: () => invoke<DesktopApp[]>("open_apps"),
+  /** The warning or break in progress, as this window's display shows it (see {@link onBlinkEvent}). */
   currentPhase: () => invoke<CurrentPhase | null>("current_phase"),
   takeBreak: (kind: BreakKind) => invoke<void>("take_break", { kind }),
   skipBreak: () => invoke<void>("skip_break"),
@@ -57,7 +59,7 @@ export const api = {
   setTourOpen: (open: boolean) => invoke<void>("set_tour_open", { open }),
   /** macOS: the settings window without its title bar strip while the tour fills it (a no-op elsewhere). */
   setTourChrome: (seamless: boolean) => invoke<void>("set_tour_chrome", { seamless }),
-  /** Overlay windows only: where this window sits on the desktop. */
+  /** Overlay windows only: where this window sits on the desktop, and whether its display leads the reminder that started last. */
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
   /** Overlay windows only: show once the first frame is drawn. */
   showSurface: (focus: boolean) => invoke<void>("surface_show", { focus }),
@@ -77,9 +79,14 @@ export const api = {
 /**
  * Subscribes to scheduler events. Await it before asking for the current state, so that nothing
  * that happens in between is missed.
+ *
+ * It listens as this window, not for everything: the app sends each window the event as its
+ * display shows the reminder (`engine::emit` in Rust; on a display with a fullscreen app a break
+ * is `minimal`, or never starts), and a listener for everything would also get what is meant for
+ * the other windows.
  */
 export function onBlinkEvent(handler: (event: BlinkEvent) => void): Promise<UnlistenFn> {
-  return listen<BlinkEvent>(EVENT, (e) => handler(e.payload));
+  return getCurrentWebviewWindow().listen<BlinkEvent>(EVENT, (e) => handler(e.payload));
 }
 
 /**

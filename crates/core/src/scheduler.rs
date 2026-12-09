@@ -54,6 +54,7 @@
 //! that may be left open, so its hold ends after [`MAX_HOLD_MS`] like the others.
 
 use crate::hours::{HoursStart, LocalMillis};
+use crate::layout::Form;
 use crate::settings::{FullscreenReminders, ReminderSettings, ReminderStyle, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -107,7 +108,9 @@ pub enum BreakKind {
 pub struct Signals {
     /// Time since the last keyboard or mouse input.
     pub idle_ms: Millis,
-    /// A fullscreen app is in front.
+    /// The window the user is working in is fullscreen ([`crate::layout::Fullscreen::in_front`]).
+    /// A fullscreen app on a display the user is not working on is no signal: it only changes
+    /// how a reminder is drawn there ([`crate::layout::Plan`]).
     pub fullscreen: bool,
     /// The microphone is in use (a call or meeting).
     pub in_call: bool,
@@ -178,6 +181,52 @@ pub enum Event {
     Resumed,
 }
 
+impl Event {
+    /// This event as a window on a display gets it, where the reminder takes `form`
+    /// ([`crate::layout::Plan`]); `None`: the window is not told. Only what starts a reminder
+    /// differs between displays. A minimal reminder has no warning, and what ends a reminder
+    /// goes to every window: one that shows nothing has nothing to end.
+    pub fn on(&self, form: Form) -> Option<Event> {
+        let starts = matches!(
+            self,
+            Event::BlinkNudge { .. } | Event::WarningStarted { .. } | Event::BreakStarted { .. }
+        );
+        match (form, self) {
+            (Form::Hidden, _) if starts => None,
+            (Form::Minimal, Event::WarningStarted { .. }) => None,
+            (
+                Form::Minimal,
+                &Event::BlinkNudge {
+                    started_at,
+                    duration_ms,
+                    ..
+                },
+            ) => Some(Event::BlinkNudge {
+                started_at,
+                duration_ms,
+                minimal: true,
+            }),
+            (
+                Form::Minimal,
+                &Event::BreakStarted {
+                    kind,
+                    started_at,
+                    ends_at,
+                    strict,
+                    ..
+                },
+            ) => Some(Event::BreakStarted {
+                kind,
+                started_at,
+                ends_at,
+                strict,
+                minimal: true,
+            }),
+            _ => Some(self.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Activity {
@@ -240,6 +289,21 @@ pub struct CurrentPhase {
     pub strict: bool,
     /// A break shown in its minimal form. Always false for a warning.
     pub minimal: bool,
+}
+
+impl CurrentPhase {
+    /// The warning or break in progress as a window on a display gets it, where the reminder
+    /// takes `form` ([`Event::on`]): a window that loads late asks for it.
+    pub fn on(self, form: Form) -> Option<CurrentPhase> {
+        match (form, self.phase) {
+            (Form::AsSent, _) => Some(self),
+            (Form::Minimal, PhaseKind::Break) => Some(CurrentPhase {
+                minimal: true,
+                ..self
+            }),
+            (Form::Minimal, PhaseKind::Warning) | (Form::Hidden, _) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

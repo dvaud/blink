@@ -111,6 +111,7 @@ pub fn get_overview(app: AppHandle) -> Overview {
     Overview {
         status: engine.scheduler.status(),
         signals: engine.signals,
+        fullscreen_elsewhere: engine.fullscreen_elsewhere,
         excluded_app: engine.excluded_app.clone(),
         history: engine.stats.history(engine::recent_days(HISTORY_DAYS, 0)),
         first_day: engine.stats.first_day().map(String::from),
@@ -138,9 +139,12 @@ pub async fn open_apps() -> Vec<DesktopApp> {
     platform::open_apps()
 }
 
+/// The warning or break in progress, as the calling window's display shows it: a window that
+/// loads late gets the answer the event would have given it (`engine::emit`).
 #[tauri::command]
-pub fn current_phase(app: AppHandle) -> Option<CurrentPhase> {
-    engine::lock(&app).scheduler.current()
+pub fn current_phase(app: AppHandle, window: WebviewWindow) -> Option<CurrentPhase> {
+    let current = engine::lock(&app).scheduler.current()?;
+    current.on(surfaces::form(&app, window.label()))
 }
 
 #[tauri::command]
@@ -204,7 +208,8 @@ pub fn set_tour_chrome(window: WebviewWindow, seamless: bool) {
     platform::set_seamless_title_bar(&window, seamless);
 }
 
-/// Where the calling overlay window sits on the desktop.
+/// Where the calling overlay window sits on the desktop, and whether its display leads the
+/// reminder that started last.
 #[tauri::command]
 pub fn surface_info(app: AppHandle, window: WebviewWindow) -> Option<SurfaceInfo> {
     surfaces::info(&app, window.label())

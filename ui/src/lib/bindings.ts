@@ -242,7 +242,9 @@ export type Signals = {
  */
 idleMs: number, 
 /**
- * A fullscreen app is in front.
+ * The window the user is working in is fullscreen ([`crate::layout::Fullscreen::in_front`]).
+ * A fullscreen app on a display the user is not working on is no signal: it only changes
+ * how a reminder is drawn there ([`crate::layout::Plan`]).
  */
 fullscreen: boolean, 
 /**
@@ -285,6 +287,12 @@ export type Overview = { status: Status,
  * The latest detection readings, to make smart pause easy to test.
  */
 signals: Signals, 
+/**
+ * A fullscreen app shows on a display other than the one the user works on
+ * ([`crate::layout::aside`]): reminders step back there (they are minimised, or don't show,
+ * as "Remind on fullscreen" says) and play as usual on the other displays.
+ */
+fullscreenElsewhere: boolean, 
 /**
  * The name of the excluded app that is open (the first, if several are); `None` while none
  * is. Blink is paused for as long as one is (`State::Excluded`).
@@ -346,10 +354,15 @@ export type SurfaceInfo = {
  */
 rect: Rect, 
 /**
- * The primary monitor shows what exists only once: the light behind the warning pill, and
- * the chime at the end of a break.
+ * The primary monitor: the welcome tour's effect plays there.
  */
-primary: boolean, };
+primary: boolean, 
+/**
+ * This monitor shows what a reminder has only once: the light behind the warning pill, the
+ * break screen that takes the keyboard, and the chime at the end of a break. The primary
+ * monitor, unless a fullscreen app keeps the reminder off it ([`Plan`]).
+ */
+lead: boolean, };
 
 export type Rect = { x: number, y: number, width: number, height: number, };
 

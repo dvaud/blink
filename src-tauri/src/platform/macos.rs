@@ -2,8 +2,8 @@
 //! microphone use, the workspace's running apps, and AppKit window levels so overlays also cover
 //! fullscreen Spaces.
 
-use blink_core::DesktopApp;
 use blink_core::layout::{self, Rect, ScreenWindow};
+use blink_core::{DesktopApp, Fullscreen};
 use core_foundation::{
     base::{CFType, TCFType},
     dictionary::{CFDictionary, CFDictionaryRef},
@@ -157,18 +157,16 @@ fn screen_windows() -> Vec<ScreenWindow> {
         .collect()
 }
 
-/// True while the app in front is fullscreen: in a fullscreen Space, or with a window covering a
-/// display (a film, a game, slides). What counts is decided in `blink_core::layout`, where it is
-/// tested against real window lists. Blink in front is never "a fullscreen app", and nothing is
-/// while the display sleeps.
-pub fn fullscreen_app_in_front() -> bool {
-    let own_pid = i64::from(std::process::id());
-    let Some(front) = front_app().filter(|&pid| pid > 0 && pid != own_pid) else {
-        return false;
-    };
+/// Where the fullscreen apps are: an app in a fullscreen Space, or with a window covering a
+/// display (a film, a game, slides), on each display, and whether the user is in one. What
+/// counts is decided in `blink_core::layout`, where it is tested against real window lists.
+/// Blink in front is never "a fullscreen app", and nothing is while the display sleeps.
+pub fn fullscreen() -> Fullscreen {
     if CGDisplay::main().is_asleep() {
-        return false;
+        return Fullscreen::default();
     }
+    let own_pid = i64::from(std::process::id());
+    let front = front_app().filter(|&pid| pid > 0 && pid != own_pid);
     let displays: Vec<Rect> = CGDisplay::active_displays()
         .unwrap_or_default()
         .into_iter()
@@ -182,7 +180,7 @@ pub fn fullscreen_app_in_front() -> bool {
             }
         })
         .collect();
-    layout::fullscreen_in_front(&displays, &screen_windows(), front)
+    layout::fullscreen(&displays, &screen_windows(), front)
 }
 
 const fn fourcc(code: &[u8; 4]) -> u32 {

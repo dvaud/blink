@@ -5,6 +5,7 @@
 //! Windows (consistent across mixed-DPI monitors there) and points on macOS. [`Display::scale`]
 //! converts the points a design is drawn in to desktop units.
 
+use crate::settings::FullscreenReminders;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -31,9 +32,12 @@ pub struct Display {
 pub struct SurfaceInfo {
     /// This window's monitor, in desktop units.
     pub rect: Rect,
-    /// The primary monitor shows what exists only once: the light behind the warning pill, and
-    /// the chime at the end of a break.
+    /// The primary monitor: the welcome tour's effect plays there.
     pub primary: bool,
+    /// This monitor shows what a reminder has only once: the light behind the warning pill, the
+    /// break screen that takes the keyboard, and the chime at the end of a break. The primary
+    /// monitor, unless a fullscreen app keeps the reminder off it ([`Plan`]).
+    pub lead: bool,
 }
 
 /// The primary display: the one the OS marks, or else the first.
@@ -54,6 +58,7 @@ pub fn surfaces(displays: &[Display]) -> Vec<SurfaceInfo> {
         .map(|d| SurfaceInfo {
             rect: d.rect,
             primary: std::ptr::eq(d, main),
+            lead: std::ptr::eq(d, main),
         })
         .collect()
 }
@@ -81,7 +86,134 @@ pub fn top_centre(display: &Display, width: f64, height: f64, top: f64) -> Rect 
     }
 }
 
-// ── is the app in front fullscreen? (macOS) ─────────────────────────────────────────────────────
+// ── where are the fullscreen apps? ──────────────────────────────────────────────────────────────
+
+/// Where fullscreen apps (a film, a game, slides, an app in a fullscreen Space) are, as an OS
+/// adapter found it.
+///
+/// Two things follow from it, and they are kept apart on purpose. `in_front` is the
+/// scheduler's [`crate::Signals::fullscreen`]: it decides what kind of reminder comes (held,
+/// minimal, or as usual) and counts as the user being there. `displays` only decides how a
+/// reminder is drawn on each display ([`Plan`]): a mistake there costs a hairline in place of a
+/// break screen on one display, and can never hold a reminder back.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Fullscreen {
+    /// The window the user is working in is fullscreen.
+    pub in_front: bool,
+    /// The displays a fullscreen app shows on, in desktop units. Without the display the user
+    /// works on, unless the fullscreen app there is the one in front.
+    pub displays: Vec<Rect>,
+    /// The display with the window in front, if that is known.
+    pub front_display: Option<Rect>,
+}
+
+/// The displays a fullscreen app shows on while the user works on another one: where a reminder
+/// steps back. None while the fullscreen app is the one in front (then the scheduler has decided
+/// for the whole reminder), and none when it would be every display: a reminder is always drawn
+/// somewhere.
+pub fn aside(displays: &[Display], fullscreen: &Fullscreen) -> Vec<Rect> {
+    if fullscreen.in_front {
+        return Vec::new();
+    }
+    let in_use = |d: Rect| fullscreen.front_display.is_some_and(|f| is_on(f, d));
+    let aside: Vec<Rect> = displays
+        .iter()
+        .map(|d| d.rect)
+        .filter(|&d| !in_use(d) && fullscreen.displays.iter().any(|&f| is_on(f, d)))
+        .collect();
+    if aside.len() == displays.len() {
+        return Vec::new();
+    }
+    aside
+}
+
+/// How a reminder is drawn on one display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Form {
+    /// As the scheduler sent it.
+    #[default]
+    AsSent,
+    /// In its minimal form, the hairline on the screen edges: nothing is covered.
+    Minimal,
+    /// Not at all.
+    Hidden,
+}
+
+/// How one reminder is laid out over the displays, decided when it starts from where the
+/// fullscreen apps are then. A fullscreen app is never covered unless the user chose so
+/// ([`FullscreenReminders::Always`]): on a display that has one while the user works on another,
+/// the reminder is only its hairline, or nothing where reminders never play over fullscreen
+/// apps. The default plan draws every display as the scheduler sent the reminder.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plan {
+    /// The displays the reminder steps back on ([`aside`]).
+    aside: Vec<Rect>,
+    /// The form it takes there.
+    form: Form,
+    /// The display with what a reminder has only once; `None`: the primary.
+    lead: Option<Rect>,
+}
+
+impl Plan {
+    pub fn new(displays: &[Display], fullscreen: &Fullscreen, policy: FullscreenReminders) -> Self {
+        let form = match policy {
+            FullscreenReminders::Always => return Self::default(),
+            FullscreenReminders::Minimal => Form::Minimal,
+            FullscreenReminders::Never => Form::Hidden,
+        };
+        let aside = aside(displays, fullscreen);
+        if aside.is_empty() {
+            return Self::default();
+        }
+        // The pill, the keyboard and the chime stay on the primary display if the reminder is
+        // drawn there in full; otherwise they go where the user works, or to the first display
+        // that is free.
+        let free = |d: &&Display| !aside.iter().any(|&a| is_on(a, d.rect));
+        let in_use = |d: &&Display| fullscreen.front_display.is_some_and(|f| is_on(f, d.rect));
+        let lead = primary(displays)
+            .filter(free)
+            .or_else(|| displays.iter().filter(free).find(in_use))
+            .or_else(|| displays.iter().find(free))
+            .map(|d| d.rect);
+        Self { aside, form, lead }
+    }
+
+    /// How the reminder is drawn on `display`.
+    pub fn form(&self, display: Rect) -> Form {
+        if self.aside.iter().any(|&a| is_on(a, display)) {
+            self.form
+        } else {
+            Form::AsSent
+        }
+    }
+
+    /// The form the reminder takes on the displays it steps back on; `None` when there are none.
+    pub fn aside_form(&self) -> Option<Form> {
+        (!self.aside.is_empty()).then_some(self.form)
+    }
+
+    /// On how many displays the reminder steps back.
+    pub fn aside_count(&self) -> usize {
+        self.aside.len()
+    }
+
+    /// `info` for this reminder: whether its display is the one that leads.
+    pub fn info(&self, info: SurfaceInfo) -> SurfaceInfo {
+        SurfaceInfo {
+            lead: self
+                .lead
+                .map_or(info.primary, |lead| is_on(lead, info.rect)),
+            ..info
+        }
+    }
+
+    /// The display that leads, among `displays`: the one for the warning pill.
+    pub fn lead<'a>(&self, displays: &'a [Display]) -> Option<&'a Display> {
+        self.lead
+            .and_then(|lead| displays.iter().find(|d| is_on(lead, d.rect)))
+            .or_else(|| primary(displays))
+    }
+}
 
 /// A window on screen, as macOS lists it (`CGWindowListCopyWindowInfo`), in desktop units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,12 +236,16 @@ pub const DESKTOP_ICON_LAYER: i64 = -2_147_483_603;
 /// A window fainter than this is not what the user is looking at. Utilities that dim or tint the
 /// screen keep faint windows of the size of the screen open all day.
 const VISIBLE_ALPHA: f64 = 0.5;
+/// A window of an app that is not in front covers a display only if it is as good as opaque: a
+/// film is, and a dimming utility's veil over the displays the user is not working on (which
+/// may well be strong) is not.
+const OPAQUE_ALPHA: f64 = 0.95;
 /// How much of the top of a screen a fullscreen window may leave free, in points: on a display
 /// with a camera notch, macOS keeps fullscreen windows below it (the height of the menu bar).
 const NOTCH_STRIP: f64 = 50.0;
 /// Windows smaller than this in either direction are helpers, not something to look at.
 const HELPER_SIZE: f64 = 64.0;
-/// Window and display edges count as the same within this many points.
+/// Window and display edges count as the same within this many desktop units.
 const EDGE_SLACK: f64 = 2.0;
 
 /// `window` reaches the left, right and bottom edges of `display`, and its top edge is at most
@@ -135,39 +271,159 @@ fn is_on(window: Rect, display: Rect) -> bool {
         && y < display.y + display.height
 }
 
-/// Whether the app in front (`front_app`, a process id) is fullscreen on one of `displays`:
-/// a film, a game, slides, or any app in a fullscreen Space. `windows` is everything on screen,
-/// the desktop's own windows included.
-///
-/// It is so when one of the app's ordinary, visible windows covers a display. On a display with
+/// A window a user could be looking at: an app's ordinary window, visible and not a helper.
+fn to_look_at(w: &ScreenWindow) -> bool {
+    w.layer == NORMAL_LAYER
+        && w.alpha >= VISIBLE_ALPHA
+        && w.rect.width >= HELPER_SIZE
+        && w.rect.height >= HELPER_SIZE
+}
+
+/// The app that is fullscreen on `display`, if one is: the app whose window is in front there
+/// (`windows` is front to back), when one of its windows covers the display. On a display with
 /// a notch a fullscreen window stays below the notch, and then measures exactly like a window
 /// that was merely made as large as the desktop allows; what tells them apart is the Space. A
 /// fullscreen Space holds nothing but the one app: no other app's windows, and no desktop
 /// behind it.
 ///
-/// Only the app in front counts. Other apps keep windows of the size of the screen open without
-/// being fullscreen in any sense the user would recognise (a dimming utility's veil did, and
-/// held every reminder back for as long as it ran).
-pub fn fullscreen_in_front(displays: &[Rect], windows: &[ScreenWindow], front_app: i64) -> bool {
-    displays.iter().any(|&display| {
-        let mut seen = windows.iter().filter(|w| {
-            w.layer == NORMAL_LAYER && w.alpha >= VISIBLE_ALPHA && is_on(w.rect, display)
-        });
-        let front = |w: &ScreenWindow| w.owner == front_app;
-        let helper = |w: &ScreenWindow| w.rect.width < HELPER_SIZE || w.rect.height < HELPER_SIZE;
-        if seen
-            .clone()
-            .any(|w| front(w) && fills(w.rect, display, 0.0))
-        {
-            return true;
+/// Only the app in front on the display counts. Other apps keep windows of the size of the
+/// screen open without being fullscreen in any sense the user would recognise (a dimming
+/// utility's veil did, and held every reminder back for as long as it ran); for the same reason
+/// a window of an app that is not `front_app` must be opaque to count.
+fn fullscreen_app_on(
+    display: Rect,
+    windows: &[ScreenWindow],
+    front_app: Option<i64>,
+) -> Option<i64> {
+    let mut seen = windows
+        .iter()
+        .filter(|w| to_look_at(w) && is_on(w.rect, display));
+    let app = seen.clone().next()?.owner;
+    let solid = |w: &ScreenWindow| Some(app) == front_app || w.alpha >= OPAQUE_ALPHA;
+    let covers = |strip: f64| {
+        seen.clone()
+            .any(|w| w.owner == app && solid(w) && fills(w.rect, display, strip))
+    };
+    if covers(0.0) {
+        return Some(app);
+    }
+    let below_the_notch = covers(NOTCH_STRIP);
+    let alone = seen.all(|w| w.owner == app);
+    let desktop_behind = windows
+        .iter()
+        .any(|w| w.layer == DESKTOP_ICON_LAYER && fills(w.rect, display, 0.0));
+    (below_the_notch && alone && !desktop_behind).then_some(app)
+}
+
+/// macOS: where the fullscreen apps are. `windows` is everything on screen but Blink's own
+/// windows, front to back, the desktop's own windows included; `front_app` is the process id of
+/// the app in front (`None`: Blink itself, or nobody).
+///
+/// The window the user is working in is fullscreen when the app in front is the fullscreen app
+/// on the display that holds its frontmost window. So a film on one display does not make the
+/// same browser's ordinary window on another display "fullscreen". An app in front without a
+/// window of its own (a launcher's panel) leaves the user where they were: in front of the
+/// fullscreen apps, if every display has one.
+pub fn fullscreen(
+    displays: &[Rect],
+    windows: &[ScreenWindow],
+    front_app: Option<i64>,
+) -> Fullscreen {
+    let apps: Vec<Option<i64>> = displays
+        .iter()
+        .map(|&d| fullscreen_app_on(d, windows, front_app))
+        .collect();
+    let front_window =
+        front_app.and_then(|front| windows.iter().find(|w| w.owner == front && to_look_at(w)));
+    let front_at = front_window.and_then(|w| displays.iter().position(|&d| is_on(w.rect, d)));
+    let in_front = match (front_app, front_at) {
+        (Some(front), Some(at)) => apps[at] == Some(front),
+        (Some(_), None) => {
+            front_window.is_none() && !apps.is_empty() && apps.iter().all(Option::is_some)
         }
-        let below_the_notch = seen
-            .clone()
-            .any(|w| front(w) && fills(w.rect, display, NOTCH_STRIP));
-        let alone = seen.all(|w| front(w) || helper(w));
-        let desktop_behind = windows
+        (None, _) => false,
+    };
+    Fullscreen {
+        in_front,
+        displays: displays
             .iter()
-            .any(|w| w.layer == DESKTOP_ICON_LAYER && fills(w.rect, display, 0.0));
-        below_the_notch && alone && !desktop_behind
-    })
+            .zip(&apps)
+            .enumerate()
+            .filter(|(i, (_, app))| app.is_some() && (in_front || Some(*i) != front_at))
+            .map(|(_, (&d, _))| d)
+            .collect(),
+        front_display: front_at.map(|at| displays[at]),
+    }
+}
+
+/// macOS: whether the window the user is working in is fullscreen ([`fullscreen`]).
+pub fn fullscreen_in_front(displays: &[Rect], windows: &[ScreenWindow], front_app: i64) -> bool {
+    fullscreen(displays, windows, Some(front_app)).in_front
+}
+
+/// Windows: the window in front.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrontWindow {
+    pub rect: Rect,
+    /// Maximised, with its title bar: not fullscreen, though it spans its display when the
+    /// taskbar hides itself.
+    pub maximised: bool,
+}
+
+/// `window` reaches every edge of `display`, or beyond.
+fn spans(window: Rect, display: Rect) -> bool {
+    window.x < display.x + EDGE_SLACK
+        && window.y < display.y + EDGE_SLACK
+        && window.x + window.width > display.x + display.width - EDGE_SLACK
+        && window.y + window.height > display.y + display.height - EDGE_SLACK
+}
+
+/// Windows: where the fullscreen apps are. `app_windows` are the rectangles of the windows a
+/// user would call an app's (as Alt+Tab lists them, without Blink's and without minimised ones),
+/// front to back; `front` is the window in front, if it is known; `shell_says` is whether
+/// Windows itself reports a fullscreen app (the signal it holds its own notifications by).
+///
+/// A display has a fullscreen app when the app window in front on it covers it exactly: a
+/// maximised window doesn't, it overhangs the display by its frame. The shell's word decides
+/// whether the user is in a fullscreen app, as it always has, with one exception: it is not
+/// about the user when the window in front plainly leaves its display open (it does not reach
+/// every edge, or is merely maximised) while a fullscreen app shows on another display. A
+/// window in front that spans its display without measuring like a fullscreen one (a game
+/// that is larger than the screen) is not doubted.
+pub fn fullscreen_on_top(
+    displays: &[Rect],
+    app_windows: &[Rect],
+    front: Option<FrontWindow>,
+    shell_says: bool,
+) -> Fullscreen {
+    let covered: Vec<bool> = displays
+        .iter()
+        .map(|&d| {
+            app_windows
+                .iter()
+                .find(|&&w| is_on(w, d))
+                .is_some_and(|&w| fills(w, d, 0.0))
+        })
+        .collect();
+    let front_at = front.and_then(|f| {
+        displays
+            .iter()
+            .position(|&d| is_on(f.rect, d))
+            .map(|at| (at, f))
+    });
+    let open = front_at
+        .is_some_and(|(at, f)| !covered[at] && (f.maximised || !spans(f.rect, displays[at])));
+    let front_at = front_at.map(|(at, _)| at);
+    let in_front = shell_says && !(open && covered.contains(&true));
+    Fullscreen {
+        in_front,
+        displays: displays
+            .iter()
+            .zip(&covered)
+            .enumerate()
+            .filter(|(i, (_, covered))| **covered && (in_front || Some(*i) != front_at))
+            .map(|(_, (&d, _))| d)
+            .collect(),
+        front_display: front_at.map(|at| displays[at]),
+    }
 }

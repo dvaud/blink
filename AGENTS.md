@@ -26,7 +26,7 @@ npm test                                                  # frontend unit tests 
 npm run tauri dev                                         # run the app (needs Windows/macOS, or WebKitGTK dev libs on Linux)
 cargo fmt --all && cargo clippy -p blink-core --all-targets
 CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
-scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all four variants)
+scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all five variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
 node scripts/render-icon.mjs                              # rebuild src-tauri/icons (app, tray, menu bar) from design/icon.html and menu-bar-icon.html (--preview: target/icon only)
@@ -42,7 +42,10 @@ scripts/set-version.sh 0.2.0                              # bump the version for
 - Scheduler state that must survive a restart goes in `Snapshot` (`Scheduler::snapshot` / `restore`); the shell
   writes it to `state.json` every minute and on pause, resume and exit.
 - Events reach the pages only through the engine's queue (`Engine::absorb`), which keeps them in order. Don't
-  `emit` scheduler events from elsewhere.
+  `emit` scheduler events from elsewhere. `engine::emit` sends them window by window, each as its display
+  shows the reminder (`Event::on`), and the pages listen as their own window (`onBlinkEvent`): a page that
+  listens with the plain `listen` gets what is meant for every other window too (Tauri hands targeted
+  events to every catch-all listener).
 - Pages: `await onBlinkEvent(...)` before asking for the current state. Import `lib/log` first in every entry.
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
@@ -144,11 +147,29 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   window keeps `Settings::style` ("Always minimised") and strict mode on its last page, "Advanced",
   which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration
   in `settings::migrate` (and `SETTINGS_VERSION` goes up) with a test, so a saved choice survives the update.
-- Whether the app in front is fullscreen is decided on macOS by `layout::fullscreen_in_front`, a pure function
-  tested against window lists recorded on a real Mac (`crates/core/tests/layout_and_ipc.rs`); the adapter in
-  `platform/macos.rs` only collects the windows. Change the rule there, with a listing that shows the case.
-  Only the app in front counts, and only windows a user could be looking at: a screen-dimming utility's
-  invisible window of the size of the display once counted as "a fullscreen app" and held every reminder.
+- Fullscreen apps and several displays, the policy the user agreed to: the window the user works in decides
+  what kind of reminder comes (`Signals::fullscreen`: held, minimal or as usual, on every display), and each
+  display decides how it is drawn. A fullscreen app is never covered unless the setting is "Always": on a
+  display with one, while the user works on another, the reminder is only its line ("Only minimised") or
+  nothing ("Never"), and plays in full where the user works. Being present stays with the app in front. Keep
+  the two readings apart (`layout::Fullscreen`): `in_front` goes to the scheduler and may hold reminders, so
+  it stays strict; `displays` only shapes the drawing (`layout::Plan`, made when a reminder starts by
+  `surfaces::plan_reminder`), where a mistake costs a line in place of a break screen on one display. The
+  display the user works on never steps back, and a reminder is always drawn somewhere (`layout::aside`).
+  The pages don't work any of this out: each window is told what its display shows (`engine::emit`,
+  `current_phase`) and whether it leads (`SurfaceInfo::lead`: the warning pill and its light, the break
+  screen that takes the keyboard, the chime; the primary display unless the reminder steps back there).
+  The settings window says "A fullscreen app is on another display…" (`Overview::fullscreen_elsewhere`) and
+  the log has a line per reminder, so a break on one display only is never a mystery.
+- Where the fullscreen apps are is decided in `blink_core::layout` by pure functions, tested against window
+  lists recorded on a real Mac (`crates/core/tests/layout_and_ipc.rs`); the adapters only collect: on macOS
+  the windows front to back (`layout::fullscreen`), on Windows the shell's word and the app windows'
+  rectangles (`layout::fullscreen_on_top`). Change the rule there, with a listing that shows the case. On a
+  display only the app whose window is in front counts, and only windows a user could be looking at: a
+  screen-dimming utility's invisible window of the size of the display once counted as "a fullscreen app"
+  and held every reminder, so another app's window must also be opaque to count. On Windows the shell's
+  word decides `in_front` as it always did, except when the window in front plainly leaves its monitor
+  open while another monitor is covered; the measuring alone never makes a fullscreen app "in front".
 - The tray menu holds only what is needed while working: the status line, skip and snooze while a break
   is on, "Take a break now", Pause (a submenu) or Resume, Settings, "Restart to update" once an update is
   ready, Quit. The user asked for it to be cleaned up: put new actions in the settings window, not there.
@@ -163,7 +184,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   drawing reminders. `animate` (`effects/timeline.ts`) keeps its steps coming from a timer when a window gets
   no animation frames, so nothing a page plays can wait for ever and play late.
 - Every reminder has a minimal form (`Settings::style`, or `SmartPause::fullscreen` on `minimal` while a
-  fullscreen app is in front): the scheduler marks the event `minimal`, and the light overlays draw it, breaks included
+  fullscreen app is in front): the scheduler marks the event `minimal` (the shell does, for one display's
+  windows only, where a fullscreen app shows that the user is not in), and the light overlays draw it, breaks included
   (no break window, no warning, no focus, no chime). It is only a hairline on the screen edges (the shader's
   `hair` input), with one behaviour per reminder: the nudge's top and bottom lines dip once like lids
   (`squint`), the eye break's line runs out with the time from the bottom centre to the top centre (`spent`),
@@ -212,6 +234,9 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `scripts/linux-smoke.sh recover` kills the pages' web processes half-way and checks that the next reminder
   is still drawn: run it after changing how the overlays are created, checked or rebuilt.
   `scripts/linux-smoke.sh first-run` launches twice from no settings file: run it after changing startup.
+  `scripts/linux-smoke.sh displays` plays the full session on two displays with a fullscreen app on the
+  second (stand-ins from `platform/other.rs`, the only code for several displays that runs here): run it
+  after changing how reminders are laid out over the displays or what the windows are told.
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

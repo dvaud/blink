@@ -9,9 +9,13 @@
 #                                       # half-way: the next reminder must be shown all the same
 #   scripts/linux-smoke.sh first-run    # two launches from no settings file: the first writes it
 #                                       # and opens settings, the second opens nothing
+#   scripts/linux-smoke.sh displays     # the full session on two displays with a fullscreen app
+#                                       # on the second: the reminders play in full on the first
+#                                       # and as their line on the second (both are stand-ins:
+#                                       # the virtual display split in two, see platform/other.rs)
 #
-# Results go to target/linux-smoke/ (target/linux-smoke-minimal/, -recover/, -first-run/): a
-# screenshot and window list per step, Blink.log, stdout.
+# Results go to target/linux-smoke/ (target/linux-smoke-minimal/, -recover/, -first-run/,
+# -displays/): a screenshot and window list per step, Blink.log, stdout.
 # Linux has no idle/fullscreen/call detection, but windows, pages, commands and events are the
 # same code as on Windows and macOS. Transparent windows show black (Xvfb has no compositor).
 # Needs podman and Node; uses the host's Rust toolchain (mounted), so the host must be Linux.
@@ -24,8 +28,9 @@ case "$style" in
   minimal) out="$PWD/target/linux-smoke-minimal" ;;
   recover) out="$PWD/target/linux-smoke-recover" ;;
   first-run) out="$PWD/target/linux-smoke-first-run" ;;
+  displays) out="$PWD/target/linux-smoke-displays" ;;
   *)
-    echo "usage: scripts/linux-smoke.sh [minimal|recover|first-run]" >&2
+    echo "usage: scripts/linux-smoke.sh [minimal|recover|first-run|displays]" >&2
     exit 2
     ;;
 esac

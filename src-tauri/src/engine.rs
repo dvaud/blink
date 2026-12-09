@@ -9,8 +9,8 @@
 
 use crate::{persist, platform, surfaces, tray};
 use blink_core::{
-    AppError, CommandError, Event, Hold, Millis, Outcome, Scheduler, Signals, State, Stats, Status,
-    TickOutput,
+    AppError, CommandError, Event, Form, Fullscreen, Hold, Millis, Outcome, Scheduler, Signals,
+    State, Stats, Status, TickOutput, layout,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
@@ -40,6 +40,12 @@ pub struct Engine {
     pub stats: Stats,
     /// The latest signals, shown in the settings window to help test detection.
     pub signals: Signals,
+    /// Where the fullscreen apps are, as last sampled: how the next reminder is laid out over
+    /// the displays (`surfaces::plan_reminder`). `signals.fullscreen` is its `in_front`.
+    pub fullscreen: Fullscreen,
+    /// A fullscreen app shows on a display the user is not working on: reminders step back
+    /// there. Shown in the settings window.
+    pub fullscreen_elsewhere: bool,
     /// The name of the excluded app that is open, which is why Blink is paused
     /// (`State::Excluded`); `None` while none is.
     pub excluded_app: Option<String>,
@@ -122,6 +128,8 @@ pub fn start(app: &AppHandle, scheduler: Scheduler, stats: Stats) {
         scheduler,
         stats,
         signals: Signals::default(),
+        fullscreen: Fullscreen::default(),
+        fullscreen_elsewhere: false,
         excluded_app: None,
         stats_dirty: false,
         outbox,
@@ -234,6 +242,37 @@ fn log_snoozed(logged: &mut bool, status: &Status) {
     *logged = status.minimised_by_snooze;
 }
 
+/// Whether a fullscreen app shows on a display the user is not working on, where reminders step
+/// back (`layout::aside`), and a line in the log when that changes: a tester who got a break
+/// screen on one display only finds the reason there. The displays are asked for only when the
+/// reading changed, and only while there is such an app.
+fn elsewhere(app: &AppHandle, seen: &mut Option<(Fullscreen, bool)>, now: &Fullscreen) -> bool {
+    if let Some((before, elsewhere)) = seen
+        && before == now
+    {
+        return *elsewhere;
+    }
+    let elsewhere = !now.in_front
+        && !now.displays.is_empty()
+        && !layout::aside(&surfaces::displays(app), now).is_empty();
+    if seen
+        .as_ref()
+        .is_some_and(|(_, before)| *before != elsewhere)
+        || (seen.is_none() && elsewhere)
+    {
+        if elsewhere {
+            log::info!(
+                "fullscreen: an app is fullscreen on a display the user is not working on; \
+                 reminders step back there"
+            );
+        } else {
+            log::info!("fullscreen: no fullscreen app on another display any more");
+        }
+    }
+    *seen = Some((now.clone(), elsewhere));
+    elsewhere
+}
+
 /// Runs one step of a loop that must outlive anything going wrong in it. A panic (it is logged,
 /// see `lib::log_panics`) ends this step only: without this, one bad tick would end the thread,
 /// and Blink would sit in the tray for good without ever reminding again.
@@ -247,6 +286,7 @@ fn run_ticker(app: &AppHandle) {
     let mut logged: Logged = None;
     let mut logged_excluded: Option<String> = None;
     let mut logged_snoozed = false;
+    let mut seen_fullscreen: Option<(Fullscreen, bool)> = None;
     // The last offset the OS gave, kept if it can't give one: a wrong one would shift the hours.
     let mut offset: Option<i64> = None;
     loop {
@@ -258,7 +298,10 @@ fn run_ticker(app: &AppHandle) {
             let platform::Sample {
                 signals,
                 excluded_app,
+                fullscreen,
             } = sampler.sample(&excluded);
+            // Asked outside the engine lock as well: it may ask for the displays.
+            let fullscreen_elsewhere = elsewhere(app, &mut seen_fullscreen, &fullscreen);
             let signals = Signals {
                 // Asked outside the engine lock: it asks the settings window whether it is shown.
                 tour: surfaces::tour_showing(app),
@@ -283,6 +326,8 @@ fn run_ticker(app: &AppHandle) {
                     log::info!("your work hours have begun");
                 }
                 engine.signals = signals;
+                engine.fullscreen = fullscreen;
+                engine.fullscreen_elsewhere = fullscreen_elsewhere;
                 engine.excluded_app = excluded_app;
                 engine.absorb(out);
                 engine.scheduler.status()
@@ -325,13 +370,16 @@ pub fn command(
     Ok(())
 }
 
-/// Opens and closes windows for one event and forwards it to the pages.
+/// Opens and closes windows for one event and forwards it to the pages. What starts a reminder
+/// first decides how it is laid out over the displays (`surfaces::plan_reminder`): on a display
+/// with a fullscreen app the user is not in, it is only its line of light, or nothing.
 fn dispatch(app: &AppHandle, event: Event) {
     log::info!("event: {event:?}");
     // The overlays count as built from here, so one that loads at once is not missed.
     let asked = Instant::now();
     match &event {
         Event::BlinkNudge { .. } => {
+            surfaces::plan_reminder(app);
             let loading = surfaces::ensure_nudges(app);
             watch_overlays(app, asked, loading, Some(event.clone()));
             if loading {
@@ -340,6 +388,7 @@ fn dispatch(app: &AppHandle, event: Event) {
             }
         }
         Event::WarningStarted { .. } => {
+            surfaces::plan_reminder(app);
             // The nudge overlays draw the warning's light. Ones created here ask for the
             // running warning as soon as they have loaded.
             let loading = surfaces::ensure_nudges(app);
@@ -359,11 +408,22 @@ fn dispatch(app: &AppHandle, event: Event) {
             // A minimal break is drawn by the nudge overlays, which stay click-through: no
             // break screens. Break screens built for a warning that was withdrawn go now.
             // Overlays created here ask for the running break as soon as they have loaded.
+            surfaces::plan_reminder(app);
             surfaces::close_breaks(app);
             let loading = surfaces::ensure_nudges(app);
             watch_overlays(app, asked, loading, None);
         }
-        Event::BreakStarted { .. } => surfaces::ensure_breaks(app),
+        Event::BreakStarted { .. } => {
+            let plan = surfaces::plan_reminder(app);
+            surfaces::ensure_breaks(app);
+            if plan.aside_form() == Some(Form::Minimal) {
+                // On a display with a fullscreen app the break is its line, which the nudge
+                // overlays draw. They are there from the warning; a break asked for by hand
+                // has none.
+                let loading = surfaces::ensure_nudges(app);
+                watch_overlays(app, asked, loading, None);
+            }
+        }
         Event::BreakEnded { outcome, .. } => {
             let chime_tail = if matches!(outcome, Outcome::Completed | Outcome::WorkedThrough) {
                 BREAK_CHIME_TAIL
@@ -433,9 +493,18 @@ fn watch_overlays(app: &AppHandle, asked: Instant, loading: bool, nudge: Option<
     }
 }
 
+/// Sends an event to the pages, window by window: each gets it as its display shows the
+/// reminder (`Event::on`), and a window on a display that shows nothing is not told that it
+/// starts. The pages listen as their own window (`onBlinkEvent`); one listening for everything
+/// would hear what is meant for the others.
 fn emit(app: &AppHandle, event: &Event) {
-    if let Err(err) = app.emit(EVENT, event) {
-        log::error!("could not emit {event:?}: {err}");
+    for label in app.webview_windows().into_keys() {
+        let Some(event) = event.on(surfaces::form(app, &label)) else {
+            continue;
+        };
+        if let Err(err) = app.emit_to(label.as_str(), EVENT, &event) {
+            log::error!("could not emit {event:?} to {label}: {err}");
+        }
     }
 }
 

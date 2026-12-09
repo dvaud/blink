@@ -58,6 +58,8 @@ jobs:
             out: target/linux-smoke-recover
           - variant: first-run
             out: target/linux-smoke-first-run
+          - variant: displays
+            out: target/linux-smoke-displays
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,7 +69,7 @@ jobs:
       # Mounted into the container by the script (CARGO_HOME, RUSTUP_HOME).
       - uses: dtolnay/rust-toolchain@stable
       # The app is built inside the container into target/linux-smoke-build, against the
-      # image's libraries: one cache for the four variants, saved by one of them.
+      # image's libraries: one cache for the five variants, saved by one of them.
       - uses: Swatinem/rust-cache@v2
         with:
           # (rust-cache ignores `key` when `shared-key` is set, so the image's hash goes here.)

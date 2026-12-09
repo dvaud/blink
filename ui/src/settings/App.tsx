@@ -76,7 +76,7 @@ const FULLSCREEN: { value: FullscreenReminders; label: string }[] = [
 ];
 
 const FULLSCREEN_HINT: Record<FullscreenReminders, string> = {
-  never: "Reminders wait until the app in front is no longer fullscreen. After 2 hours of waiting they play minimised.",
+  never: "Reminders wait until the app in front is no longer fullscreen. After 2 hours of waiting they play minimised. A fullscreen app on another display is left alone.",
   minimal: "Over a fullscreen app, reminders are only a thin line of light on the screen edges. Nothing is covered or stopped.",
   always: "Reminders play over a fullscreen app as they do anywhere else: a break covers it.",
 };
@@ -661,7 +661,7 @@ function Controls(props: {
             />
             <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
           </Group>
-          <Detection signals={overview.signals} excludedApp={overview.excludedApp} />
+          <Detection signals={overview.signals} excludedApp={overview.excludedApp} fullscreenElsewhere={overview.fullscreenElsewhere} />
         </>
       );
   }
@@ -861,11 +861,13 @@ function ExcludedApps(props: {
 }
 
 /** What the detection reads right now: why reminders wait, or not. */
-function Detection({ signals, excludedApp }: { signals: Overview["signals"]; excludedApp: string | null }) {
+function Detection({ signals, excludedApp, fullscreenElsewhere }: { signals: Overview["signals"]; excludedApp: string | null; fullscreenElsewhere: boolean }) {
+  // In front: it decides what kind of reminder comes. On another display: only how it is drawn there.
+  const fullscreen = signals.fullscreen ? "in front" : fullscreenElsewhere ? "other display" : "no";
   return (
     <Group title="Detection right now" hint="What smart pause sees, updated every second." className="signals">
       <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
-      <Signal label="Fullscreen app" value={signals.fullscreen ? "yes" : "no"} on={signals.fullscreen} />
+      <Signal label="Fullscreen app" value={fullscreen} on={signals.fullscreen || fullscreenElsewhere} />
       <Signal label="Microphone in use" value={signals.inCall ? "yes" : "no"} on={signals.inCall} />
       <Signal label="Excluded app open" value={signals.excludedApp ? (excludedApp ?? "yes") : "no"} on={signals.excludedApp} />
     </Group>
@@ -882,6 +884,8 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
   else if (settings?.style === "minimal") note = { text: "Reminders are always minimised: a thin line of light on the screen edges.", page: "advanced" };
   else if (status.minimisedBySnooze) note = { text: "Snoozed twice: this break is minimised, a thin line of light on the screen edges.", page: "breaks" };
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
+  else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display: reminders are minimised there.", page: "reminders" };
+  else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "never") note = { text: "A fullscreen app is on another display: reminders don’t show there.", page: "reminders" };
   let headline = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {
     headline = `${status.nextBreak.kind === "long" ? "Long break" : "Eye break"} in ${formatDuration(status.nextBreak.inMs)}`;
