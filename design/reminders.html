@@ -15,7 +15,7 @@
     lower  how far the lower lid has come up to meet it    a blink only
     deep   the lid turns from translucent to night sky     breaks
     leak   light behind the warning pill                   warning
-    bloom  drifting blooms and the breathing ring          long break (the ring goes round the whole text column)
+    bloom  drifting blooms and the ring                    long break (the ring goes round the whole text column)
     hair   the edge light reduced to a hairline            the minimal reminders
     squint how far the hairline's lids are closed          the minimal nudge
     spent  how much of the hairline has run out            the minimal eye break
@@ -26,7 +26,7 @@
   a hairline, and each reminder does one thing with it, so they can't be mistaken for each other:
     blink nudge   the lids: the top line bows down a little and the bottom line rises to meet it, once
     eye break     the line of light: the hairline runs out with the time, from the bottom round to the top centre
-    long break    the ring to breathe with: the hairline swells and settles round the whole screen
+    long break    the ring: the hairline swells and settles slowly round the whole screen
   Everything arrives and leaves slowly. Nothing is covered and nothing takes a click, so a minimal break has no
   warning.
   Sizes in the text layer use one unit, u (1% of the screen width on a 16:10 screen, less on a wider one), and
@@ -100,9 +100,7 @@
 
   /* ── the text layer: one unit, one type scale, one glass, one button, one line of light ── */
   .ov { position: absolute; inset: 0; color: var(--ink); pointer-events: none; --u: min(1cqw, 1.6cqh); line-height: 1.2; }
-  .cap { font-size: calc(var(--u) * 1.35); font-weight: 600; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase; }
   .title { font-size: calc(var(--u) * 2.5); font-weight: 600; letter-spacing: .01em; }
-  .tip { font-size: calc(var(--u) * 1.85); font-weight: 400; opacity: .72; }
   .num { font-weight: 200; font-variant-numeric: tabular-nums; letter-spacing: -.03em; line-height: 1; }
   .glass { border-radius: 99px; background: color-mix(in srgb, var(--night) 90%, transparent); border: 1px solid rgb(255 255 255 / .14); }
   .btn { font-style: normal; font-size: calc(var(--u) * 1.45); font-weight: 600; padding: calc(var(--u) * .6) calc(var(--u) * 1.5); border-radius: 99px; border: 1px solid rgb(255 255 255 / .16); background: rgb(255 255 255 / .07); }
@@ -136,17 +134,14 @@
   .brk .bb { display: flex; gap: calc(var(--u) * .7); }
 
 
-  /* Both breaks are the same centred column, part for part: title, tip, count, line of light, buttons. */
+  /* Both breaks are the same centred column, part for part: title, count, line of light, buttons. Nothing
+     else: the user had the tips and the "Breathe in / Breathe out" cue taken off on 2026-12-09 ("remove all
+     the junk", "focus on what matters"). No sentence that tells the user what to do belongs here. */
   .brk { position: absolute; inset: 0; opacity: 0; text-align: center; display: grid; place-content: center; justify-items: center; gap: calc(var(--u) * 1.5); }
-  .brk .hd { display: grid; gap: calc(var(--u) * 1.5); justify-items: center; }
   .brk .num { font-size: calc(var(--u) * 11); }
   .brk .ln { width: calc(var(--u) * 30); }
   .brk .bb { margin-top: calc(var(--u) * .6); }
-  /* The long break adds only the breathing ring, drawn by the shader round the whole column, and its cue,
-     which hangs below the buttons inside the ring without moving anything in the column. */
-  [data-key="long"] .tip { max-width: calc(var(--u) * 40); }      /* a long tip wraps before it reaches the ring */
-  .brk .bb { position: relative; }
-  .brk .br { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: calc(var(--u) * 2.2); white-space: nowrap; opacity: .72; }
+  /* The long break adds only the ring, drawn by the shader round the whole column. */
   .nogl { position: absolute; inset: 0; display: grid; place-content: center; color: #fff; font: 12px system-ui, sans-serif; background: rgb(0 0 0 / .5); }
 </style>
 </head>
@@ -174,10 +169,10 @@
         <div class="sw" id="swatches"></div>
         <ul>
           <li><b>The lid.</b> Light comes down from the top edge like an eyelid: a dip is a blink (a lower lid rises to meet it), fully down is a break.</li>
-          <li><b>The count.</b> Thin numerals over one thin line of light that runs out with the time; identical in both breaks. The long break only adds a ring to breathe with.</li>
+          <li><b>The count.</b> Thin numerals over one thin line of light that runs out with the time; identical in both breaks, with the break's name above and nothing else to read. The long break only adds a ring of light.</li>
           <li><b>The colours.</b> Three lights on one night sky, the leading one at the top. Teal leads the nudge and the eye break, violet the long break.</li>
-          <li><b>The type.</b> One family: thin numerals, semibold titles, spaced capitals for short cues.</li>
-          <li><b>Minimal.</b> A hairline on the screen edges that does one thing per reminder: its lids dip (blink), it runs out with the time (eye break), it breathes (long break). Nothing floats, nothing counts.</li>
+          <li><b>The type.</b> One family: thin numerals, semibold titles.</li>
+          <li><b>Minimal.</b> A hairline on the screen edges that does one thing per reminder: its lids dip (blink), it runs out with the time (eye break), it swells and settles (long break). Nothing floats, nothing counts.</li>
         </ul>
       </div></div>
       <figcaption><b>The system</b></figcaption>
@@ -414,10 +409,9 @@ function breakFrame(t, kind, reduced) {
   }
   if (t >= BREAK_AT && t < BREAK_END + (reduced ? R.fadeOut : OUT_MS) / 1000) {
     const ms = (t - BREAK_AT) * 1000, out = Math.max(0, (t - BREAK_END) * 1000);   // ms into the break, and into its end
-    const cycle = TIME.breath.in + TIME.breath.out, tau = Math.max(0, ms - I.ring) % cycle, inhale = tau < TIME.breath.in;
-    const breath = inhale ? .5 - .5 * Math.cos(Math.PI * tau / TIME.breath.in) : .5 + .5 * Math.cos(Math.PI * (tau - TIME.breath.in) / TIME.breath.out);
+    const { breath } = breathAt(ms);
     const text = { phase: out > 0 ? "ending" : "break", pill: 1 - seg(ms, 0, W.pillOut), pillIn: 1, remaining: 0, secs: 1,   // the pill keeps its last count as it fades
-      brk: span(ms, I.text) * (1 - seg(out, 0, O.textOut)), left: 1 - clamp(ms / (DEMO.break * 1000)), count: Math.max(0, Math.ceil(BREAK_END - t)), inhale };
+      brk: span(ms, I.text) * (1 - seg(out, 0, O.textOut)), left: 1 - clamp(ms / (DEMO.break * 1000)), count: Math.max(0, Math.ceil(BREAK_END - t)) };
     if (reduced) return { ...text, pill: 0, brk: span(ms, R.textIn) * (1 - seg(out, 0, R.fadeOut)), breath: .5, still: true,
       u: { ...OFF, lid: LID.closed, deep: 1, bloom: kind === "long" ? 1 : 0, breath: .5 }, fade: seg(ms, 0, R.fadeIn) * (1 - seg(out, 0, R.fadeOut)) };
     return { ...text, breath, u: { ...OFF,
@@ -428,10 +422,10 @@ function breakFrame(t, kind, reduced) {
   return { phase: "", u: OFF };
 }
 
-/** The breath `ms` into a break: how full it is (0..1), and whether it is being drawn in. */
+/** The long break's light `ms` into a break: how far it has swelled (0..1) before it settles again. */
 function breathAt(ms) {
-  const B = TIME.breath, tau = Math.max(0, ms - TIME.breakIn.ring) % (B.in + B.out), inhale = tau < B.in;
-  return { inhale, breath: inhale ? .5 - .5 * Math.cos(Math.PI * tau / B.in) : .5 + .5 * Math.cos(Math.PI * (tau - B.in) / B.out) };
+  const B = TIME.breath, tau = Math.max(0, ms - TIME.breakIn.ring) % (B.in + B.out);
+  return { breath: tau < B.in ? .5 - .5 * Math.cos(Math.PI * tau / B.in) : .5 + .5 * Math.cos(Math.PI * (tau - B.in) / B.out) };
 }
 
 /**
@@ -454,7 +448,7 @@ function miniNudgeFrame(ms, total, reduced) {
 /**
  * A minimal break: `ms` since it started, `length` ms long, and `out` ms into leaving (null while it runs).
  * An eye break is the line of light and nothing else: the hairline runs out with the time, until the last of it
- * goes at the top centre. A long break is the ring to breathe with: the hairline swells and settles, and
+ * goes at the top centre. A long break is the ring: the hairline swells and settles slowly, and
  * brightens for a beat before it goes.
  */
 function miniBreakFrame(ms, length, out, kind, reduced) {
@@ -500,8 +494,8 @@ const DESK = `
 
 const SCREENS = [
   { key: "nudge", name: "Blink nudge", kind: "eye" },
-  { key: "eye", name: "Eye break", kind: "eye", tip: "Look at something far away and let your eyes relax." },
-  { key: "long", name: "Long break", kind: "long", tip: "Stand up, stretch, and get some water." },
+  { key: "eye", name: "Eye break", kind: "eye" },
+  { key: "long", name: "Long break", kind: "long" },
 ];
 const brighter = (hex) => "#" + rgb(hex).map((v) => Math.round((v * .78 + .22) * 255).toString(16).padStart(2, "0")).join("");   // 22% towards white
 
@@ -517,7 +511,7 @@ const stages = SCREENS.map((screen) => {
     <div class="ov">
       ${key === "nudge" ? "" : `
       <div class="pill glass"><span class="ring"><svg viewBox="0 0 40 40"><defs><linearGradient id="light-${key}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color: var(--lead-hi)"/><stop offset="1" style="stop-color: var(--body-hi)"/></linearGradient></defs><circle class="track" cx="20" cy="20" r="17"/><circle class="run" cx="20" cy="20" r="17" pathLength="100" stroke="url(#light-${key})"/></svg><b></b></span><span class="pt">${screen.name}</span><span class="dv"></span><span class="pb"><i class="btn pri">Start now</i><i class="btn">Snooze</i><i class="btn">Skip</i></span></div>
-      <div class="brk"><div class="hd"><div class="title">${screen.name}</div><div class="tip">${screen.tip}</div></div><div class="num"></div><div class="ln"><i></i></div><div class="bb"><i class="btn">Snooze</i><i class="btn">Skip</i>${key === "long" ? `<div class="cap br"></div>` : ""}</div></div>`}
+      <div class="brk"><div class="title">${screen.name}</div><div class="num"></div><div class="ln"><i></i></div><div class="bb"><i class="btn">Snooze</i><i class="btn">Skip</i></div></div>`}
     </div></div>
     <figcaption><b>${screen.name}</b><span></span><button type="button">Full screen</button></figcaption>`;
   grid.insertBefore(cell, system);
@@ -528,7 +522,7 @@ const stages = SCREENS.map((screen) => {
   el.style.setProperty("--lead-hi", brighter(TOKENS[roles.lead])); el.style.setProperty("--body-hi", brighter(TOKENS[roles.body]));
   el.style.setProperty("--cy", `${ORB.cy * 100}cqh`);
   const st = { ...screen, cell, el, canvas: q("canvas"), pill: q(".pill"), secs: q(".pill b"), hl: q(".pill .run"), brk: q(".brk"),
-    num: q(".brk .num"), ln: q(".brk .ln i"), br: q(".br"), phase: q("figcaption span") };
+    num: q(".brk .num"), ln: q(".brk .ln i"), phase: q("figcaption span") };
 
   const fail = (why) => { st.gl = null; el.querySelector(".nogl")?.remove(); el.insertAdjacentHTML("beforeend", `<div class="nogl">${why}</div>`); };
   st.canvas.addEventListener("webglcontextlost", (ev) => { ev.preventDefault(); fail("The graphics context was lost. Reload the page."); });
@@ -600,7 +594,6 @@ function draw() {
       if (f.count !== undefined && f.brk !== undefined) {
         st.num.textContent = clock(f.count);
         st.ln.style.transform = `scaleX(${f.left})`;      // runs out with the time, like the ring in the warning
-        if (st.br) st.br.textContent = reduced ? "Breathe slowly" : f.inhale ? "Breathe in" : "Breathe out";
       }
     }
     const gl = st.gl; if (!gl) continue;

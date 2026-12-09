@@ -37,9 +37,9 @@
       <sub><strong>Eye break</strong> · 20 s every 20 min — dims every screen with a soft closing chime</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/long-break.png" alt="Long break screen with violet aurora and a breathing ring" />
+      <img src="docs/images/long-break.png" alt="Long break screen with violet aurora and a ring of light round the countdown" />
       <br />
-      <sub><strong>Long break</strong> · 5 min every hour — a deeper rest with a breathing ring</sub>
+      <sub><strong>Long break</strong> · 5 min every hour — a deeper rest inside a slow ring of light</sub>
     </td>
   </tr>
 </table>

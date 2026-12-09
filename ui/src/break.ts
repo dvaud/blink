@@ -1,9 +1,9 @@
 // Break screen: one window per monitor, created when the pre-break warning starts and closed after
 // the break. The lid closes into a night sky, a countdown runs over a line of light, and at the
-// end the lid lifts. Both breaks show the same column; the long break adds a ring to breathe with.
+// end the lid lifts. Both breaks show the same column, and it holds only what the break is, how
+// long is left and the way out of it: no tips, no instructions. The long break's light adds a ring.
 // A break that ran its full length ends with a chime (if the setting is on), played by the
 // primary monitor's window only.
-// The suggestion under the title changes from break to break (lib/tips.ts).
 // The buttons carry an explicit tabindex: macOS's WebKit leaves buttons out of the Tab order
 // unless "Keyboard navigation" is on in System Settings, and a break screen takes the keyboard.
 
@@ -16,7 +16,6 @@ import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { animate } from "./effects/timeline";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, formatDuration, onBlinkEvent, type BreakChime, type BreakKind } from "./lib/api";
-import { tipFor } from "./lib/tips";
 
 /** Leave on our own if the end of the break is this late: never stay up over the desktop. */
 const END_GRACE_MS = 3000;
@@ -31,11 +30,9 @@ const layer = new MaterialLayer($<HTMLCanvasElement>("#light"));
 const ui = {
   content: $("#content"),
   title: $("#title"),
-  message: $("#message"),
   countdown: $("#countdown"),
   line: $("#line"),
   actions: $("#actions"),
-  breath: $("#breath"),
   error: $("#error"),
 };
 
@@ -90,9 +87,7 @@ async function start(next: ActiveBreak) {
     .setTitle(TITLES[next.kind])
     .catch((err) => log.warn(`window title: ${errorMessage(err)}`));
   if (my !== token) return;
-  ui.message.textContent = tipFor(next.kind, next.startedAt);
   ui.actions.classList.toggle("strict", next.strict);
-  ui.breath.hidden = next.kind !== "long";
   ui.error.textContent = "";
 
   let drawnAt = 0;
@@ -121,9 +116,6 @@ async function start(next: ActiveBreak) {
     ui.content.style.opacity = String(frame.text);
     ui.line.style.transform = `scaleX(${frame.left})`;
     setText(ui.countdown, formatDuration(next.endsAt - now));
-    if (next.kind === "long") {
-      setText(ui.breath, reduced ? "Breathe slowly" : frame.inhale ? "Breathe in" : "Breathe out");
-    }
     return !frame.done;
   };
 

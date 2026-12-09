@@ -147,21 +147,17 @@ export interface BreakFrame extends Frame {
   text: number;
   /** The share of the break that is left: the length of the line of light. */
   left: number;
-  /** Long break: the ring is swelling (breathe in) rather than settling (breathe out). */
-  inhale: boolean;
   /** The break has left the screen. */
   done: boolean;
 }
 
-/** The breath `ms` into a break: how full it is (0..1), and whether it is being drawn in. */
-function breathAt(ms: number): { inhale: boolean; breath: number } {
+/** The long break's light `ms` into a break: how far it has swelled (0..1) before it settles again. */
+function breathAt(ms: number): number {
   const B = TIME.breath;
   const beat = Math.max(0, ms - TIME.breakIn.ring) % (B.in + B.out);
-  const inhale = beat < B.in;
-  const breath = inhale
+  return beat < B.in
     ? 0.5 - 0.5 * Math.cos((Math.PI * beat) / B.in)
     : 0.5 + 0.5 * Math.cos((Math.PI * (beat - B.in)) / B.out);
-  return { inhale, breath };
 }
 
 /** How long a break takes to leave the screen: the sky brightens, then the lid lifts. */
@@ -170,7 +166,7 @@ export const BREAK_OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
 /**
  * A break: the lid closes into a night sky, the text appears, and at the end the sky brightens
  * for a beat and the lid lifts. The long break adds drifting blooms and a ring that swells and
- * settles at breathing pace.
+ * settles slowly. Nothing on the screen says to breathe with it: it is light, not an exercise.
  */
 export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): BreakFrame {
   const I = TIME.breakIn;
@@ -189,11 +185,10 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
       still: true,
       text: segment(ms, R.textIn[0], R.textIn[1]) * gone,
       left,
-      inhale: true,
       done: leaving && out >= R.fadeOut,
     };
   }
-  const { inhale, breath } = breathAt(ms);
+  const breath = breathAt(ms);
   return {
     u: {
       ...OFF,
@@ -207,7 +202,6 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
     still: false,
     text: segment(ms, I.text[0], I.text[1]) * (1 - segment(out, 0, O.textOut)),
     left,
-    inhale,
     done: leaving && out >= BREAK_OUT_MS,
   };
 }
@@ -257,8 +251,8 @@ export interface MiniBreakFrame extends Frame {
 
 /**
  * A minimal break. An eye break is the line of light and nothing else: the hairline runs out with
- * the time, until the last of it goes at the top centre. A long break is the ring to breathe
- * with: the hairline swells and settles, and brightens for a beat before it goes.
+ * the time, until the last of it goes at the top centre. A long break is the ring: the hairline
+ * swells and settles slowly, and brightens for a beat before it goes.
  */
 export function miniBreakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): MiniBreakFrame {
   const O = TIME.breakOut;
@@ -283,7 +277,7 @@ export function miniBreakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean)
     // Run out, there is nothing left to take off the screen.
     return { u: { ...OFF, hair: 1, spent }, fade: MINI.strength * here, still: true, done: leaving && (spent >= 1 || out >= BREAK_OUT_MS) };
   }
-  const { breath } = breathAt(ms);
+  const breath = breathAt(ms);
   const lift = segment(out, 0, O.brighten) * (1 - segment(out, O.dimFrom, BREAK_OUT_MS));
   const strength = (MINI.strength + (1 - MINI.strength) * lift) * (1 - MINI.settle * (1 - breath));
   return { u: { ...OFF, hair: 1, breath, lift }, fade: strength * here, still: true, done: leaving && out >= BREAK_OUT_MS };

@@ -100,6 +100,11 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `settings-preview.mjs` checks each.
 - The blink nudge is light alone (the edges and the lids): no word, label, box or glass may ever appear on it.
   The user removed the "Blink" word that once sat in the lid.
+- A break screen's column is the break's name, the countdown, the line of light and Snooze / Skip (nothing
+  under the line in strict mode), the same in both breaks. The user had the rest taken off as junk: the tip
+  under the name ("Look at something far away…", one of several per break) and the long break's "Breathe
+  in" / "Breathe out" under the buttons. Don't put a sentence that tells the user what to do on it. The long
+  break's ring stayed, as light: it swells and settles slowly, and nothing says to breathe with it.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - Reminders must never go missing without the app saying why. Whatever holds them back is in

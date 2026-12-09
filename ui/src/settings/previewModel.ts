@@ -8,7 +8,7 @@
 // - the warning before a full break is the one-second warning the app plays when the warning is
 //   set to its shortest (it is 10 s by default);
 // - a break is not played to its end: it leaves after a few seconds, as it does when it is
-//   skipped (the long break after one whole breath, which ends as the lid lifts);
+//   skipped (the long break after its ring has swelled and settled once, as the lid lifts);
 // - the minimal eye break, whose hairline runs out with the time, is a break of `MINI_LINE_MS`.
 // With reduced motion nothing plays: the preview is one still picture of the reminder chosen.
 
@@ -37,8 +37,6 @@ export interface PreviewColumn {
   count: string;
   /** The share of the break that is left: the length of the line of light. */
   left: number;
-  /** The long break's cue under the buttons; `null` for an eye break. */
-  cue: string | null;
 }
 
 export interface PreviewMoment {
@@ -148,12 +146,11 @@ export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, le
     return t < 0 || t >= TIME.nudge.total ? EMPTY : { ...EMPTY, frame: frame(t, TIME.nudge.total, reduced) };
   }
 
-  const cue = (inhale: boolean) => (kind === "short" ? null : reduced ? "Breathe slowly" : inhale ? "Breathe in" : "Breathe out");
   if (reduced) {
     const times = { ms: STILL_MS, lengthMs, leavingMs: null };
     if (minimal) return { ...EMPTY, frame: miniBreakFrame(times, kind, true) };
     const frame = breakFrame(times, kind, true);
-    return { frame, pill: null, column: { opacity: frame.text, count: formatDuration(lengthMs), left: 1, cue: cue(true) } };
+    return { frame, pill: null, column: { opacity: frame.text, count: formatDuration(lengthMs), left: 1 } };
   }
 
   const t = ms - BEFORE_MS;
@@ -178,6 +175,6 @@ export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, le
   return {
     frame: { ...frame, u: { ...frame.u, edge: light.u.edge, leak: light.u.leak } },
     pill: pill.done ? null : pill,
-    column: { opacity: frame.text, count: formatDuration(lengthMs - b), left: frame.left, cue: cue(frame.inhale) },
+    column: { opacity: frame.text, count: formatDuration(lengthMs - b), left: frame.left },
   };
 }

@@ -93,15 +93,26 @@ describe("one pass of a reminder in the onboarding's preview", () => {
     expect(previewAt("long", "full", 0, 300_000, true).column?.count).toBe("5:00");
   });
 
-  it("gives the long break one whole breath, and the eye break no cue", () => {
+  it("gives the long break's ring one whole swell and settle", () => {
     const loop = previewPassMs("long", "full", 300_000);
-    const cues = Array.from({ length: Math.floor(loop / 100) }, (_, i) => previewAt("long", "full", i * 100, 300_000, false).column)
-      .filter((column) => column && column.opacity > 0.9)
-      .map((column) => column!.cue);
-    expect(cues.filter((cue) => cue === "Breathe in").length * 100).toBeGreaterThan(TIME.breath.in * 0.6);
-    // The breath out ends as the lid lifts, after the text has gone.
-    expect(cues.filter((cue) => cue === "Breathe out").length * 100).toBeGreaterThan(TIME.breath.out * 0.8);
-    expect(previewAt("short", "full", 6000, 20_000, false).column?.cue).toBeNull();
+    const ring = Array.from({ length: Math.floor(loop / 100) }, (_, i) => previewAt("long", "full", i * 100, 300_000, false))
+      .filter((moment) => moment.column && moment.column.opacity > 0.9)
+      .map((moment) => moment.frame.u.breath);
+    const fullest = ring.indexOf(Math.max(...ring));
+    expect(ring[fullest]).toBeGreaterThan(0.99);
+    // It settles again as the lid lifts, after the text has gone.
+    expect(ring[ring.length - 1]).toBeLessThan(0.25);
+    expect(fullest * 100).toBeGreaterThan(TIME.breath.in * 0.6);
+    expect((ring.length - fullest) * 100).toBeGreaterThan(TIME.breath.out * 0.6);
+  });
+
+  it("shows nothing in a break's column but the count and the line", () => {
+    for (const kind of ["short", "long"] as const) {
+      for (const reduced of [false, true]) {
+        const column = previewAt(kind, "full", 6000, LENGTH[kind], reduced).column;
+        expect(Object.keys(column!).sort(), `${kind} ${reduced}`).toEqual(["count", "left", "opacity"]);
+      }
+    }
   });
 
   it("is one still picture with reduced motion", () => {
@@ -113,7 +124,6 @@ describe("one pass of a reminder in the onboarding's preview", () => {
         expect(light(kind, style, 0, true), `${kind} ${style}`).toBeGreaterThan(0.3);
       }
     }
-    expect(previewAt("long", "full", 0, 300_000, true).column?.cue).toBe("Breathe slowly");
     expect(previewAt("short", "full", 0, 20_000, true).pill).toBeNull();
   });
 

@@ -183,15 +183,13 @@ describe("breakFrame", () => {
     expect(breakFrame(running(at), "long", false).u.bloom).toBe(1);
   });
 
-  it("the ring breathes in for 4 s and out for 6 s", () => {
-    const breath = (sinceRing: number) => breakFrame(running(I.ring + sinceRing, 300_000), "long", false);
-    expect(breath(0)).toMatchObject({ u: { breath: 0 }, inhale: true });
-    expect(breath(2000).u.breath).toBeCloseTo(0.5);
-    expect(breath(4000).u.breath).toBeCloseTo(1);
-    expect(breath(4000).inhale).toBe(false);
-    expect(breath(7000).u.breath).toBeCloseTo(0.5);
-    expect(breath(10_000)).toMatchObject({ inhale: true });
-    expect(breath(10_000).u.breath).toBeCloseTo(0);
+  it("the ring swells for 4 s and settles for 6 s", () => {
+    const breath = (sinceRing: number) => breakFrame(running(I.ring + sinceRing, 300_000), "long", false).u.breath;
+    expect(breath(0)).toBe(0);
+    expect(breath(2000)).toBeCloseTo(0.5);
+    expect(breath(4000)).toBeCloseTo(1);
+    expect(breath(7000)).toBeCloseTo(0.5);
+    expect(breath(10_000)).toBeCloseTo(0);
   });
 
   it("at the end the sky brightens for a beat, then the lid lifts", () => {

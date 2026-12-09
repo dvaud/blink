@@ -27,7 +27,7 @@ ui            Vite multi-page frontend, one entry per window
   nudge, break, toast   framework-free TypeScript
   effects/      the design's tokens and timings (design.ts), its shader (material.ts), what each reminder
                 looks like at a moment in time (frames.ts), the chime
-  lib/          bindings.ts (generated types), api.ts (typed commands and events), log.ts, tips.ts
+  lib/          bindings.ts (generated types), api.ts (typed commands and events), log.ts
 design        reminders.html: the mock-up the reminders' look and motion were agreed on (open it in a browser)
               icon.html, menu-bar-icon.html: source designs rendered by scripts/render-icon.mjs
 schema        JSON Schemas generated from the core types shared with the frontend
@@ -148,7 +148,8 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    work, and it ends on its own after 20 s with a soft chime (Kalimba by default, changeable in settings to
    Marimba, Felt piano or Modern; once, also with several monitors). No chime after Skip or Snooze, or with
    "Chime when a break ends" switched off. A **long break** looks the same in other colours, with a ring round
-   the text that swells and settles ("Breathe in" / "Breathe out").
+   the text that swells and settles. Both show only the break's name, the countdown, the line and the two
+   buttons: no tip, no "Breathe in".
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
    and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
    Skip. When the break starts, the edge light fades under the closing sky without a flash.

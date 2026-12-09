@@ -35,15 +35,6 @@ body {
 
 /* ── shared parts ──────────────────────────────────────── */
 
-/* Short cues on the break screen: spaced capitals. */
-.cue {
-  font-size: calc(var(--u) * 1.35);
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  text-indent: 0.22em;
-  text-transform: uppercase;
-}
-
 .glass {
   border-radius: 99px;
   background: var(--glass);
@@ -271,8 +262,8 @@ body.nudge.no-webgl::after {
 
 /* ── break ─────────────────────────────────────────────── */
 
-/* Both breaks are the same centred column, part for part: title, tip, count, line of light,
-   buttons. */
+/* Both breaks are the same centred column, part for part: title, count, line of light, buttons.
+   Nothing else: the user had the tips and the breathing cue taken off. */
 .break .content {
   position: fixed;
   inset: 0;
@@ -284,25 +275,11 @@ body.nudge.no-webgl::after {
   opacity: 0;
 }
 
-.break .head {
-  display: grid;
-  gap: calc(var(--u) * 1.5);
-  justify-items: center;
-}
-
 .break .title {
   margin: 0;
   font-size: calc(var(--u) * 2.5);
   font-weight: 600;
   letter-spacing: 0.01em;
-}
-
-.break .tip {
-  margin: 0;
-  max-width: 90vw;
-  font-size: calc(var(--u) * 1.85);
-  font-weight: 400;
-  opacity: 0.72;
 }
 
 .break .count {
@@ -315,32 +292,12 @@ body.nudge.no-webgl::after {
 
 .break .line { width: calc(var(--u) * 30); }
 
-.break .actions {
-  position: relative;
-  margin-top: calc(var(--u) * 0.6);
-}
+.break .actions { margin-top: calc(var(--u) * 0.6); }
 
-/* The long break adds only the breathing ring, drawn by the shader round the whole column, and
-   its cue, which hangs below the buttons inside the ring without moving anything in the column. */
-.break[data-kind="long"] .tip { max-width: calc(var(--u) * 40); } /* wraps before it reaches the ring */
+/* The long break adds only the ring, drawn by the shader round the whole column. */
 
-.break .breath {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: calc(var(--u) * 2.2);
-  white-space: nowrap;
-  opacity: 0.72;
-}
-
-/* Strict mode has no buttons: the cue takes their place. */
-.break .actions.strict button { display: none; }
-.break .actions.strict .breath {
-  position: static;
-  transform: none;
-  margin-top: calc(var(--u) * 0.4);
-}
+/* Strict mode has no buttons: the column ends with the line. */
+.break .actions.strict { display: none; }
 
 .break .error {
   position: absolute;
@@ -358,11 +315,9 @@ body.break.no-webgl::before {
   opacity: var(--light, 0);
 }
 
-/* With "Increase contrast" (macOS) or a high-contrast setting: the softer text is full strength,
-   and the glass and buttons get firmer edges. */
+/* With "Increase contrast" (macOS) or a high-contrast setting: the glass and buttons get firmer
+   edges. */
 @media (prefers-contrast: more) {
-  .break .tip,
-  .break .breath { opacity: 1; }
   .glass,
   button,
   .toast .pill,

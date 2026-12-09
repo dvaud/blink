@@ -643,26 +643,11 @@ html.ob-curtain-on::-webkit-scrollbar {
   opacity: 0;
 }
 
-.obs-head {
-  display: grid;
-  gap: calc(var(--u) * 1.5);
-  justify-items: center;
-}
-
 .obs-title {
   font-size: calc(var(--u) * 2.5);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
-
-.obs-tip {
-  max-width: calc(var(--u) * 90);
-  font-size: calc(var(--u) * 1.85);
-  font-weight: 400;
-  opacity: 0.72;
-}
-
-.ob-screen[data-kind="long"] .obs-tip { max-width: calc(var(--u) * 40); }
 
 .obs-count {
   font-size: calc(var(--u) * 11);
@@ -689,7 +674,6 @@ html.ob-curtain-on::-webkit-scrollbar {
 }
 
 .obs-actions {
-  position: relative;
   display: flex;
   gap: calc(var(--u) * 0.7);
   margin-top: calc(var(--u) * 0.6);
@@ -703,22 +687,6 @@ html.ob-curtain-on::-webkit-scrollbar {
   border: 1px solid rgb(255 255 255 / 0.16);
   background: rgb(255 255 255 / 0.07);
   white-space: nowrap;
-}
-
-/* The long break's cue hangs below the buttons, inside the ring. */
-.obs-cue {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: calc(var(--u) * 2.2);
-  white-space: nowrap;
-  font-size: calc(var(--u) * 1.35);
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  text-indent: 0.22em;
-  text-transform: uppercase;
-  opacity: 0.72;
 }
 
 /* The warning pill: the rules of `.toast` in overlay.css. The real one has the size of a system
@@ -813,8 +781,6 @@ html.ob-curtain-on::-webkit-scrollbar {
 .obs-pill .obs-btn.primary { color: var(--lead-hi); }
 
 @media (prefers-contrast: more) {
-  .obs-tip,
-  .obs-cue { opacity: 1; }
   .obs-btn,
   .obs-pill { border-color: rgb(255 255 255 / 0.5); }
   .obs-pill .obs-btn { color: var(--ink); }

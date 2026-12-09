@@ -7,7 +7,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ROLES, cssVariables } from "../effects/design";
 import { MaterialLayer, prefersReducedMotion } from "../effects/materialLayer";
-import { TIPS } from "../lib/tips";
 import { previewAt, sequenceAt, type PreviewKind, type PreviewStyle } from "./previewModel";
 
 const NAMES: Record<PreviewKind, string> = { nudge: "Blink nudge", short: "Eye break", long: "Long break" };
@@ -40,7 +39,6 @@ export function ReminderPreview(props: {
   const column = useRef<HTMLDivElement>(null);
   const count = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLElement>(null);
-  const cue = useRef<HTMLDivElement>(null);
   const playing = useRef(onPlaying);
   playing.current = onPlaying;
 
@@ -126,7 +124,6 @@ export function ReminderPreview(props: {
         if (moment.column) {
           if (line.current) line.current.style.transform = `scaleX(${moment.column.left})`;
           setText(count.current, moment.column.count);
-          setText(cue.current, moment.column.cue ?? "");
         }
       }
     };
@@ -196,16 +193,12 @@ export function ReminderPreview(props: {
 
         {/* The break screen's column, part for part (break.html). */}
         <div ref={column} className="obs-column" aria-hidden="true">
-          <div className="obs-head">
-            <div className="obs-title">{NAMES[breakKind]}</div>
-            <div className="obs-tip">{TIPS[breakKind][0]}</div>
-          </div>
+          <div className="obs-title">{NAMES[breakKind]}</div>
           <div ref={count} className="obs-count" />
           <div className="obs-line"><i ref={line} /></div>
           <div className="obs-actions">
             <span className="obs-btn">Snooze</span>
             <span className="obs-btn">Skip</span>
-            <div ref={cue} className="obs-cue" />
           </div>
         </div>
 
