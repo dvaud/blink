@@ -783,6 +783,225 @@ fn snoozing_an_eye_break_leaves_the_long_break_alone() {
     assert_eq!(sim.s.status().next_break.unwrap().in_ms, 90 * SEC);
 }
 
+/// Works until a break starts, and says whether it had a warning and its form.
+fn work_until_break(sim: &mut Sim, limit: Millis) -> (bool, bool) {
+    let mut warned = false;
+    while sim.now < limit {
+        sim.work(sim.now + TICK);
+        for (_, event) in sim.take() {
+            match event {
+                Event::WarningStarted { .. } => warned = true,
+                Event::BreakStarted { minimal, .. } => return (warned, minimal),
+                _ => {}
+            }
+        }
+    }
+    panic!("no break before {limit}");
+}
+
+fn snoozes(sim: &Sim) -> u32 {
+    sim.s.snapshot(sim.now).snoozes
+}
+
+#[test]
+fn a_break_snoozed_twice_comes_back_minimised() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    assert!(!sim.s.status().minimised_by_snooze);
+    // The first return keeps the promise: a warning, then the screen closes.
+    assert_eq!(work_until_break(&mut sim, now + 3 * MIN), (true, false));
+    // Snoozed again, from the break screen this time.
+    let now = sim.now;
+    ok(sim.s.snooze(now));
+    assert!(sim.s.status().minimised_by_snooze);
+    sim.work(now + 2 * MIN - SEC);
+    assert!(sim.take().is_empty());
+    // The second return: no warning, only the line on the screen edges.
+    assert_eq!(
+        work_until_break(&mut sim, now + 2 * MIN + SEC),
+        (false, true)
+    );
+    assert!(sim.s.status().minimised_by_snooze);
+    // And so it stays while it is snoozed on.
+    let now = sim.now;
+    ok(sim.s.snooze(now));
+    assert_eq!(
+        work_until_break(&mut sim, now + 2 * MIN + SEC),
+        (false, true)
+    );
+    // Once it has played, the next break is an ordinary one.
+    sim.work(sim.now + 21 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert_eq!(snoozes(&sim), 0);
+    assert!(!sim.s.status().minimised_by_snooze);
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 11 * MIN), (true, false));
+}
+
+#[test]
+fn two_snoozed_warnings_count_like_snoozed_breaks() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    assert_eq!(work_until_break(&mut sim, now + 3 * MIN), (false, true));
+}
+
+#[test]
+fn with_the_setting_off_a_snoozed_break_always_comes_back_in_full() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.minimise_on_second_snooze = false;
+    let mut sim = Sim::new(s);
+    let mut now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    for _ in 0..4 {
+        ok(sim.s.snooze(now));
+        assert!(!sim.s.status().minimised_by_snooze);
+        now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    }
+    assert_eq!(work_until_break(&mut sim, now + MIN), (false, false));
+}
+
+#[test]
+fn in_strict_mode_a_snoozed_break_always_comes_back_in_full() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.strict_mode = true;
+    let mut sim = Sim::new(s);
+    // Only the warning can be snoozed there.
+    let mut now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    for _ in 0..3 {
+        ok(sim.s.snooze(now));
+        assert!(!sim.s.status().minimised_by_snooze);
+        now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    }
+    assert_eq!(work_until_break(&mut sim, now + MIN), (false, false));
+    assert_eq!(sim.s.snooze(sim.now), Err(CommandError::Strict));
+}
+
+#[test]
+fn a_break_taken_or_skipped_ends_the_run_of_snoozes() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    // Snoozed once, then taken: the next break's first snooze is a first snooze again.
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    assert_eq!(work_until_break(&mut sim, now + 3 * MIN), (true, false));
+    sim.rest(sim.now + 21 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert_eq!(snoozes(&sim), 0);
+    let from = sim.now;
+    let now = work_until_warning(&mut sim, BreakKind::Short, from + 11 * MIN);
+    ok(sim.s.snooze(now));
+    assert_eq!(work_until_break(&mut sim, now + 3 * MIN), (true, false));
+    // Snoozed a second time, then skipped as it comes back minimised.
+    ok(sim.s.snooze(sim.now));
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 3 * MIN), (false, true));
+    ok(sim.s.skip(sim.now));
+    assert_eq!(snoozes(&sim), 0);
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 11 * MIN), (true, false));
+}
+
+#[test]
+fn time_away_ends_the_run_of_snoozes() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    assert_eq!(snoozes(&sim), 2);
+    // Away for longer than an eye break: it is no longer due, and the one after it must not
+    // come minimised for snoozes it never had.
+    sim.rest(now + 90 * SEC);
+    assert_eq!(snoozes(&sim), 0);
+    assert!(!sim.s.status().minimised_by_snooze);
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 11 * MIN), (true, false));
+}
+
+#[test]
+fn a_break_asked_for_by_hand_is_not_minimised_by_snoozes() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    // During the wait, "Take a break now": it closes the screen.
+    let events = ok(sim.s.take_break(BreakKind::Short, sim.now));
+    assert!(matches!(
+        events[0],
+        Event::BreakStarted { minimal: false, .. }
+    ));
+    assert!(!sim.s.status().minimised_by_snooze);
+    // The same while the minimised one is playing: it starts over in full.
+    ok(sim.s.snooze(sim.now));
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 3 * MIN), (false, true));
+    let events = ok(sim.s.take_break(BreakKind::Short, sim.now));
+    assert!(matches!(
+        events[..],
+        [
+            Event::BreakEnded {
+                outcome: Outcome::Cancelled,
+                ..
+            },
+            Event::BreakStarted { minimal: false, .. }
+        ]
+    ));
+}
+
+#[test]
+fn the_run_of_snoozes_survives_a_quick_restart() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    restart(&mut sim, 5 * SEC);
+    assert!(sim.s.status().minimised_by_snooze);
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 3 * MIN), (false, true));
+    // A night off is time away: nothing is left of it.
+    ok(sim.s.snooze(sim.now));
+    restart(&mut sim, 8 * 60 * MIN);
+    assert_eq!(snoozes(&sim), 0);
+}
+
+#[test]
+fn a_nudge_is_not_minimised_by_snoozes() {
+    let mut s = settings();
+    s.snooze_secs = 5 * 60;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 6 * MIN);
+    ok(sim.s.snooze(now));
+    sim.work(now + 4 * MIN);
+    let log = sim.take();
+    assert!(!log.is_empty());
+    for (_, event) in log {
+        assert!(
+            matches!(event, Event::BlinkNudge { minimal: false, .. }),
+            "{event:?}"
+        );
+    }
+}
+
 #[test]
 fn time_away_during_a_pause_counts_as_a_break() {
     let mut s = settings();

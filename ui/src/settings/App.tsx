@@ -509,6 +509,18 @@ function Controls(props: {
                 <NumberInput label="Snooze for, in minutes" describedBy={describedBy} value={draft.snoozeSecs / 60} unit="min" step={0.5} invalid={bad("snoozeSecs")} onChange={(v) => change((s) => ({ ...s, snoozeSecs: Math.round(v * 60) }))} />
               )}
             </Field>
+            <Toggle
+              label="Minimise on second snooze"
+              hint={
+                minimal
+                  ? "Not used while reminders are always minimised."
+                  : draft.strictMode
+                    ? "Not used in strict mode: a break that comes always closes the screen."
+                    : "Snoozed twice in a row, a break comes back as a thin line on the screen edges."
+              }
+              checked={draft.minimiseOnSecondSnooze}
+              onChange={(minimiseOnSecondSnooze) => change((s) => ({ ...s, minimiseOnSecondSnooze }))}
+            />
           </Group>
           <Group title="Sound">
             <Toggle
@@ -868,6 +880,7 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
   if (status.heldBy) note = HOLD_REASON[status.heldBy];
   else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted] ?? null;
   else if (settings?.style === "minimal") note = { text: "Reminders are always minimised: a thin line of light on the screen edges.", page: "advanced" };
+  else if (status.minimisedBySnooze) note = { text: "Snoozed twice: this break is minimised, a thin line of light on the screen edges.", page: "breaks" };
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
   let headline = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {

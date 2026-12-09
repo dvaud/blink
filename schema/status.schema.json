@@ -35,6 +35,10 @@
         }
       ]
     },
+    "minimisedBySnooze": {
+      "description": "The break was snoozed twice in a row, so it comes back (or is playing) in its minimal\nform ([`Settings::minimise_on_second_snooze`]).",
+      "type": "boolean"
+    },
     "nextBlinkInMs": {
       "type": [
         "integer",
@@ -78,7 +82,8 @@
     }
   },
   "required": [
-    "state"
+    "state",
+    "minimisedBySnooze"
   ],
   "$defs": {
     "BreakKind": {

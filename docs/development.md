@@ -153,6 +153,11 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
    and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
    Skip. When the break starts, the edge light fades under the closing sky without a flash.
+   **Snoozed twice** (Settings → Breaks, "Snooze for" on 0.5 min): snooze the warning; the break comes back
+   with its warning and closes the screen. Snooze it again: now it comes back without a warning, as the line
+   on the screen edges, and the Overview says "Snoozed twice: this break is minimised". Once it has played
+   (or after Skip, or two minutes away) the next break is in full again. With "Minimise on second snooze"
+   off, or with strict mode on, every return has its warning and closes the screen.
 5. **Idle**: stop touching the keyboard and mouse. The idle counter (Settings → Advanced → Detection right
    now) climbs, and after 2 min the state becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).

@@ -58,6 +58,11 @@
       "type": "boolean",
       "default": true
     },
+    "minimiseOnSecondSnooze": {
+      "description": "A break snoozed twice in a row comes back in its minimal form (and stays so while it is\nsnoozed on): whoever says \"not now\" twice is busy, so it stops covering the screen. Not\nin strict mode, where a break that comes is a break that closes the screen.",
+      "type": "boolean",
+      "default": true
+    },
     "preBreakWarningSecs": {
       "description": "Seconds of warning before a break starts (0 starts breaks without warning).",
       "type": "integer",

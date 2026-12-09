@@ -134,6 +134,24 @@ fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
 }
 
 #[test]
+fn a_break_snoozed_twice_is_minimised_by_default_and_the_choice_is_kept() {
+    assert!(Settings::default().minimise_on_second_snooze);
+    // Files from before the setting get the default.
+    assert!(
+        Settings::from_json(r#"{"snoozeSecs": 120}"#)
+            .unwrap()
+            .minimise_on_second_snooze
+    );
+    let off = Settings {
+        minimise_on_second_snooze: false,
+        ..Settings::default()
+    };
+    let json = off.to_json();
+    assert!(json.contains("\"minimiseOnSecondSnooze\": false"), "{json}");
+    assert_eq!(Settings::from_json(&json).unwrap(), off);
+}
+
+#[test]
 fn break_end_chime_defaults_to_kalimba_and_loads_leniently() {
     assert_eq!(Settings::default().break_end_chime, BreakChime::Kalimba);
     // Files from before the chime could be chosen get the new default.

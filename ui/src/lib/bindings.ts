@@ -29,6 +29,12 @@ preBreakWarningSecs: number,
  */
 snoozeSecs: number, 
 /**
+ * A break snoozed twice in a row comes back in its minimal form (and stays so while it is
+ * snoozed on): whoever says "not now" twice is busy, so it stops covering the screen. Not
+ * in strict mode, where a break that comes is a break that closes the screen.
+ */
+minimiseOnSecondSnooze: boolean, 
+/**
  * Strict mode removes Skip, Snooze and Pause while a break is running.
  */
 strictMode: boolean, 
@@ -195,7 +201,12 @@ pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | 
 /**
  * When the work hours begin again; set while the state is `offHours`.
  */
-hoursBegin: HoursStart | null, };
+hoursBegin: HoursStart | null, 
+/**
+ * The break was snoozed twice in a row, so it comes back (or is playing) in its minimal
+ * form ([`Settings::minimise_on_second_snooze`]).
+ */
+minimisedBySnooze: boolean, };
 
 export type State = "working" | "idle" | "busy" | "paused" | "excluded" | "offHours" | "warning" | "onBreak";
 

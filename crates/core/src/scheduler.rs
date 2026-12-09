@@ -27,6 +27,12 @@
 //! user chose that style for everything. A minimal break starts without a warning, because it
 //! closes nothing.
 //!
+//! A break snoozed twice in a row comes back in its minimal form too
+//! ([`Settings::minimise_on_second_snooze`], not in strict mode): the first return has its
+//! warning and closes the screen, as promised; who then says "not now" again is busy, and gets
+//! the line on the screen edges from there on. The count starts over when a break timer does:
+//! the break was taken, skipped or cancelled, or the user was away for long enough to rest.
+//!
 //! The user may also choose the hours in which reminders come ([`WorkHours`]). Outside them
 //! nothing starts by itself (a warning showing is withdrawn, a break running finishes), the
 //! timers stand at zero so every interval starts fresh when the hours begin, and screen time and
@@ -260,6 +266,9 @@ pub struct Status {
     pub next_blink_in_ms: Option<Millis>,
     /// When the work hours begin again; set while the state is `offHours`.
     pub hours_begin: Option<HoursStart>,
+    /// The break was snoozed twice in a row, so it comes back (or is playing) in its minimal
+    /// form ([`Settings::minimise_on_second_snooze`]).
+    pub minimised_by_snooze: bool,
 }
 
 impl Status {
@@ -299,7 +308,8 @@ pub struct TickOutput {
     pub hours_began: bool,
 }
 
-/// What survives a restart of the app: the active time each timer has counted, and a pause.
+/// What survives a restart of the app: the active time each timer has counted, how often the
+/// break that is coming was snoozed, and a pause.
 /// A warning or break in progress is not kept; its timer is still due, so it is warned about
 /// again after a quick restart.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +320,8 @@ pub struct Snapshot {
     pub blink_ms: Millis,
     pub short_ms: Millis,
     pub long_ms: Millis,
+    /// Snoozes in a row of the break that is coming.
+    pub snoozes: u32,
     pub paused: bool,
     /// When a timed pause ends. `None` with `paused` set means paused until resumed.
     pub paused_until: Option<Millis>,
@@ -373,6 +385,9 @@ pub struct Scheduler {
     settings: Settings,
     phase: Phase,
     elapsed: Elapsed,
+    /// How many times in a row the break that is coming was snoozed. Back to 0 whenever a break
+    /// timer starts over.
+    snoozes: u32,
     /// `Some(None)`: paused until resumed. `Some(Some(t))`: paused until `t`.
     paused: Option<Option<Millis>>,
     activity: Activity,
@@ -409,6 +424,7 @@ impl Scheduler {
             settings,
             phase: Phase::Working,
             elapsed: Elapsed::default(),
+            snoozes: 0,
             paused: None,
             activity: Activity::Active,
             last_tick: None,
@@ -436,6 +452,7 @@ impl Scheduler {
             short: snapshot.short_ms,
             long: snapshot.long_ms,
         };
+        scheduler.snoozes = snapshot.snoozes;
         if snapshot.paused {
             scheduler.paused = Some(snapshot.paused_until);
         }
@@ -449,6 +466,7 @@ impl Scheduler {
             blink_ms: self.elapsed.blink,
             short_ms: self.elapsed.short,
             long_ms: self.elapsed.long,
+            snoozes: self.snoozes,
             paused: self.paused.is_some(),
             paused_until: self.paused.flatten(),
         }
@@ -467,9 +485,11 @@ impl Scheduler {
         }
         if settings.short_break.enabled && !old.short_break.enabled {
             self.elapsed.short = 0;
+            self.snoozes = 0;
         }
         if settings.long_break.enabled && !old.long_break.enabled {
             self.elapsed.long = 0;
+            self.snoozes = 0;
         }
         self.settings = settings;
     }
@@ -591,6 +611,7 @@ impl Scheduler {
             // Outside the hours the timers stand at zero on every tick (during a break, away or
             // paused too), so every interval starts fresh when the hours begin.
             self.elapsed = Elapsed::default();
+            self.snoozes = 0;
         }
         out.hours_began = begun;
 
@@ -661,20 +682,21 @@ impl Scheduler {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                } else if self.minimal_now() {
-                    // A fullscreen app that gets minimal reminders came to the front: the
-                    // warning goes, and the break starts in its minimal form.
+                } else if self.break_minimal_now() {
+                    // A fullscreen app that gets minimal reminders came to the front (or the
+                    // settings changed): the warning goes, and the break starts in its minimal
+                    // form.
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                    self.start_break(kind, now, &mut out.events);
+                    self.start_break(kind, true, now, &mut out.events);
                 } else if now >= ends_at {
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Started,
                     });
-                    self.start_break(kind, now, &mut out.events);
+                    self.start_break(kind, false, now, &mut out.events);
                 }
                 return out;
             }
@@ -743,7 +765,8 @@ impl Scheduler {
 
     /// Starts a break right away (from the tray, a shortcut or the warning toast). A minimal
     /// break that is running starts over as the break asked for: it is only a line on the screen
-    /// edges, and whoever asks for a break by hand has probably not seen it.
+    /// edges, and whoever asks for a break by hand has probably not seen it. A break asked for
+    /// is never minimised for having been snoozed: that is for breaks that come by themselves.
     pub fn take_break(&mut self, kind: BreakKind, now: Millis) -> Result<Vec<Event>, CommandError> {
         let mut events = Vec::new();
         match self.phase {
@@ -778,7 +801,7 @@ impl Scheduler {
         if self.paused.take().is_some() {
             events.push(Event::Resumed);
         }
-        self.start_break(kind, now, &mut events);
+        self.start_break(kind, self.minimal_now(), now, &mut events);
         Ok(events)
     }
 
@@ -805,7 +828,9 @@ impl Scheduler {
         Ok(events)
     }
 
-    /// Postpones the running warning or break by the snooze time.
+    /// Postpones the running warning or break by the snooze time. It comes back with its warning
+    /// the first time, and in its minimal form once it was snoozed twice in a row
+    /// ([`Settings::minimise_on_second_snooze`]).
     pub fn snooze(&mut self, _now: Millis) -> Result<Vec<Event>, CommandError> {
         let (kind, in_break) = match self.phase {
             Phase::Working => return Err(CommandError::NothingToEnd),
@@ -814,6 +839,7 @@ impl Scheduler {
             Phase::Break { kind, .. } => (kind, true),
         };
         self.phase = Phase::Working;
+        self.snoozes = self.snoozes.saturating_add(1);
         let due_in = secs(self.settings.snooze_secs);
         let interval = secs(self.reminder(kind).interval_secs);
         *self.elapsed_mut(kind) = interval.saturating_sub(due_in);
@@ -951,6 +977,9 @@ impl Scheduler {
                 .local
                 .filter(|_| off)
                 .and_then(|local| self.settings.work_hours.next_start_at(local)),
+            // Not during a break asked for by hand meanwhile, which closes the screen.
+            minimised_by_snooze: self.snoozed_twice()
+                && !matches!(self.phase, Phase::Break { minimal: false, .. }),
         }
     }
 
@@ -971,6 +1000,18 @@ impl Scheduler {
             || self.outlasted.is_some()
             || (self.settings.smart_pause.fullscreen == FullscreenReminders::Minimal
                 && self.fullscreen)
+    }
+
+    /// The break that is coming was snoozed twice in a row, and so takes its minimal form. Never
+    /// in strict mode: there a break that comes closes the screen.
+    fn snoozed_twice(&self) -> bool {
+        self.settings.minimise_on_second_snooze && !self.settings.strict_mode && self.snoozes >= 2
+    }
+
+    /// A break that starts by itself now takes its minimal form: as any reminder would
+    /// ([`Scheduler::minimal_now`]), or because it was snoozed twice.
+    fn break_minimal_now(&self) -> bool {
+        self.minimal_now() || self.snoozed_twice()
     }
 
     fn reminder(&self, kind: BreakKind) -> ReminderSettings {
@@ -1057,8 +1098,9 @@ impl Scheduler {
     fn start_warning(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
         let warning = secs(self.settings.pre_break_warning_secs);
         // A minimal break closes nothing, so there is nothing to warn about.
-        if warning == 0 || self.minimal_now() {
-            self.start_break(kind, now, events);
+        let minimal = self.break_minimal_now();
+        if warning == 0 || minimal {
+            self.start_break(kind, minimal, now, events);
             return;
         }
         let ends_at = now + warning;
@@ -1074,10 +1116,15 @@ impl Scheduler {
         });
     }
 
-    fn start_break(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
+    fn start_break(
+        &mut self,
+        kind: BreakKind,
+        minimal: bool,
+        now: Millis,
+        events: &mut Vec<Event>,
+    ) {
         let ends_at = now + secs(self.reminder(kind).duration_secs);
         let strict = self.settings.strict_mode;
-        let minimal = self.minimal_now();
         self.phase = Phase::Break {
             kind,
             started_at: now,
@@ -1102,8 +1149,10 @@ impl Scheduler {
         events.push(Event::BreakEnded { kind, outcome });
     }
 
-    /// A long break also covers the short break and blink; a short break covers blink.
+    /// A long break also covers the short break and blink; a short break covers blink. The
+    /// break is dealt with, so the next one was not snoozed.
     fn reset_for(&mut self, kind: BreakKind) {
+        self.snoozes = 0;
         match kind {
             BreakKind::Long => self.elapsed = Elapsed::default(),
             BreakKind::Short => {
@@ -1123,9 +1172,11 @@ impl Scheduler {
         self.elapsed.blink = 0;
         if idle >= secs(self.settings.short_break.duration_secs) {
             self.elapsed.short = 0;
+            self.snoozes = 0;
         }
         if idle >= secs(self.settings.long_break.duration_secs) {
             self.elapsed.long = 0;
+            self.snoozes = 0;
         }
     }
 }

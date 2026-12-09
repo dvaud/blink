@@ -115,6 +115,14 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `engine::survive`, so a panic costs one tick, not every reminder after it.
   Being outside the work hours (`State::OffHours`, `Hold::OffHours`, with `Status::hours_begin`) is such
   a reason too, but the user's own choice and no signal: like a pause, `MAX_HOLD_MS` doesn't apply to it.
+- A break snoozed twice in a row comes back minimised (`Settings::minimise_on_second_snooze`, on by
+  default, the switch under "Snooze for" on the "Breaks" page; never in strict mode). The first return
+  stays in full with its warning: the user agreed to that because a snooze is a promise to come back, and
+  minimising from the first snooze would make Snooze another Skip. The scheduler counts the snoozes in a
+  row (`Scheduler::snoozes`, kept in `Snapshot`) and starts the count over wherever a break timer starts
+  over; a new place that resets a break timer must reset it too, or a fresh break comes minimised for
+  snoozes it never had. A break asked for by hand and the blink nudge are never minimised by it.
+  `Status::minimised_by_snooze` says so on the Overview, and the log has a line for it.
 - Excluded apps (`Settings::excluded_apps`, none by default, on the settings window's "Smart pause" page)
   pause Blink completely while one of them is open: `Signals::excluded_app`, `State::Excluded`,
   `Hold::ExcludedApp`. It is a pause, not a hold: no reminder starts by itself, the timers stand still and

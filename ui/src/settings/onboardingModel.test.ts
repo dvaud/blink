@@ -19,6 +19,7 @@ const baseSettings: Settings = {
   longBreak: { enabled: true, intervalSecs: 3600, durationSecs: 300 },
   preBreakWarningSecs: 10,
   snoozeSecs: 300,
+  minimiseOnSecondSnooze: true,
   strictMode: false,
   breakEndSound: true,
   breakEndChime: "kalimba",

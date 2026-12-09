@@ -225,6 +225,15 @@ fn log_excluded(logged: &mut Option<String>, open: &Option<String>) {
     logged.clone_from(open);
 }
 
+/// Says in the log that the break was snoozed twice and so comes back minimised, when that
+/// begins: a tester who expected the break screen finds the reason there.
+fn log_snoozed(logged: &mut bool, status: &Status) {
+    if status.minimised_by_snooze && !*logged {
+        log::info!("the break was snoozed twice in a row; it comes back minimised");
+    }
+    *logged = status.minimised_by_snooze;
+}
+
 /// Runs one step of a loop that must outlive anything going wrong in it. A panic (it is logged,
 /// see `lib::log_panics`) ends this step only: without this, one bad tick would end the thread,
 /// and Blink would sit in the tray for good without ever reminding again.
@@ -237,6 +246,7 @@ fn run_ticker(app: &AppHandle) {
     let mut last_save = Instant::now();
     let mut logged: Logged = None;
     let mut logged_excluded: Option<String> = None;
+    let mut logged_snoozed = false;
     // The last offset the OS gave, kept if it can't give one: a wrong one would shift the hours.
     let mut offset: Option<i64> = None;
     loop {
@@ -278,6 +288,7 @@ fn run_ticker(app: &AppHandle) {
                 engine.scheduler.status()
             };
             log_state(&mut logged, &status);
+            log_snoozed(&mut logged_snoozed, &status);
             // Countdowns in the tray change without events.
             tray::refresh(app);
             if last_save.elapsed() >= SAVE_EVERY {

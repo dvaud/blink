@@ -30,6 +30,10 @@ pub struct Settings {
     pub pre_break_warning_secs: u32,
     /// How long "Snooze" postpones a break.
     pub snooze_secs: u32,
+    /// A break snoozed twice in a row comes back in its minimal form (and stays so while it is
+    /// snoozed on): whoever says "not now" twice is busy, so it stops covering the screen. Not
+    /// in strict mode, where a break that comes is a break that closes the screen.
+    pub minimise_on_second_snooze: bool,
     /// Strict mode removes Skip, Snooze and Pause while a break is running.
     pub strict_mode: bool,
     /// Play a soft chime when a break has run its full length: eyes are off the screen then.
@@ -164,6 +168,7 @@ impl Default for Settings {
             },
             pre_break_warning_secs: 10,
             snooze_secs: 5 * 60,
+            minimise_on_second_snooze: true,
             strict_mode: false,
             break_end_sound: true,
             break_end_chime: BreakChime::default(),

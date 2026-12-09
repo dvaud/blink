@@ -88,7 +88,10 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
         ),
         prop_oneof![4 => Just(ReminderStyle::Full), 1 => Just(ReminderStyle::Minimal)],
         prop_oneof![1 => Just(0u32), 4 => 0u32..=120],
-        prop_oneof![3 => 30u32..=600, 1 => 30u32..=7200],
+        (
+            prop_oneof![3 => 30u32..=600, 1 => 30u32..=7200],
+            prop_oneof![3 => Just(true), 1 => Just(false)],
+        ),
         prop_oneof![4 => Just(false), 1 => Just(true)],
         (
             prop_oneof![5 => Just(true), 1 => Just(false)],
@@ -103,7 +106,7 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
         arb_work_hours(),
     )
         .prop_map(
-            |((blink, short, long), style, warning, snooze, strict, smart, hours)| {
+            |((blink, short, long), style, warning, (snooze, minimise), strict, smart, hours)| {
                 let mut s = Settings::default();
                 s.work_hours = hours;
                 s.blink = blink;
@@ -112,6 +115,7 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
                 s.style = style;
                 s.pre_break_warning_secs = warning;
                 s.snooze_secs = snooze;
+                s.minimise_on_second_snooze = minimise;
                 s.strict_mode = strict;
                 (
                     s.smart_pause.idle_enabled,
@@ -179,6 +183,8 @@ enum Toggle {
     Hours,
     Strict,
     Style,
+    /// "Minimise on second snooze".
+    SnoozeForm,
     Blink,
     Short,
     Long,
@@ -267,6 +273,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
             Just(Toggle::Hours),
             Just(Toggle::Strict),
             Just(Toggle::Style),
+            Just(Toggle::SnoozeForm),
             Just(Toggle::Blink),
             Just(Toggle::Short),
             Just(Toggle::Long),
@@ -519,6 +526,7 @@ impl Harness {
                 match toggle {
                     Toggle::Hours => s.work_hours.enabled ^= true,
                     Toggle::Strict => s.strict_mode ^= true,
+                    Toggle::SnoozeForm => s.minimise_on_second_snooze ^= true,
                     Toggle::Style => {
                         s.style = match s.style {
                             ReminderStyle::Full => ReminderStyle::Minimal,
@@ -569,6 +577,13 @@ impl Harness {
         s.style == ReminderStyle::Minimal
             || outlasted
             || (s.smart_pause.fullscreen == FullscreenReminders::Minimal && fullscreen)
+    }
+
+    /// Whether a break snoozed `snoozes` times in a row comes back in its minimal form: from
+    /// the second snooze on, if the user wants that, and never in strict mode.
+    fn snoozed_twice(&self, snoozes: u32) -> bool {
+        let s = self.s.settings();
+        s.minimise_on_second_snooze && !s.strict_mode && snoozes >= 2
     }
 
     fn tick(&mut self) {
@@ -724,9 +739,21 @@ impl Harness {
                  with an excluded app open {excluded} or away {away}: {starts:?}"
             );
         }
+        // The count of snoozes only goes up by a snooze; a tick keeps it or starts it over.
+        assert!(
+            after_snap.snoozes == before_snap.snoozes || after_snap.snoozes == 0,
+            "{} snoozes became {} on a tick",
+            before_snap.snoozes,
+            after_snap.snoozes
+        );
         let minimal = self.minimal_expected(outlasted, fullscreen);
+        // A break that comes by itself is also minimal once it was snoozed twice in a row; a
+        // nudge never is for that. Nothing snoozes during a tick, so the count after it is the
+        // count the break started with.
+        let minimal_break = minimal || self.snoozed_twice(after_snap.snoozes);
         for event in &starts {
-            self.check_start(event, now, minimal);
+            let nudge = matches!(event, Event::BlinkNudge { .. });
+            self.check_start(event, now, if nudge { minimal } else { minimal_break });
             // A nudge doesn't come just before a break, where the two would collide.
             if let Event::BlinkNudge { .. } = event
                 && let Some(next) = after.next_break
@@ -878,6 +905,7 @@ impl Harness {
                 (0, 0, 0),
                 "timers outside the hours"
             );
+            assert_eq!(after_snap.snoozes, 0, "a snoozed break outside the hours");
             self.since = [0; 3];
         }
         assert_eq!(out.hours_began, begun, "the hours began at {local} local");
@@ -917,6 +945,8 @@ impl Harness {
             self.since[0] = 0;
             if rested >= secs(settings.short_break.duration_secs) {
                 assert_eq!(after_snap.short_ms, 0, "away for {rested} ms");
+                // A break timer that starts over was not snoozed.
+                assert_eq!(after_snap.snoozes, 0, "away for {rested} ms");
                 self.since[1] = 0;
             }
             if rested >= secs(settings.long_break.duration_secs) {
@@ -1210,6 +1240,15 @@ impl Harness {
         assert_eq!(status.paused_until, self.paused.flatten());
         let snap = self.s.snapshot(self.wall);
         assert_eq!(snap.paused, self.paused.is_some());
+        // Said while the break is to come or playing minimised, not during one asked for by
+        // hand meanwhile.
+        assert_eq!(
+            status.minimised_by_snooze,
+            self.snoozed_twice(snap.snoozes)
+                && !status
+                    .current
+                    .is_some_and(|c| c.phase == PhaseKind::Break && !c.minimal)
+        );
         match (status.current, self.paused) {
             (Some(c), _) => assert_eq!(
                 status.state,
@@ -1316,8 +1355,18 @@ impl Harness {
                 ),
             }
         }
+        // A break asked for is never minimal for having been snoozed.
         self.check_start(last, now, minimal);
         self.apply(&events, now, false);
+        // A minimal break it replaces is over, like a skipped one; otherwise the count stays.
+        let replaced = before
+            .0
+            .current
+            .is_some_and(|c| c.phase == PhaseKind::Break);
+        assert_eq!(
+            self.s.snapshot(now).snoozes,
+            if replaced { 0 } else { before.1.snoozes }
+        );
         assert!(self.paused.is_none(), "a break by hand ends the pause");
         self.due = [Due::Off; 2];
     }
@@ -1361,6 +1410,7 @@ impl Harness {
         self.apply(&events, now, false);
         let s = self.settings();
         let snap = self.s.snapshot(now);
+        assert_eq!(snap.snoozes, if snooze { before.1.snoozes + 1 } else { 0 });
         if snooze {
             // Due again in the snooze time; a long break takes the eye break with it.
             let due_in = secs(s.snooze_secs);
@@ -1438,6 +1488,15 @@ impl Harness {
                 self.since[1] = 0;
             }
         }
+        // What a pause cancels is dealt with; a snoozed break that is still to come stays so.
+        assert_eq!(
+            self.s.snapshot(now).snoozes,
+            if before.0.current.is_some() {
+                0
+            } else {
+                before.1.snoozes
+            }
+        );
         assert_eq!(self.s.status().paused_until, until);
         self.due = [Due::Off; 2];
     }
@@ -1476,10 +1535,12 @@ impl Harness {
         }
         if new.short_break.enabled && !old.short_break.enabled {
             expected.short_ms = 0;
+            expected.snoozes = 0;
             self.since[1] = 0;
         }
         if new.long_break.enabled && !old.long_break.enabled {
             expected.long_ms = 0;
+            expected.snoozes = 0;
             self.since[2] = 0;
         }
         assert_eq!(after.1, expected);
@@ -1523,9 +1584,11 @@ impl Harness {
             expected.blink_ms = 0;
             if closed >= secs(settings.short_break.duration_secs) {
                 expected.short_ms = 0;
+                expected.snoozes = 0;
             }
             if closed >= secs(settings.long_break.duration_secs) {
                 expected.long_ms = 0;
+                expected.snoozes = 0;
             }
         }
         assert_eq!(restored, expected, "restored after {closed} ms closed");

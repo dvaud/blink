@@ -52,6 +52,8 @@
 
 Over fullscreen apps — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays.
 
+A break you snooze twice in a row comes back this way too (**Minimise on second snooze**, on by default): the first return closes the screen as promised, and after a second "not now" Blink stops covering it.
+
 ## Staying out of the way
 
 <p align="center">
