@@ -110,6 +110,19 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `engine::survive`, so a panic costs one tick, not every reminder after it.
   Being outside the work hours (`State::OffHours`, `Hold::OffHours`, with `Status::hours_begin`) is such
   a reason too, but the user's own choice and no signal: like a pause, `MAX_HOLD_MS` doesn't apply to it.
+- Excluded apps (`Settings::excluded_apps`, none by default, on the settings window's "Smart pause" page)
+  pause Blink completely while one of them is open: `Signals::excluded_app`, `State::Excluded`,
+  `Hold::ExcludedApp`. It is a pause, not a hold: no reminder starts by itself, the timers stand still and
+  no screen time counts (a warning is withdrawn, a running break finishes, what the user asks for by hand
+  still works), and like the hours it is the user's own choice, so `MAX_HOLD_MS` doesn't apply. The tray,
+  the settings window and the log name the app (`Engine::excluded_app`, `Overview::excluded_app`), so the
+  user knows what to close. An app is known by `DesktopApp::id` (the bundle identifier on macOS, the program
+  file's name on Windows) and matched in the core (`open_excluded`, with tests); the adapters only list what
+  is open (`platform::open_apps` for the list to choose from, `open_app_ids` for the ticker, which asks
+  only while an app is excluded). "Open" is what a user would call open: on macOS an app in the Dock, with
+  or without windows; on Windows a program with a window Alt+Tab would list (minimised counts, a program
+  left in the notification area doesn't). The user adds an app by choosing it from the open ones; don't
+  make them type an identifier.
 - The work hours go by local time, which the core never reads: the shell passes the UTC offset on every
   tick (`Scheduler::tick_local`, `engine::utc_offset_ms`), so daylight saving and travel apply at once. The
   rule (inside the hours now, when they next begin, where "Pause until tomorrow" ends) is

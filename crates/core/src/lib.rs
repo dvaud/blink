@@ -1,10 +1,10 @@
 //! Blink's core: everything that decides *when* to remind the user, with no UI or OS code.
 //!
 //! The app shell feeds the [`Scheduler`] a clock reading, the offset of local time from it (for
-//! the user's [`WorkHours`]) and the latest [`Signals`] (idle time, fullscreen, call, the welcome
-//! tour) on every tick, and turns the [`Event`]s it returns into windows, tray updates and stats.
-//! Time is plain milliseconds supplied by the caller, so tests can drive the scheduler through
-//! hours of simulated use instantly.
+//! the user's [`WorkHours`]) and the latest [`Signals`] (idle time, fullscreen, call, an excluded
+//! app, the welcome tour) on every tick, and turns the [`Event`]s it returns into windows, tray
+//! updates and stats. Time is plain milliseconds supplied by the caller, so tests can drive the
+//! scheduler through hours of simulated use instantly.
 //!
 //! The types the frontend sees are defined here too ([`ipc`], [`layout`]), so their TypeScript
 //! and JSON Schema mirrors are generated from one place (see [`generated_files`]).
@@ -28,8 +28,8 @@ pub use scheduler::{
     State, Status, TickOutput, Upcoming,
 };
 pub use settings::{
-    BreakChime, FullscreenReminders, ReminderSettings, ReminderStyle, Settings, SettingsError,
-    SmartPause,
+    BreakChime, DesktopApp, FullscreenReminders, ReminderSettings, ReminderStyle, Settings,
+    SettingsError, SmartPause, open_excluded,
 };
 pub use shortcuts::{Accelerator, AcceleratorError, ShortcutAction, Shortcuts};
 pub use stats::{DayStats, HistoryDay, Stats};
@@ -63,6 +63,7 @@ pub fn typescript() -> String {
         FullscreenReminders::decl(&cfg),
         ReminderSettings::decl(&cfg),
         SmartPause::decl(&cfg),
+        DesktopApp::decl(&cfg),
         WorkHours::decl(&cfg),
         Weekday::decl(&cfg),
         Shortcuts::decl(&cfg),

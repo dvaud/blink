@@ -1065,6 +1065,7 @@ const IN_CALL: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
     in_call: true,
+    excluded_app: false,
     tour: false,
 };
 
@@ -1072,6 +1073,7 @@ const FULLSCREEN: Signals = Signals {
     idle_ms: 0,
     fullscreen: true,
     in_call: false,
+    excluded_app: false,
     tour: false,
 };
 
@@ -1080,6 +1082,7 @@ const TOUR: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
     in_call: false,
+    excluded_app: false,
     tour: true,
 };
 
@@ -2125,4 +2128,223 @@ fn a_restart_during_the_welcome_tour_leaves_nothing_held() {
     let status = restored.status();
     assert_eq!((status.state, status.held_by), (State::Working, None));
     assert_eq!(status.next_blink_in_ms, Some(MIN));
+}
+
+// ── excluded apps ────────────────────────────────────────────────────────────────────────────
+
+/// An app the user excluded is open.
+const EXCLUDED: Signals = Signals {
+    idle_ms: 0,
+    fullscreen: false,
+    in_call: false,
+    excluded_app: true,
+    tour: false,
+};
+
+#[test]
+fn an_excluded_app_pauses_blink_and_the_status_says_why() {
+    let mut sim = Sim::new(settings());
+    // Long past the blink interval, the eye break's and the long break's.
+    sim.run(40 * MIN, EXCLUDED, false);
+    assert!(sim.take().is_empty());
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Excluded);
+    assert_eq!(status.held_by, Some(Hold::ExcludedApp));
+    // Paused: no countdown to show.
+    assert_eq!(status.next_break, None);
+    assert_eq!(status.next_blink_in_ms, None);
+}
+
+#[test]
+fn an_excluded_app_holds_for_as_long_as_it_is_open() {
+    let mut sim = Sim::new(settings());
+    // The user's own choice, not a signal that may be mistaken: `MAX_HOLD_MS` is not for it.
+    sim.run(MAX_HOLD_MS + 4 * 60 * MIN, EXCLUDED, false);
+    assert!(sim.take().is_empty());
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Excluded);
+    assert_eq!(status.outlasted, None);
+}
+
+#[test]
+fn the_timers_stand_still_while_an_excluded_app_is_open_and_go_on_after() {
+    let mut sim = Sim::new(blinks_only());
+    sim.work(40 * SEC);
+    let before = sim.s.snapshot(sim.now);
+    sim.run(30 * MIN, EXCLUDED, false);
+    let after = sim.s.snapshot(sim.now);
+    assert_eq!(
+        (after.blink_ms, after.short_ms, after.long_ms),
+        (before.blink_ms, before.short_ms, before.long_ms)
+    );
+    // The app is closed: the nudge comes after the 20 s that were left, not at once.
+    let closed = sim.now;
+    sim.work(closed + MIN);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["blink"]);
+    assert_eq!(log[0].0, closed + 20 * SEC);
+    assert_eq!(sim.s.status().state, State::Working);
+}
+
+#[test]
+fn no_screen_time_counts_while_an_excluded_app_is_open() {
+    let mut s = Scheduler::new(blinks_only());
+    s.tick(0, Signals::default());
+    let mut active = 0;
+    let mut now = 0;
+    while now < 10 * MIN {
+        now += TICK;
+        active += s.tick(now, EXCLUDED).active_ms;
+    }
+    assert_eq!(active, 0);
+    // Closed again: time counts from then on.
+    active += s.tick(now + TICK, Signals::default()).active_ms;
+    assert_eq!(active, TICK);
+}
+
+#[test]
+fn an_excluded_app_withdraws_a_warning_and_the_break_comes_once_it_is_closed() {
+    let mut sim = Sim::new(settings());
+    sim.work(10 * MIN + 2 * SEC);
+    assert_eq!(sim.s.status().state, State::Warning);
+    sim.take();
+    sim.run(20 * MIN, EXCLUDED, false);
+    assert_eq!(
+        sim.take(),
+        [(
+            10 * MIN + 2 * SEC + TICK,
+            Event::WarningEnded {
+                kind: BreakKind::Short,
+                outcome: Outcome::Cancelled
+            }
+        )]
+    );
+    assert_eq!(sim.s.status().state, State::Excluded);
+    // The break is still due: it is warned about again as soon as the app is closed.
+    sim.work(20 * MIN + TICK);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+}
+
+#[test]
+fn a_break_running_when_an_excluded_app_opens_finishes() {
+    let mut sim = Sim::new(settings());
+    sim.work(10 * MIN + 12 * SEC);
+    assert_eq!(sim.s.status().state, State::OnBreak);
+    sim.take();
+    sim.run(12 * MIN, EXCLUDED, true);
+    assert_eq!(
+        sim.take(),
+        [(
+            10 * MIN + 30 * SEC,
+            Event::BreakEnded {
+                kind: BreakKind::Short,
+                outcome: Outcome::Completed
+            }
+        )]
+    );
+    assert_eq!(sim.s.status().state, State::Excluded);
+}
+
+#[test]
+fn what_the_user_asks_for_still_works_while_an_excluded_app_is_open() {
+    let mut sim = Sim::new(settings());
+    sim.run(5 * MIN, EXCLUDED, false);
+    let now = sim.now;
+    assert!(matches!(
+        sim.s.trigger_blink(now)[..],
+        [Event::BlinkNudge { .. }]
+    ));
+    assert!(matches!(
+        ok(sim.s.take_break(BreakKind::Short, now))[..],
+        [Event::BreakStarted {
+            kind: BreakKind::Short,
+            minimal: false,
+            ..
+        }]
+    ));
+    // The break runs its length; then Blink is paused again.
+    sim.run(now + MIN, EXCLUDED, true);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert_eq!(sim.s.status().state, State::Excluded);
+}
+
+#[test]
+fn a_pause_by_hand_shows_over_an_excluded_app_and_ends_into_it() {
+    let mut sim = Sim::new(settings());
+    sim.run(MIN, EXCLUDED, false);
+    let status = sim.s.status();
+    assert!(status.can_pause());
+    ok(sim.s.pause(sim.now, Some(5 * MIN)));
+    assert_eq!(sim.s.status().state, State::Paused);
+    assert_eq!(sim.s.status().held_by, None);
+    sim.run(10 * MIN, EXCLUDED, false);
+    assert_eq!(kinds(&sim.take()), ["resumed"]);
+    assert_eq!(sim.s.status().state, State::Excluded);
+}
+
+#[test]
+fn time_away_while_an_excluded_app_is_open_rests_the_timers() {
+    let mut sim = Sim::new(settings());
+    sim.work(9 * MIN);
+    // The app is opened, and the user leaves it open over lunch.
+    sim.run(40 * MIN, EXCLUDED, true);
+    sim.take();
+    // Back, and the app closed: no break at once, the intervals start afresh.
+    let back = sim.now;
+    sim.work(back + 9 * MIN);
+    assert!(
+        kinds(&sim.take()).iter().all(|k| *k == "blink"),
+        "a break right after lunch"
+    );
+    let next = sim.s.status().next_break.unwrap();
+    assert_eq!((next.kind, next.in_ms), (BreakKind::Short, MIN));
+}
+
+#[test]
+fn an_excluded_app_is_no_part_of_another_hold() {
+    let mut sim = Sim::new(settings());
+    // A call for most of the two hours a hold lasts, with an excluded app open for a while in
+    // the middle: the call's two hours start again when it is closed.
+    sim.run(MAX_HOLD_MS - MIN, IN_CALL, false);
+    let both = Signals {
+        excluded_app: true,
+        ..IN_CALL
+    };
+    sim.run(MAX_HOLD_MS + MIN, both, false);
+    assert_eq!(sim.s.status().state, State::Excluded);
+    assert_eq!(sim.s.status().outlasted, None);
+    sim.run(MAX_HOLD_MS + 30 * MIN, IN_CALL, false);
+    let status = sim.s.status();
+    assert_eq!(status.held_by, Some(Hold::Call));
+    assert_eq!(status.outlasted, None);
+    assert!(sim.take().is_empty());
+}
+
+#[test]
+fn an_excluded_app_wins_over_the_hours_in_the_status() {
+    let mut s = settings();
+    s.work_hours.enabled = true;
+    s.work_hours.days.clear();
+    let mut sim = Sim::new(s);
+    sim.work(MIN);
+    assert_eq!(sim.s.status().state, State::OffHours);
+    sim.run(2 * MIN, EXCLUDED, false);
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Excluded);
+    assert_eq!(status.held_by, Some(Hold::ExcludedApp));
+    assert_eq!(status.hours_begin, None);
+}
+
+#[test]
+fn the_excluded_state_serializes_for_the_frontend() {
+    assert_eq!(
+        serde_json::to_string(&State::Excluded).unwrap(),
+        "\"excluded\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Hold::ExcludedApp).unwrap(),
+        "\"excludedApp\""
+    );
+    let signals = serde_json::to_value(EXCLUDED).unwrap();
+    assert_eq!(signals["excludedApp"], true);
 }

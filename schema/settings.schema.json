@@ -27,6 +27,14 @@
       "type": "boolean",
       "default": true
     },
+    "excludedApps": {
+      "description": "Apps that pause Blink completely while they are open; none by default.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DesktopApp"
+      }
+    },
     "launchAtLogin": {
       "type": "boolean",
       "default": false
@@ -150,6 +158,22 @@
           "const": "modern"
         }
       ]
+    },
+    "DesktopApp": {
+      "description": "An app on the user's computer, as the OS names it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "What the OS knows the app by: its bundle identifier on macOS (`com.apple.iWork.Keynote`),\nthe name of its program file on Windows (`POWERPNT.EXE`). Upper and lower case are the\nsame app.",
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "description": "Its name, as shown to the user.",
+          "type": "string",
+          "default": ""
+        }
+      }
     },
     "FullscreenReminders": {
       "description": "Whether reminders play while a fullscreen app (a film, a game, slides) is in front.",

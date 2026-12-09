@@ -5,8 +5,8 @@
 
 use crate::{engine, persist, platform, shortcuts, surfaces, tray, updater};
 use blink_core::{
-    AppError, BreakKind, CurrentPhase, HistoryDay, Overview, Settings, SurfaceInfo, TourCue,
-    TourEffect, UpdateStatus,
+    AppError, BreakKind, CurrentPhase, DesktopApp, HistoryDay, Overview, Settings, SurfaceInfo,
+    TourCue, TourEffect, UpdateStatus,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -68,7 +68,24 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Sett
     if settings.work_hours != previous.work_hours {
         log::info!("work hours: {}", settings.work_hours.describe());
     }
+    if settings.excluded_apps != previous.excluded_apps {
+        log::info!("excluded apps: {}", describe_excluded(&settings));
+    }
     Ok(settings)
+}
+
+/// The excluded apps for the log, with the ids they are recognised by: "Keynote
+/// (com.apple.iWork.Keynote), VLC (vlc.exe)", or "none".
+pub fn describe_excluded(settings: &Settings) -> String {
+    if settings.excluded_apps.is_empty() {
+        return "none".into();
+    }
+    let apps: Vec<String> = settings
+        .excluded_apps
+        .iter()
+        .map(|app| format!("{} ({})", app.name, app.id))
+        .collect();
+    apps.join(", ")
 }
 
 fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<(), String> {
@@ -94,6 +111,7 @@ pub fn get_overview(app: AppHandle) -> Overview {
     Overview {
         status: engine.scheduler.status(),
         signals: engine.signals,
+        excluded_app: engine.excluded_app.clone(),
         history: engine.stats.history(engine::recent_days(HISTORY_DAYS, 0)),
         first_day: engine.stats.first_day().map(String::from),
         platform: std::env::consts::OS,
@@ -112,6 +130,12 @@ pub fn get_history(app: AppHandle, weeks_back: u32) -> Vec<HistoryDay> {
     engine::lock(&app)
         .stats
         .history(engine::recent_days(HISTORY_DAYS, before))
+}
+
+/// The apps open now, for "Excluded apps" in the settings window to choose from.
+#[tauri::command]
+pub async fn open_apps() -> Vec<DesktopApp> {
+    platform::open_apps()
 }
 
 #[tauri::command]

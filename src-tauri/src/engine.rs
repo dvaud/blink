@@ -40,6 +40,9 @@ pub struct Engine {
     pub stats: Stats,
     /// The latest signals, shown in the settings window to help test detection.
     pub signals: Signals,
+    /// The name of the excluded app that is open, which is why Blink is paused
+    /// (`State::Excluded`); `None` while none is.
+    pub excluded_app: Option<String>,
     stats_dirty: bool,
     outbox: Sender<Event>,
 }
@@ -119,6 +122,7 @@ pub fn start(app: &AppHandle, scheduler: Scheduler, stats: Stats) {
         scheduler,
         stats,
         signals: Signals::default(),
+        excluded_app: None,
         stats_dirty: false,
         outbox,
     })));
@@ -175,6 +179,7 @@ fn log_state(logged: &mut Logged, status: &Status) {
             match outlasted {
                 Some(Hold::Call) => "the microphone is in use",
                 Some(Hold::Tour) => "the welcome tour is open",
+                // The hours and the excluded apps are never outlasted.
                 _ => "a fullscreen app is in front",
             }
         );
@@ -199,10 +204,25 @@ fn log_state(logged: &mut Logged, status: &Status) {
         (State::Busy, Some(Hold::Tour)) => {
             log::info!("state: holding reminders, the welcome tour is open");
         }
+        // Which app: `log_excluded`.
+        (State::Excluded, _) => log::info!("state: paused, an app you excluded is open"),
         (State::Idle, _) => log::info!("state: away, timers stopped"),
         (State::Working, _) => log::info!("state: active"),
         (state, _) => log::info!("state: {state:?}"),
     }
+}
+
+/// Says in the log which excluded app pauses Blink, when that changes: "paused" is no help to a
+/// tester without the app's name.
+fn log_excluded(logged: &mut Option<String>, open: &Option<String>) {
+    if logged == open {
+        return;
+    }
+    match open {
+        Some(name) => log::info!("excluded app: {name} is open; Blink is paused until it closes"),
+        None => log::info!("excluded app: none is open any more"),
+    }
+    logged.clone_from(open);
 }
 
 /// Runs one step of a loop that must outlive anything going wrong in it. A panic (it is logged,
@@ -216,16 +236,25 @@ fn run_ticker(app: &AppHandle) {
     let mut sampler = platform::Sampler::default();
     let mut last_save = Instant::now();
     let mut logged: Logged = None;
+    let mut logged_excluded: Option<String> = None;
     // The last offset the OS gave, kept if it can't give one: a wrong one would shift the hours.
     let mut offset: Option<i64> = None;
     loop {
         std::thread::sleep(TICK);
         survive(|| {
+            // The apps that pause Blink while open. Which apps are open is asked outside the
+            // engine lock, like the rest of the sample.
+            let excluded = lock(app).scheduler.settings().excluded_apps.clone();
+            let platform::Sample {
+                signals,
+                excluded_app,
+            } = sampler.sample(&excluded);
             let signals = Signals {
                 // Asked outside the engine lock: it asks the settings window whether it is shown.
                 tour: surfaces::tour_showing(app),
-                ..sampler.sample()
+                ..signals
             };
+            log_excluded(&mut logged_excluded, &excluded_app);
             let status = {
                 let mut engine = lock(app);
                 let now = now_ms();
@@ -244,6 +273,7 @@ fn run_ticker(app: &AppHandle) {
                     log::info!("your work hours have begun");
                 }
                 engine.signals = signals;
+                engine.excluded_app = excluded_app;
                 engine.absorb(out);
                 engine.scheduler.status()
             };

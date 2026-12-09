@@ -1,8 +1,12 @@
-//! Windows: Win32 idle time, the shell's "quiet hours" state for fullscreen apps, and the
-//! privacy registry with the audio engine's sessions for microphone use.
+//! Windows: Win32 idle time, the shell's "quiet hours" state for fullscreen apps, the privacy
+//! registry with the audio engine's sessions for microphone use, and the desktop's windows for
+//! the apps that are open.
 
+use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
+use blink_core::DesktopApp;
 use tauri::WebviewWindow;
 use windows::Win32::{
     Media::Audio::{
@@ -12,18 +16,30 @@ use windows::Win32::{
     System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
 };
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+    Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+    System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    },
     System::SystemInformation::GetTickCount,
+    System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    },
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
     UI::Shell::{
         QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
         SHQueryUserNotificationState,
     },
     UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+        EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow,
+        GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, HWND_TOPMOST,
+        IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+        WS_EX_TOOLWINDOW,
     },
 };
+use windows_sys::core::BOOL;
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 pub fn idle_ms() -> u64 {
@@ -196,6 +212,250 @@ fn log_microphone(apps: Vec<String>, recording: Option<windows::core::Result<boo
         None => {}
     }
     *said = Some(now);
+}
+
+/// The host of every Store app's window: the app itself is the process of a window inside it.
+const FRAME_HOST: &str = "applicationframehost.exe";
+
+/// `EnumWindows` and `EnumChildWindows` callback: collects every window handle.
+///
+/// # Safety
+/// `found` must be the `*mut Vec<HWND>` the enumeration was started with.
+unsafe extern "system" fn collect_window(window: HWND, found: LPARAM) -> BOOL {
+    // SAFETY: the caller's; the vector outlives the enumeration, which runs on this thread.
+    unsafe { (*(found as *mut Vec<HWND>)).push(window) };
+    1 // go on
+}
+
+/// The process a window belongs to (0 if the window is gone).
+fn window_pid(window: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: plain call; a window that no longer exists leaves `pid` at 0.
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
+/// Whether a top-level window is an app's window as a user counts them, the way Alt+Tab does:
+/// shown (minimised counts), not owned by another window (a dialog), not a tool window (the
+/// taskbar, the desktop, floating palettes) and with a title.
+fn app_window(window: HWND) -> bool {
+    // SAFETY: plain calls on a window handle; each fails harmlessly if the window is gone.
+    unsafe {
+        IsWindowVisible(window) != 0
+            && GetWindow(window, GW_OWNER).is_null()
+            && (GetWindowLongW(window, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW == 0
+            && GetWindowTextLengthW(window) > 0
+    }
+}
+
+/// Whether the window is kept from view though "visible": one on another virtual desktop, or a
+/// Store app's that Windows holds ready in the background.
+fn cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: `cloaked` is a DWORD, which is what DWMWA_CLOAKED writes, and its size is given.
+    let result = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    result == 0 && cloaked != 0
+}
+
+/// A NUL-terminated UTF-16 buffer as text, up to the NUL.
+fn from_wide(buffer: &[u16]) -> String {
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..len])
+}
+
+/// Text as a NUL-terminated UTF-16 string.
+fn to_wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Every running process's program file name ("chrome.exe"), by process id.
+fn process_names() -> HashMap<u32, String> {
+    let mut names = HashMap::new();
+    // SAFETY: the snapshot handle is checked and closed; `entry` is a correctly sized
+    // PROCESSENTRY32W, which is what the two calls fill in.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return names;
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            names.insert(entry.th32ProcessID, from_wide(&entry.szExeFile));
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    names
+}
+
+/// The programs that have a window open, as `(process id, program file name)`, one entry per
+/// window. A Store app's window belongs to a host process shared by all of them; the app is
+/// the process of a window inside it. `on_view_only` leaves out the windows that are kept from
+/// view (`cloaked`): good for a list to choose from, which would otherwise offer the helpers
+/// Windows keeps there; wrong for "is it open", which an app on another virtual desktop is.
+fn programs_with_windows(on_view_only: bool) -> Vec<(u32, String)> {
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: `collect_window` gets the vector it expects, which lives until the call returns.
+    if unsafe {
+        EnumWindows(
+            Some(collect_window),
+            &mut windows as *mut Vec<HWND> as LPARAM,
+        )
+    } == 0
+    {
+        return Vec::new();
+    }
+    let own_pid = std::process::id();
+    let names = process_names();
+    let name_of = |pid: u32| names.get(&pid).filter(|name| !name.is_empty());
+    let mut programs = Vec::new();
+    for window in windows {
+        if !app_window(window) || (on_view_only && cloaked(window)) {
+            continue;
+        }
+        let mut pid = window_pid(window);
+        if name_of(pid).is_some_and(|name| name.eq_ignore_ascii_case(FRAME_HOST)) {
+            let mut inside: Vec<HWND> = Vec::new();
+            // SAFETY: as above.
+            unsafe {
+                EnumChildWindows(
+                    window,
+                    Some(collect_window),
+                    &mut inside as *mut Vec<HWND> as LPARAM,
+                );
+            }
+            // No window of another process inside: a frame Windows holds ready, with no app.
+            match inside
+                .into_iter()
+                .map(window_pid)
+                .find(|&p| p != 0 && p != pid)
+            {
+                Some(app) => pid = app,
+                None => continue,
+            }
+        }
+        if pid == 0 || pid == own_pid {
+            continue;
+        }
+        if let Some(name) = name_of(pid) {
+            programs.push((pid, name.clone()));
+        }
+    }
+    programs
+}
+
+/// The full path of a process's program file, NUL-terminated, if Windows lets us ask.
+fn process_path(pid: u32) -> Option<Vec<u16>> {
+    // SAFETY: the handle is checked and closed; the buffer's length is passed in `len`, which
+    // comes back as the number of characters written, without the NUL.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut path = vec![0u16; 1024];
+        let mut len = path.len() as u32 - 1;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 {
+            return None;
+        }
+        path.truncate(len as usize);
+        path.push(0);
+        Some(path)
+    }
+}
+
+/// A program's name as Task Manager shows it: the "file description" in its version resource
+/// ("Google Chrome" for chrome.exe). `None` for a program without one.
+fn file_description(path: &[u16]) -> Option<String> {
+    // SAFETY: `path` is NUL-terminated (`process_path`). The version data is copied into `data`,
+    // whose size the first call gave; `VerQueryValueW` hands out pointers into `data`, which are
+    // read before it is dropped and without assuming any alignment.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if GetFileVersionInfoW(path.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let query = |what: &str| -> Option<(*const u8, usize)> {
+            let what = to_wide(what);
+            let mut value: *mut c_void = std::ptr::null_mut();
+            let mut len = 0u32;
+            let found = VerQueryValueW(data.as_ptr().cast(), what.as_ptr(), &mut value, &mut len);
+            (found != 0 && !value.is_null() && len > 0)
+                .then_some((value as *const u8, len as usize))
+        };
+        // The languages the strings come in: pairs of a language and a code page, 16 bits each.
+        // The first is the one the program was made in.
+        let (pair, bytes) = query("\\VarFileInfo\\Translation")?;
+        if bytes < 4 {
+            return None;
+        }
+        let language = pair.cast::<u16>().read_unaligned();
+        let code_page = pair.add(2).cast::<u16>().read_unaligned();
+        // A string's length is in characters, and includes its NUL.
+        let (text, chars) = query(&format!(
+            "\\StringFileInfo\\{language:04x}{code_page:04x}\\FileDescription"
+        ))?;
+        let text: Vec<u16> = (0..chars)
+            .map(|i| text.add(2 * i).cast::<u16>().read_unaligned())
+            .collect();
+        let text = from_wide(&text).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+/// "vlc" for "vlc.exe".
+fn without_exe(name: &str) -> &str {
+    match name.len().checked_sub(4) {
+        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".exe") => {
+            &name[..at]
+        }
+        _ => name,
+    }
+}
+
+/// The apps with a window on view now (minimised counts), each by its program file name
+/// ("chrome.exe": what tells it apart, whatever folder it runs from) and its name as Task
+/// Manager shows it. Without Blink itself.
+pub fn open_apps() -> Vec<DesktopApp> {
+    let mut apps: Vec<DesktopApp> = Vec::new();
+    for (pid, id) in programs_with_windows(true) {
+        if apps.iter().any(|app| app.is(&id)) {
+            continue;
+        }
+        let name = process_path(pid)
+            .and_then(|path| file_description(&path))
+            .unwrap_or_else(|| without_exe(&id).to_owned());
+        apps.push(DesktopApp { id, name });
+    }
+    apps
+}
+
+/// The program file names of the apps that have a window open, on any virtual desktop.
+pub fn open_app_ids() -> Vec<String> {
+    let mut ids: Vec<String> = programs_with_windows(false)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// Overlays are made topmost and click-through by Tauri; nothing extra is needed on Windows.

@@ -37,6 +37,8 @@ pub struct Settings {
     /// Which sound plays when a break ends.
     pub break_end_chime: BreakChime,
     pub smart_pause: SmartPause,
+    /// Apps that pause Blink completely while they are open; none by default.
+    pub excluded_apps: Vec<DesktopApp>,
     /// The days and hours in which reminders come by themselves; off by default.
     pub work_hours: WorkHours,
     pub launch_at_login: bool,
@@ -116,6 +118,30 @@ pub struct SmartPause {
     pub calls_enabled: bool,
 }
 
+/// An app on the user's computer, as the OS names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DesktopApp {
+    /// What the OS knows the app by: its bundle identifier on macOS (`com.apple.iWork.Keynote`),
+    /// the name of its program file on Windows (`POWERPNT.EXE`). Upper and lower case are the
+    /// same app.
+    pub id: String,
+    /// Its name, as shown to the user.
+    pub name: String,
+}
+
+impl DesktopApp {
+    /// Whether `id` names this app.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id || self.id.eq_ignore_ascii_case(id)
+    }
+}
+
+/// The first of the `excluded` apps that is open, given the ids of the apps open now.
+pub fn open_excluded<'a>(excluded: &'a [DesktopApp], open: &[String]) -> Option<&'a DesktopApp> {
+    excluded.iter().find(|app| open.iter().any(|id| app.is(id)))
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -142,6 +168,7 @@ impl Default for Settings {
             break_end_sound: true,
             break_end_chime: BreakChime::default(),
             smart_pause: SmartPause::default(),
+            excluded_apps: Vec::new(),
             work_hours: WorkHours::default(),
             launch_at_login: false,
             shortcuts: Shortcuts::default(),
@@ -172,6 +199,10 @@ mod limits {
     pub const WARNING: RangeInclusive<u32> = 0..=120;
     pub const SNOOZE: RangeInclusive<u32> = 30..=2 * 60 * 60;
     pub const IDLE_THRESHOLD: RangeInclusive<u32> = 15..=60 * 60;
+    /// How many apps can be excluded.
+    pub const EXCLUDED_APPS: usize = 50;
+    /// The longest id or name of an excluded app, in characters: longer than any path.
+    pub const APP_TEXT: usize = 300;
 }
 
 /// One invalid field, with a message fit to show in the settings window.
@@ -295,6 +326,22 @@ impl Settings {
                 message: "must include at least one day".into(),
             });
         }
+        if self.excluded_apps.len() > limits::EXCLUDED_APPS {
+            errors.push(SettingsError {
+                field: "excludedApps",
+                message: format!("can hold {} apps at most", limits::EXCLUDED_APPS),
+            });
+        }
+        if self
+            .excluded_apps
+            .iter()
+            .any(|app| app.id.trim().is_empty())
+        {
+            errors.push(SettingsError {
+                field: "excludedApps",
+                message: "has an app the system gave no identifier for".into(),
+            });
+        }
         for (field, message) in self.shortcuts.problems() {
             errors.push(SettingsError { field, message });
         }
@@ -330,6 +377,7 @@ impl Settings {
         );
         self.shortcuts = self.shortcuts.sanitized();
         self.work_hours = self.work_hours.sanitized();
+        self.excluded_apps = sanitized_apps(self.excluded_apps);
         self
     }
 
@@ -365,6 +413,30 @@ impl Settings {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("settings serialize")
     }
+}
+
+/// The excluded apps as they are kept: each once (the first of two with the same id), with an
+/// id, with a name (its id if it has none), and no more than fit.
+fn sanitized_apps(apps: Vec<DesktopApp>) -> Vec<DesktopApp> {
+    fn tidy(text: &str) -> String {
+        text.trim().chars().take(limits::APP_TEXT).collect()
+    }
+    let mut kept: Vec<DesktopApp> = Vec::new();
+    for app in apps {
+        let id = tidy(&app.id);
+        if id.is_empty() || kept.iter().any(|k| k.is(&id)) {
+            continue;
+        }
+        let name = match tidy(&app.name) {
+            name if name.is_empty() => id.clone(),
+            name => name,
+        };
+        kept.push(DesktopApp { id, name });
+        if kept.len() == limits::EXCLUDED_APPS {
+            break;
+        }
+    }
+    kept
 }
 
 /// Rewrites what older versions saved into today's fields, before the values are read.

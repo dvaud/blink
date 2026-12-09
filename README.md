@@ -63,6 +63,7 @@ Over fullscreen apps — or everywhere, with **Always minimised** — reminders 
 </p>
 
 - **Smart pause** — Stops while you're away, waits while your microphone is in use, and switches to minimal mode over fullscreen apps.
+- **Excluded apps** — Choose apps that pause Blink completely for as long as they are open.
 - **Work hours** — Optional schedule by day and time, including overnight shifts and automatic time-zone updates.
 - **Honest stats** — 400-day local history separating breaks you rested from breaks you worked through.
 - **Accessible & native** — Light and dark themes, *Reduce Motion*, *Increase Contrast*, full keyboard navigation, VoiceOver, and optional strict mode.

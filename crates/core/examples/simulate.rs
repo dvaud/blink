@@ -40,6 +40,7 @@ fn main() {
                 idle_ms,
                 fullscreen: false,
                 in_call,
+                excluded_app: false,
                 tour: false,
             },
         );

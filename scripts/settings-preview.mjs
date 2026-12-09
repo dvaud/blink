@@ -55,6 +55,7 @@ const settings = {
   breakEndSound: true,
   breakEndChime: "kalimba",
   smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
+  excludedApps: [],
   workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
   shortcuts: {
@@ -104,7 +105,8 @@ function overview(patch = {}) {
       hoursBegin: null,
       ...patch.status,
     },
-    signals: { idleMs: 2_000, fullscreen: false, inCall: false, ...patch.signals },
+    signals: { idleMs: 2_000, fullscreen: false, inCall: false, excludedApp: false, ...patch.signals },
+    excludedApp: patch.excludedApp ?? null,
     history: history(patch.busy ?? true),
     // The oldest day of the made-up weeks; nothing before the first run.
     firstDay: (patch.busy ?? true) ? history(true, EARLIER_WEEKS)[0].date : null,
@@ -155,6 +157,58 @@ async function followNote(page) {
   await page.waitForTimeout(150);
   const group = page.getByRole("group", { name: "Remind on fullscreen" });
   return (await group.count()) === 1 ? [] : ["the note's link didn't open the page with “Remind on fullscreen”"];
+}
+
+/** The apps the made-up desktop has open (`open_apps`), as on a Mac. */
+const OPEN_APPS = [
+  { id: "com.apple.iWork.Keynote", name: "Keynote" },
+  { id: "com.apple.Safari", name: "Safari" },
+  { id: "org.videolan.vlc", name: "VLC" },
+];
+const KEYNOTE = OPEN_APPS[0];
+/** Blink paused because Keynote, which is excluded, is open. */
+const pausedByApp = { status: { state: "excluded", heldBy: "excludedApp", nextBreak: null, nextBlinkInMs: null }, signals: { excludedApp: true }, excludedApp: "Keynote" };
+
+/**
+ * Excluded apps: none to begin with; one is added by choosing it from the open apps, is then
+ * listed and no longer offered, and is taken off again with its Remove button.
+ */
+async function excludeApp(page) {
+  const failures = [];
+  const group = page.getByRole("region", { name: "Excluded apps" });
+  const picker = group.getByRole("combobox", { name: "Add an app" });
+  const offered = () => picker.locator("option:not([disabled])").allTextContents();
+  const saved = () => page.evaluate(() => window.__saved.excludedApps);
+  if (await group.getByRole("button", { name: /^Remove/ }).count()) failures.push("an app is excluded before any was added");
+  await page.waitForFunction(() => document.querySelectorAll(".group select option:not([disabled])").length > 0, { timeout: 3000 }).catch(() => {});
+  if ((await offered()).join() !== "Keynote,Safari,VLC") failures.push(`the open apps offered are ${JSON.stringify(await offered())}`);
+  await picker.selectOption({ label: "VLC" });
+  await page.waitForTimeout(300);
+  if (JSON.stringify(await saved()) !== JSON.stringify([{ id: "org.videolan.vlc", name: "VLC" }])) failures.push(`choosing VLC saved ${JSON.stringify(await saved())}`);
+  if ((await offered()).includes("VLC")) failures.push("an excluded app is still offered");
+  if ((await picker.inputValue()) !== "") failures.push("the picker did not go back to its prompt");
+  await picker.selectOption({ label: "Keynote" });
+  await page.waitForTimeout(300);
+  if ((await saved()).map((a) => a.name).join() !== "VLC,Keynote") failures.push(`after two apps the list is ${JSON.stringify(await saved())}`);
+  await group.getByRole("button", { name: "Remove VLC" }).click();
+  await page.waitForTimeout(300);
+  if ((await saved()).map((a) => a.name).join() !== "Keynote") failures.push(`removing VLC left ${JSON.stringify(await saved())}`);
+  if (!(await offered()).includes("VLC")) failures.push("an app taken off the list is not offered again");
+  if (!(await picker.evaluate((el) => el === document.activeElement))) failures.push("removing an app lost the keyboard's place");
+  return failures;
+}
+
+/** The note under "Paused while Keynote is open" leads to the list the app is on. */
+async function followExcludedNote(page) {
+  const failures = [];
+  const headline = await page.locator(".status .headline").textContent();
+  if (headline !== "Paused while Keynote is open") failures.push(`the headline says ${JSON.stringify(headline)}`);
+  const state = await page.locator(".brand .state").textContent();
+  if (state !== "Paused by an app") failures.push(`the sidebar says ${JSON.stringify(state)}`);
+  await page.locator(".status .note").getByRole("button", { name: "Open Smart pause" }).click();
+  await page.waitForTimeout(150);
+  if ((await page.getByRole("button", { name: "Remove Keynote" }).count()) !== 1) failures.push("the note's link didn't open the page with the excluded apps");
+  return failures;
 }
 
 /** The sidebar marks the pages that need a look: an update that is ready, a shortcut another app has. */
@@ -1128,6 +1182,14 @@ const states = [
   ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready")],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
+  // Excluded apps: none by default (the pages above), then one added, and Blink paused by one.
+  ["excluded-apps-add", overview(), settings, undefined, on("smartPause", excludeApp)],
+  ["excluded-apps", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "us.zoom.xos", name: "zoom.us" }] }, undefined, on("smartPause")],
+  ["excluded-paused", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE] }, undefined, followExcludedNote],
+  ["excluded-detection", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE] }, undefined, on("advanced")],
+  ["light-excluded-apps", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "us.zoom.xos", name: "zoom.us" }] }, undefined, on("smartPause"), "light"],
+  ["light-excluded-paused", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE] }, undefined, undefined, "light"],
+  ["excluded-apps-narrow", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "POWERPNT.EXE", name: "Microsoft PowerPoint" }] }, NARROW, on("smartPause")],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
   ["strict-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: true, minimal: false } } }), { ...settings, strictMode: true }, undefined, strictBreak],
   ["on-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: false, minimal: false } } }), settings],
@@ -1184,7 +1246,7 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
   const errors = [];
   page.on("pageerror", (e) => errors.push(process.env.STACK ? e.stack : e.message));
   await page.addInitScript(
-    ({ ov, st, weeks, cues }) => {
+    ({ ov, st, weeks, cues, openApps }) => {
       let saved = structuredClone(st);
       let recording = false;
       window.__saved = saved;
@@ -1211,6 +1273,8 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
               return structuredClone(saved);
             case "get_overview":
               return structuredClone(ov);
+            case "open_apps":
+              return structuredClone(openApps);
             case "get_history":
               if (window.__failHistory) throw { code: "system", message: "no stats", fields: [] };
               return structuredClone(weeks[args.weeksBack] ?? weeks[0].map((d) => ({ ...d, stats: { ...d.stats, activeMs: 0 } })));
@@ -1266,7 +1330,7 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
         },
       };
     },
-    { ov, st, cues, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
+    { ov, st, cues, openApps: OPEN_APPS, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
   await page.waitForSelector(".pane main > *, .ob-root");

@@ -83,6 +83,7 @@ pub fn run() {
             commands::save_settings,
             commands::get_overview,
             commands::get_history,
+            commands::open_apps,
             commands::current_phase,
             commands::take_break,
             commands::skip_break,
@@ -130,6 +131,7 @@ pub fn run() {
                 settings.smart_pause.calls_enabled
             );
             log::info!("work hours: {}", settings.work_hours.describe());
+            log::info!("excluded apps: {}", commands::describe_excluded(&settings));
             let stats = persist::load_stats(&handle);
             // Continue the timers and a pause from the last run; time switched off is time away.
             let scheduler = match persist::load_state(&handle) {

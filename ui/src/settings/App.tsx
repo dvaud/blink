@@ -5,6 +5,7 @@ import {
   errorMessage,
   formatDuration,
   isAppError,
+  type DesktopApp,
   type FullscreenReminders,
   type Hold,
   type Overview,
@@ -29,6 +30,7 @@ const STATE_LABEL: Record<State, string> = {
   idle: "Away",
   busy: "Holding reminders",
   paused: "Paused",
+  excluded: "Paused by an app",
   offHours: "Outside your hours",
   warning: "Break soon",
   onBreak: "On a break",
@@ -48,6 +50,7 @@ const FIELD_LABEL: Record<string, string> = {
   preBreakWarningSecs: "The warning before a break",
   snoozeSecs: "Snooze time",
   "smartPause.idleThresholdSecs": "Away time",
+  excludedApps: "The list of excluded apps",
   workHours: "Work hours",
   "workHours.days": "Work days",
   "workHours.startMinute": "The start of work hours",
@@ -86,15 +89,19 @@ const HOLD_REASON: Record<Hold, Note> = {
   fullscreen: { text: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
   call: { text: "Reminders wait while the microphone is in use. To get them anyway, turn off “Hold reminders during calls”.", page: "smartPause" },
   offHours: { text: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask.", page: "hours" },
+  excludedApp: { text: "No reminder comes and no screen time counts while an app you excluded is open. To get reminders anyway, take it off the list.", page: "smartPause" },
   tour: { text: "Reminders wait while the welcome tour is open, and start afresh when it closes." },
 };
 
-/** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours: they are no signal. */
+/** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours or an excluded app: they are the user's choice, no signal. */
 const OUTLASTED_REASON: Partial<Record<Hold, Note>> = {
   fullscreen: { text: "A fullscreen app has been in front for over 2 hours. Reminders play minimised until it no longer is.", page: "reminders" },
   call: { text: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.", page: "smartPause" },
   tour: { text: "The welcome tour has been open for over 2 hours. Reminders play minimised until it closes." },
 };
+
+/** What holds reminders because the user set it so: said plainly, not as something in the way. */
+const OWN_CHOICE: Hold[] = ["offHours", "excludedApp"];
 
 /** The settings kept under "Advanced" are away from their defaults. */
 const advancedInUse = (s: Settings) => s.style === "minimal" || s.strictMode;
@@ -528,23 +535,26 @@ function Controls(props: {
 
     case "smartPause":
       return (
-        <Group label="Smart pause">
-          <Toggle label="Pause while I'm away" checked={draft.smartPause.idleEnabled} onChange={(idleEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleEnabled } }))} />
-          <Field label="Away after" hint={draft.smartPause.idleEnabled ? "Without keyboard or mouse input." : "Not used while “Pause while I'm away” is off."}>
-            {(describedBy) => (
-              <NumberInput
-                label="Away after, in minutes"
-                describedBy={describedBy}
-                value={draft.smartPause.idleThresholdSecs / 60}
-                unit="min"
-                step={0.5}
-                invalid={bad("smartPause.idleThresholdSecs")}
-                onChange={(v) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleThresholdSecs: Math.round(v * 60) } }))}
-              />
-            )}
-          </Field>
-          <Toggle label="Hold reminders during calls (microphone in use)" hint="For 2 hours at most; after that they play minimised." checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
-        </Group>
+        <>
+          <Group label="Smart pause">
+            <Toggle label="Pause while I'm away" checked={draft.smartPause.idleEnabled} onChange={(idleEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleEnabled } }))} />
+            <Field label="Away after" hint={draft.smartPause.idleEnabled ? "Without keyboard or mouse input." : "Not used while “Pause while I'm away” is off."}>
+              {(describedBy) => (
+                <NumberInput
+                  label="Away after, in minutes"
+                  describedBy={describedBy}
+                  value={draft.smartPause.idleThresholdSecs / 60}
+                  unit="min"
+                  step={0.5}
+                  invalid={bad("smartPause.idleThresholdSecs")}
+                  onChange={(v) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleThresholdSecs: Math.round(v * 60) } }))}
+                />
+              )}
+            </Field>
+            <Toggle label="Hold reminders during calls (microphone in use)" hint="For 2 hours at most; after that they play minimised." checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
+          </Group>
+          <ExcludedApps apps={draft.excludedApps} problem={bad("excludedApps")} onChange={(patch) => change((s) => ({ ...s, excludedApps: patch(s.excludedApps) }))} />
+        </>
       );
 
     case "shortcuts":
@@ -639,7 +649,7 @@ function Controls(props: {
             />
             <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
           </Group>
-          <Detection signals={overview.signals} />
+          <Detection signals={overview.signals} excludedApp={overview.excludedApp} />
         </>
       );
   }
@@ -740,13 +750,112 @@ function TimeInput(props: { label: string; describedBy?: string; value: number; 
   );
 }
 
+/** How often the list of open apps to choose from is read again, while it is shown. */
+const OPEN_APPS_EVERY_MS = 2000;
+
+/** Upper and lower case are the same app (`DesktopApp::is` in the core). */
+const sameApp = (a: DesktopApp, b: DesktopApp) => a.id.toLowerCase() === b.id.toLowerCase();
+
+/**
+ * The apps that pause Blink completely while they are open: none unless the user adds one. An
+ * app is added by choosing it from the apps that are open now, so its name never has to be
+ * typed or looked up; the list is read again every two seconds, since the menu of a `<select>`
+ * is built from what is there when it opens.
+ */
+function ExcludedApps(props: {
+  apps: DesktopApp[];
+  /** Why the last change to the list was refused. */
+  problem: string | undefined;
+  /** Changes the list, from the list in effect. */
+  onChange: (patch: (apps: DesktopApp[]) => DesktopApp[]) => void;
+}) {
+  const { apps, problem, onChange } = props;
+  const [open, setOpen] = useState<DesktopApp[] | null>(null);
+  const labelId = useId();
+  const hintId = useId();
+  const picker = useRef<HTMLSelectElement>(null);
+
+  useEffect(() => {
+    let shown = true;
+    const read = () => {
+      // Not while the window can't be seen: nobody is choosing from the list then.
+      if (document.hidden) return;
+      void api.openApps().then(
+        (found) => shown && setOpen(found ?? []),
+        (err) => log.warn(`could not list the open apps: ${errorMessage(err)}`),
+      );
+    };
+    read();
+    const id = window.setInterval(read, OPEN_APPS_EVERY_MS);
+    return () => {
+      shown = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  const choices = (open ?? []).filter((app) => !apps.some((excluded) => sameApp(excluded, app)));
+  const none = open === null ? "Looking for open apps…" : open.length === 0 ? "No app is open" : "Every open app is on the list";
+  return (
+    <Group title="Excluded apps" hint="Blink pauses completely while one of these apps is open: no reminders, and no screen time counted.">
+      {apps.map((app) => (
+        <div className="row" key={app.id}>
+          <span className="text">
+            <span>{app.name}</span>
+            <small>{app.id}</small>
+          </span>
+          <button
+            type="button"
+            tabIndex={0}
+            aria-label={`Remove ${app.name}`}
+            onClick={() => {
+              onChange((list) => list.filter((a) => !sameApp(a, app)));
+              // The button goes away with its row: keep the keyboard in the list.
+              picker.current?.focus();
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="row">
+        <span className="text">
+          <span id={labelId}>Add an app</span>
+          <small id={hintId} className={problem ? "problem" : undefined}>{problem ?? "Open the app, then choose it here."}</small>
+        </span>
+        <span className="select">
+          <select
+            ref={picker}
+            tabIndex={0}
+            aria-labelledby={labelId}
+            aria-describedby={hintId}
+            aria-invalid={problem !== undefined}
+            value=""
+            onChange={(e) => {
+              const app = choices.find((a) => a.id === e.target.value);
+              if (app) onChange((list) => (list.some((a) => sameApp(a, app)) ? list : [...list, app]));
+            }}
+          >
+            <option value="" disabled>
+              {choices.length > 0 ? "Choose an open app…" : none}
+            </option>
+            {choices.map((app) => (
+              <option key={app.id} value={app.id}>{app.name}</option>
+            ))}
+          </select>
+        </span>
+      </div>
+    </Group>
+  );
+}
+
 /** What the detection reads right now: why reminders wait, or not. */
-function Detection({ signals }: { signals: Overview["signals"] }) {
+function Detection({ signals, excludedApp }: { signals: Overview["signals"]; excludedApp: string | null }) {
   return (
     <Group title="Detection right now" hint="What smart pause sees, updated every second." className="signals">
       <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
       <Signal label="Fullscreen app" value={signals.fullscreen ? "yes" : "no"} on={signals.fullscreen} />
       <Signal label="Microphone in use" value={signals.inCall ? "yes" : "no"} on={signals.inCall} />
+      <Signal label="Excluded app open" value={signals.excludedApp ? (excludedApp ?? "yes") : "no"} on={signals.excludedApp} />
     </Group>
   );
 }
@@ -767,6 +876,8 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
     headline = "Breaks are off";
   } else if (status.state === "offHours") {
     headline = status.hoursBegin ? `Back ${describeHoursBegin(status.hoursBegin)}` : STATE_LABEL.offHours;
+  } else if (status.state === "excluded") {
+    headline = overview.excludedApp ? `Paused while ${overview.excludedApp} is open` : "Paused while an excluded app is open";
   } else if (status.state === "paused") {
     headline = status.pausedUntil ? `Paused for ${formatDuration(status.pausedUntil - Date.now())}` : "Paused until you resume";
   } else if (status.current) {
@@ -777,7 +888,7 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
       <div className="headline" ref={ref} tabIndex={-1}>{headline}</div>
       {status.nextBlinkInMs !== null && <div className="sub">Next blink nudge in {formatDuration(status.nextBlinkInMs)}</div>}
       {note && (
-        <div className={`note ${status.heldBy && status.heldBy !== "offHours" ? "held" : ""}`}>
+        <div className={`note ${status.heldBy && !OWN_CHOICE.includes(status.heldBy) ? "held" : ""}`}>
           {note.text}
           {note.page && (
             <>

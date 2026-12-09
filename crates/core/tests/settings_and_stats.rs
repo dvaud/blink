@@ -1,6 +1,6 @@
 use blink_core::{
-    BreakChime, BreakKind, DayStats, Event, FullscreenReminders, Outcome, ReminderStyle, Settings,
-    Stats,
+    BreakChime, BreakKind, DayStats, DesktopApp, Event, FullscreenReminders, Outcome,
+    ReminderStyle, Settings, Stats, open_excluded,
 };
 
 #[test]
@@ -204,6 +204,102 @@ fn the_menu_bar_icon_is_shown_unless_turned_off() {
     let json = s.to_json();
     assert!(json.contains("\"menuBarIcon\": false"));
     assert_eq!(Settings::from_json(&json).unwrap(), s);
+}
+
+fn app(id: &str, name: &str) -> DesktopApp {
+    DesktopApp {
+        id: id.into(),
+        name: name.into(),
+    }
+}
+
+#[test]
+fn no_app_is_excluded_unless_the_user_names_one() {
+    assert!(Settings::default().excluded_apps.is_empty());
+    // A file from before there were excluded apps.
+    let s = Settings::from_json(r#"{"strictMode": true}"#).unwrap();
+    assert!(s.excluded_apps.is_empty());
+}
+
+#[test]
+fn excluded_apps_are_saved_with_their_id_and_name() {
+    let s = Settings {
+        excluded_apps: vec![
+            app("com.apple.iWork.Keynote", "Keynote"),
+            app("vlc.exe", "VLC media player"),
+        ],
+        ..Settings::default()
+    };
+    assert_eq!(s.validate(), Ok(()));
+    let json = s.to_json();
+    assert!(json.contains("\"excludedApps\""));
+    assert!(json.contains("\"id\": \"com.apple.iWork.Keynote\""));
+    assert!(json.contains("\"name\": \"Keynote\""));
+    assert_eq!(Settings::from_json(&json).unwrap(), s);
+}
+
+#[test]
+fn excluded_apps_from_a_file_are_tidied() {
+    // Written by hand: an app twice (in another case), one without a name, one without an id,
+    // and spaces around.
+    let s = Settings::from_json(
+        r#"{"excludedApps": [
+            {"id": " zoom.exe ", "name": " Zoom "},
+            {"id": "ZOOM.EXE", "name": "Zoom again"},
+            {"id": "us.zoom.xos"},
+            {"name": "Nameless"},
+            {"id": "   ", "name": "Blank"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        s.excluded_apps,
+        [app("zoom.exe", "Zoom"), app("us.zoom.xos", "us.zoom.xos")]
+    );
+    assert_eq!(s.validate(), Ok(()));
+    // Something that is no list of apps is dropped; the rest of the file is kept.
+    let s = Settings::from_json(r#"{"excludedApps": ["zoom.exe"], "strictMode": true}"#).unwrap();
+    assert!(s.excluded_apps.is_empty());
+    assert!(s.strict_mode);
+}
+
+#[test]
+fn excluded_apps_the_app_cant_use_are_refused() {
+    let mut s = Settings {
+        excluded_apps: vec![app("", "Nothing")],
+        ..Settings::default()
+    };
+    let errors = s.validate().unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].field, "excludedApps");
+
+    s.excluded_apps = (0..51)
+        .map(|n| app(&format!("app{n}.exe"), "App"))
+        .collect();
+    let errors = s.validate().unwrap_err();
+    assert_eq!(errors[0].field, "excludedApps");
+    assert_eq!(errors[0].message, "can hold 50 apps at most");
+    assert_eq!(s.sanitized().excluded_apps.len(), 50);
+}
+
+#[test]
+fn an_excluded_app_is_open_when_its_id_is_among_the_open_apps() {
+    let excluded = [app("vlc.exe", "VLC"), app("com.apple.Keynote", "Keynote")];
+    let open = |ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        open_excluded(&excluded, &ids).map(|a| a.name.clone())
+    };
+    assert_eq!(open(&[]), None);
+    assert_eq!(open(&["chrome.exe", "Code.exe"]), None);
+    assert_eq!(open(&["chrome.exe", "vlc.exe"]), Some("VLC".into()));
+    // Windows and macOS take upper and lower case as the same file or bundle.
+    assert_eq!(open(&["VLC.EXE"]), Some("VLC".into()));
+    assert_eq!(open(&["com.apple.keynote"]), Some("Keynote".into()));
+    // Part of a name is another app.
+    assert_eq!(open(&["vlc.exe.bak", "notvlc.exe"]), None);
+    // Several open: the first in the user's list is the one named.
+    assert_eq!(open(&["com.apple.Keynote", "vlc.exe"]), Some("VLC".into()));
+    assert_eq!(open_excluded(&[], &["vlc.exe".to_string()]), None);
 }
 
 #[test]

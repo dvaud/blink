@@ -1,5 +1,5 @@
-//! OS adapters: what the user is doing (idle, fullscreen app, call) and the native window tweaks
-//! overlays need. Every probe fails quietly to "nothing detected", so a missing API or
+//! OS adapters: what the user is doing (idle, fullscreen app, call, which apps are open) and the
+//! native window tweaks overlays need. Every probe fails quietly to "nothing detected", so a missing API or
 //! permission can never stop reminders.
 
 #[cfg(target_os = "macos")]
@@ -17,36 +17,74 @@ mod other;
 #[cfg(not(any(windows, target_os = "macos")))]
 use other as imp;
 
-use blink_core::Signals;
+use blink_core::{DesktopApp, Signals, open_excluded};
 
 pub use imp::{prepare_overlay, set_above_overlays, set_seamless_title_bar, show_without_focus};
 #[cfg(target_os = "macos")]
 pub use imp::{remember_front_app, return_to_front_app};
 
 /// Samples the signals for each scheduler tick. Idle time is cheap and read every tick; the
-/// fullscreen and microphone probes are refreshed every few ticks.
+/// fullscreen and microphone probes and the list of open apps are refreshed every few ticks.
 #[derive(Default)]
 pub struct Sampler {
     tick: u32,
     fullscreen: bool,
     in_call: bool,
+    /// The ids of the apps that were open at the last probe. `None` while no app is excluded:
+    /// then nobody asks which apps are open.
+    open_apps: Option<Vec<String>>,
 }
 
 const SLOW_PROBE_EVERY: u32 = 4;
 
+/// What one tick's sample found.
+pub struct Sample {
+    pub signals: Signals,
+    /// The name of the excluded app that is open (the first in the user's list).
+    pub excluded_app: Option<String>,
+}
+
 impl Sampler {
-    pub fn sample(&mut self) -> Signals {
-        if self.tick.is_multiple_of(SLOW_PROBE_EVERY) {
+    /// `excluded`: the apps that pause Blink while they are open (`Settings::excluded_apps`).
+    pub fn sample(&mut self, excluded: &[DesktopApp]) -> Sample {
+        let slow = self.tick.is_multiple_of(SLOW_PROBE_EVERY);
+        if slow {
             self.fullscreen = imp::fullscreen_app_in_front();
             self.in_call = imp::microphone_in_use();
         }
+        if excluded.is_empty() {
+            self.open_apps = None;
+        } else if slow || self.open_apps.is_none() {
+            // Also at once when the first app is excluded, which is usually open just then.
+            self.open_apps = Some(imp::open_app_ids());
+        }
         self.tick = self.tick.wrapping_add(1);
-        Signals {
-            idle_ms: imp::idle_ms(),
-            fullscreen: self.fullscreen,
-            in_call: self.in_call,
-            // The welcome tour is the settings window's word, not the OS's: the ticker adds it.
-            tour: false,
+        // Matched on every tick, so an app taken off the list stops counting at once.
+        let excluded_app = self
+            .open_apps
+            .as_deref()
+            .and_then(|open| open_excluded(excluded, open))
+            .map(|app| app.name.clone());
+        Sample {
+            signals: Signals {
+                idle_ms: imp::idle_ms(),
+                fullscreen: self.fullscreen,
+                in_call: self.in_call,
+                excluded_app: excluded_app.is_some(),
+                // The welcome tour is the settings window's word, not the OS's: the ticker adds
+                // it.
+                tour: false,
+            },
+            excluded_app,
         }
     }
+}
+
+/// The apps open now, for the user to choose the ones to exclude from: each once, by name.
+/// Blink itself is not among them.
+pub fn open_apps() -> Vec<DesktopApp> {
+    let mut apps = imp::open_apps();
+    apps.sort_by_cached_key(|app| (app.name.to_lowercase(), app.id.to_lowercase()));
+    apps.dedup_by(|b, a| a.is(&b.id));
+    apps
 }

@@ -207,6 +207,8 @@ enum Step {
     },
     Fullscreen(bool),
     Call(bool),
+    /// An app the user excluded is opened, or the last of them closed.
+    Excluded(bool),
     Input,
     TakeBreak(BreakKind),
     Skip,
@@ -247,6 +249,8 @@ fn arb_step() -> impl Strategy<Value = Step> {
             .prop_map(|ms| Step::SetBack { ms }),
         4 => any::<bool>().prop_map(Step::Fullscreen),
         4 => any::<bool>().prop_map(Step::Call),
+        // Closed more often than opened: while one is open, Blink is paused.
+        3 => prop_oneof![1 => Just(true), 2 => Just(false)].prop_map(Step::Excluded),
         3 => Just(Step::Input),
         3 => arb_kind().prop_map(Step::TakeBreak),
         3 => Just(Step::Skip),
@@ -383,6 +387,8 @@ struct Harness {
     last_input: Millis,
     fullscreen: bool,
     in_call: bool,
+    /// An app the user excluded is open.
+    excluded: bool,
 
     // What the events so far add up to.
     open: Option<Open>,
@@ -435,6 +441,7 @@ impl Harness {
             last_input: EPOCH,
             fullscreen: false,
             in_call: false,
+            excluded: false,
             open: None,
             paused: None,
             last_tick: None,
@@ -499,6 +506,7 @@ impl Harness {
             }
             Step::Fullscreen(on) => self.fullscreen = on,
             Step::Call(on) => self.in_call = on,
+            Step::Excluded(on) => self.excluded = on,
             Step::Input => self.last_input = self.mono,
             Step::TakeBreak(kind) => self.take_break(kind),
             Step::Skip => self.skip_or_snooze(false),
@@ -549,6 +557,7 @@ impl Harness {
             idle_ms: self.mono - self.last_input,
             fullscreen: self.fullscreen,
             in_call: self.in_call,
+            excluded_app: self.excluded,
             tour: false,
         }
     }
@@ -654,11 +663,13 @@ impl Harness {
         } else {
             None
         };
-        // Nor do the user's own hours: like a pause, they start the count again.
+        // Nor do the user's own hours or an excluded app: like a pause, they start the count
+        // again.
+        let excluded = sig.excluded_app;
         self.hold = match (reason, self.hold) {
             (None, _) => None,
             (Some(r), Some((held, since)))
-                if r == held && !slept && !set_back && !paused && !off =>
+                if r == held && !slept && !set_back && !paused && !off && !excluded =>
             {
                 Some((r, since))
             }
@@ -679,8 +690,14 @@ impl Harness {
         }
         self.fullscreen_attended = fullscreen;
         let working = before.current.is_none();
-        // Outside the hours the status says so, and when they begin; a pause wins.
-        if off && !paused && working {
+        // While an excluded app is open the status says so; a pause by hand wins.
+        if excluded && !paused && working {
+            assert_eq!(after.state, State::Excluded);
+            assert_eq!(after.held_by, Some(Hold::ExcludedApp));
+        }
+        // Outside the hours the status says so, and when they begin; a pause wins, and so does
+        // an excluded app.
+        if off && !paused && !excluded && working {
             assert_eq!(after.state, State::OffHours, "at {local} local");
             assert_eq!(after.held_by, Some(Hold::OffHours));
             assert_eq!(
@@ -688,22 +705,23 @@ impl Harness {
                 Some(model_next(&settings.work_hours, local))
             );
         }
-        if held && !paused && working && !off {
+        if held && !paused && !excluded && working && !off {
             assert_eq!(after.state, State::Busy, "held by {reason:?}");
             assert_eq!(after.held_by, reason);
         }
-        if away && working && !paused && !off {
+        if away && working && !paused && !excluded && !off {
             assert_eq!(after.state, State::Idle, "away for {away_for} ms");
         }
 
-        // No reminder starts by itself while held, paused, away or outside the hours. A warning
-        // already showing when the user leaves still turns into its break (see
-        // `a_warning_runs_out_while_away`); one showing when the hours end is withdrawn.
-        if held || paused || off || (away && working) {
+        // No reminder starts by itself while held, paused, away, outside the hours or while an
+        // excluded app is open. A warning already showing when the user leaves still turns into
+        // its break (see `a_warning_runs_out_while_away`); one showing when the hours end or an
+        // excluded app opens is withdrawn.
+        if held || paused || off || excluded || (away && working) {
             assert!(
                 starts.is_empty(),
-                "a reminder started while held {held}, paused {paused}, outside the hours {off} \
-                 or away {away}: {starts:?}"
+                "a reminder started while held {held}, paused {paused}, outside the hours {off}, \
+                 with an excluded app open {excluded} or away {away}: {starts:?}"
             );
         }
         let minimal = self.minimal_expected(outlasted, fullscreen);
@@ -746,6 +764,7 @@ impl Harness {
             && now >= c.ends_at
             && !held
             && !off
+            && !excluded
             && !slept
             && !set_back
         {
@@ -762,9 +781,9 @@ impl Harness {
             && !slept
             && !set_back
         {
-            if held || off {
+            if held || off || excluded {
                 // A call or fullscreen app that holds reminders withdraws the warning, and so
-                // does the end of the hours.
+                // do the end of the hours and an excluded app being opened.
                 assert_eq!(
                     out.events,
                     vec![Event::WarningEnded {
@@ -789,14 +808,25 @@ impl Harness {
             }
         }
 
-        // Screen time: only time that passed, only while working, never while away, paused or
-        // in a warning or break, and all of it while engaged or not yet away.
-        let counts = working && !before_snap.paused && !paused && !slept && !away;
+        // Screen time: only time that passed, only while working, never while away, paused (by
+        // hand or by an excluded app) or in a warning or break, and all of it while engaged or
+        // not yet away.
+        let counts = working && !before_snap.paused && !paused && !excluded && !slept && !away;
         assert_eq!(
             out.active_ms,
             if counts { gap } else { 0 },
-            "active time; away {away}, paused {paused}, slept {slept}"
+            "active time; away {away}, paused {paused}, excluded {excluded}, slept {slept}"
         );
+        // While an excluded app is open the timers stand still (or go back: time away rests).
+        if excluded {
+            for (b, a) in [
+                (before_snap.blink_ms, after_snap.blink_ms),
+                (before_snap.short_ms, after_snap.short_ms),
+                (before_snap.long_ms, after_snap.long_ms),
+            ] {
+                assert!(a <= b, "a timer ran while an excluded app was open");
+            }
+        }
         self.active += out.active_ms;
         if out.retracted_ms > 0 {
             assert!(away && working, "time taken back while not away");
@@ -860,7 +890,7 @@ impl Harness {
         ];
         for (since, interval) in self.since.iter_mut().zip(interval) {
             *since = since.saturating_sub(out.retracted_ms);
-            if working && held && !paused && !away {
+            if working && held && !paused && !excluded && !away {
                 *since = (*since).min(interval);
             }
         }
@@ -919,7 +949,8 @@ impl Harness {
             && !off
             && !begun
             && !before_snap.paused
-            && !paused;
+            && !paused
+            && !excluded;
         if clean {
             for due in &mut self.due {
                 if *due == Due::Off {
@@ -1190,21 +1221,21 @@ impl Harness {
             (None, Some(_)) => assert_eq!(status.state, State::Paused),
             (None, None) => assert!(matches!(
                 status.state,
-                State::Working | State::Idle | State::Busy | State::OffHours
+                State::Working | State::Idle | State::Busy | State::OffHours | State::Excluded
             )),
         }
         match status.held_by {
             Some(Hold::OffHours) => assert_eq!(status.state, State::OffHours),
+            Some(Hold::ExcludedApp) => assert_eq!(status.state, State::Excluded),
             Some(_) => {
                 assert_eq!(status.state, State::Busy);
                 assert_eq!(status.outlasted, None);
             }
-            None => assert_ne!(status.state, State::OffHours),
+            None => assert!(!matches!(status.state, State::OffHours | State::Excluded)),
         }
-        assert_ne!(
-            status.outlasted,
-            Some(Hold::OffHours),
-            "the hours are no signal"
+        assert!(
+            !matches!(status.outlasted, Some(Hold::OffHours | Hold::ExcludedApp)),
+            "the hours and the excluded apps are the user's choice, no signal"
         );
         assert_eq!(
             status.hours_begin.is_some(),
@@ -1570,6 +1601,7 @@ proptest! {
         }
         h.step(&Step::SetSettings(Box::new(s)));
         h.step(&Step::Resume);
+        h.step(&Step::Excluded(false));
         h.step(&Step::Input);
         h.step(&Step::Call(call));
         h.step(&Step::Fullscreen(!call));

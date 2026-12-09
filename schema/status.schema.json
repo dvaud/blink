@@ -14,7 +14,7 @@
       ]
     },
     "heldBy": {
-      "description": "What holds the reminders back; set while the state is `busy` or `offHours`.",
+      "description": "What holds the reminders back; set while the state is `busy`, `excluded` or `offHours`.",
       "anyOf": [
         {
           "$ref": "#/$defs/Hold"
@@ -144,6 +144,11 @@
           "const": "offHours"
         },
         {
+          "description": "An app the user excluded is open ([`Signals::excluded_app`]): Blink is paused until it\ncloses. The user's choice like the hours: it holds for as long as it says, and is never\n`outlasted`.",
+          "type": "string",
+          "const": "excludedApp"
+        },
+        {
           "description": "The welcome tour is showing ([`Signals::tour`]). The timers stand at zero meanwhile, so\nevery interval starts afresh when it ends.",
           "type": "string",
           "const": "tour"
@@ -196,6 +201,11 @@
             "warning",
             "onBreak"
           ]
+        },
+        {
+          "description": "An app the user excluded is open: Blink is paused until it closes.",
+          "type": "string",
+          "const": "excluded"
         },
         {
           "description": "Outside the user's work hours: no reminder starts by itself.",

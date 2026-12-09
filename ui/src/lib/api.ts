@@ -9,6 +9,7 @@ import type {
   BlinkEvent,
   BreakKind,
   CurrentPhase,
+  DesktopApp,
   ErrorCode,
   HistoryDay,
   Overview,
@@ -38,6 +39,8 @@ export const api = {
   getOverview: () => invoke<Overview>("get_overview"),
   /** The seven days `weeksBack` weeks before the last seven (which the overview has), oldest first. */
   getHistory: (weeksBack: number) => invoke<HistoryDay[]>("get_history", { weeksBack }),
+  /** Settings window: the apps open now, by name, to choose the ones to exclude from. */
+  openApps: () => invoke<DesktopApp[]>("open_apps"),
   currentPhase: () => invoke<CurrentPhase | null>("current_phase"),
   takeBreak: (kind: BreakKind) => invoke<void>("take_break", { kind }),
   skipBreak: () => invoke<void>("skip_break"),

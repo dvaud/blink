@@ -34,6 +34,13 @@
 //! holds for as long as it says ([`MAX_HOLD_MS`] is for signals). Whatever the user asks for by
 //! hand works at any time. The caller passes the local time in ([`Scheduler::tick_local`]).
 //!
+//! The user may also name apps that pause Blink completely while they are open
+//! ([`Settings::excluded_apps`], [`Signals::excluded_app`]): nothing starts by itself (a warning
+//! showing is withdrawn, a break running finishes), and as in a pause the timers stand still and
+//! no screen time is counted, until the last of them closes. That an app is open is a plain fact
+//! and the user's own choice, so like the hours it holds for as long as it says. Whatever the
+//! user asks for by hand works meanwhile.
+//!
 //! While the welcome tour is showing ([`Signals::tour`]) nothing starts by itself either: the tour
 //! explains the reminders and plays them on request, and a real one going off in the middle would
 //! only confuse. The timers stand at zero meanwhile, so the first reminder after the tour comes a
@@ -98,6 +105,8 @@ pub struct Signals {
     pub fullscreen: bool,
     /// The microphone is in use (a call or meeting).
     pub in_call: bool,
+    /// An app the user excluded ([`Settings::excluded_apps`]) is open.
+    pub excluded_app: bool,
     /// The welcome tour is showing in the settings window.
     pub tour: bool,
 }
@@ -179,6 +188,8 @@ pub enum State {
     Idle,
     Busy,
     Paused,
+    /// An app the user excluded is open: Blink is paused until it closes.
+    Excluded,
     /// Outside the user's work hours: no reminder starts by itself.
     OffHours,
     Warning,
@@ -196,6 +207,10 @@ pub enum Hold {
     /// Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:
     /// it holds for as long as it says, and is never `outlasted`.
     OffHours,
+    /// An app the user excluded is open ([`Signals::excluded_app`]): Blink is paused until it
+    /// closes. The user's choice like the hours: it holds for as long as it says, and is never
+    /// `outlasted`.
+    ExcludedApp,
     /// The welcome tour is showing ([`Signals::tour`]). The timers stand at zero meanwhile, so
     /// every interval starts afresh when it ends.
     Tour,
@@ -233,7 +248,7 @@ pub struct Upcoming {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: State,
-    /// What holds the reminders back; set while the state is `busy` or `offHours`.
+    /// What holds the reminders back; set while the state is `busy`, `excluded` or `offHours`.
     pub held_by: Option<Hold>,
     /// What held the reminders back for so long ([`MAX_HOLD_MS`]) that they now play anyway, in
     /// their minimal form, until it is gone.
@@ -384,6 +399,8 @@ pub struct Scheduler {
     local: Option<LocalMillis>,
     /// The last tick was outside the work hours.
     was_off: bool,
+    /// An app the user excluded was open on the last tick.
+    excluded: bool,
 }
 
 impl Scheduler {
@@ -405,6 +422,7 @@ impl Scheduler {
             utc_offset: 0,
             local: None,
             was_off: false,
+            excluded: false,
         }
     }
 
@@ -497,6 +515,10 @@ impl Scheduler {
             dt = 0; // the time since the last tick was paused time
         }
 
+        // An app the user excluded is open: Blink is paused, as by hand, until it closes.
+        let excluded = signals.excluded_app;
+        self.excluded = excluded;
+
         let smart = self.settings.smart_pause;
         // A fullscreen app or a call says the user is there without input, but not for ever.
         // Who switched "pause while I'm away" off is never away, though: for them it does.
@@ -515,11 +537,17 @@ impl Scheduler {
         } else {
             None
         };
-        // No hold lasts for ever. Time asleep is no part of it, and neither is a pause; a call
-        // that ends in front of a fullscreen app starts that app's hold, not the call's again.
+        // No hold lasts for ever. Time asleep is no part of it, and neither is a pause (by hand
+        // or by an excluded app); a call that ends in front of a fullscreen app starts that
+        // app's hold, not the call's again.
         if reason.is_none() {
             self.held_since = None;
-        } else if reason != self.hold_reason || away > 0 || set_back || self.paused.is_some() || off
+        } else if reason != self.hold_reason
+            || away > 0
+            || set_back
+            || self.paused.is_some()
+            || excluded
+            || off
         {
             self.held_since = Some(now);
         }
@@ -616,6 +644,14 @@ impl Scheduler {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
+                } else if excluded {
+                    // An excluded app was opened during the warning: withdraw it. The timer
+                    // stays due, so the break is warned about again once the app is closed.
+                    self.phase = Phase::Working;
+                    out.events.push(Event::WarningEnded {
+                        kind,
+                        outcome: Outcome::Cancelled,
+                    });
                 } else if busy {
                     // A call or fullscreen app started during the warning: withdraw it. The timers
                     // stay due, so the break is held and warned about again once the user is free.
@@ -670,7 +706,7 @@ impl Scheduler {
             // Also while paused: coming back from lunch after a pause shouldn't meet a break.
             self.natural_break(away_for);
         }
-        if idle || self.paused.is_some() {
+        if idle || self.paused.is_some() || excluded {
             return out;
         }
 
@@ -886,6 +922,7 @@ impl Scheduler {
             Phase::Warning { .. } => State::Warning,
             Phase::Break { .. } => State::OnBreak,
             Phase::Working if paused => State::Paused,
+            Phase::Working if self.excluded => State::Excluded,
             Phase::Working if self.off_hours() => State::OffHours,
             Phase::Working => match self.activity {
                 Activity::Active => State::Working,
@@ -898,10 +935,11 @@ impl Scheduler {
         let off = state == State::OffHours;
         Status {
             state,
-            held_by: if off {
-                Some(Hold::OffHours)
-            } else {
-                self.held_by.filter(|_| state == State::Busy)
+            held_by: match state {
+                State::OffHours => Some(Hold::OffHours),
+                State::Excluded => Some(Hold::ExcludedApp),
+                State::Busy => self.held_by,
+                _ => None,
             },
             outlasted: self.outlasted,
             paused_until: self.paused.flatten(),

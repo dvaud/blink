@@ -41,6 +41,10 @@ breakEndSound: boolean,
  */
 breakEndChime: BreakChime, smartPause: SmartPause, 
 /**
+ * Apps that pause Blink completely while they are open; none by default.
+ */
+excludedApps: Array<DesktopApp>, 
+/**
  * The days and hours in which reminders come by themselves; off by default.
  */
 workHours: WorkHours, launchAtLogin: boolean, 
@@ -97,6 +101,18 @@ fullscreen: FullscreenReminders,
  * Hold reminders while the microphone is in use (calls, meetings).
  */
 callsEnabled: boolean, };
+
+export type DesktopApp = { 
+/**
+ * What the OS knows the app by: its bundle identifier on macOS (`com.apple.iWork.Keynote`),
+ * the name of its program file on Windows (`POWERPNT.EXE`). Upper and lower case are the
+ * same app.
+ */
+id: string, 
+/**
+ * Its name, as shown to the user.
+ */
+name: string, };
 
 export type WorkHours = { 
 /**
@@ -164,7 +180,7 @@ export type Outcome = "completed" | "workedThrough" | "started" | "skipped" | "s
 
 export type Status = { state: State, 
 /**
- * What holds the reminders back; set while the state is `busy` or `offHours`.
+ * What holds the reminders back; set while the state is `busy`, `excluded` or `offHours`.
  */
 heldBy: Hold | null, 
 /**
@@ -181,9 +197,9 @@ pausedUntil: number | null, current: CurrentPhase | null, nextBreak: Upcoming | 
  */
 hoursBegin: HoursStart | null, };
 
-export type State = "working" | "idle" | "busy" | "paused" | "offHours" | "warning" | "onBreak";
+export type State = "working" | "idle" | "busy" | "paused" | "excluded" | "offHours" | "warning" | "onBreak";
 
-export type Hold = "fullscreen" | "call" | "offHours" | "tour";
+export type Hold = "fullscreen" | "call" | "offHours" | "excludedApp" | "tour";
 
 export type HoursStart = { day: Weekday, 
 /**
@@ -223,6 +239,10 @@ fullscreen: boolean,
  */
 inCall: boolean, 
 /**
+ * An app the user excluded ([`Settings::excluded_apps`]) is open.
+ */
+excludedApp: boolean, 
+/**
  * The welcome tour is showing in the settings window.
  */
 tour: boolean, };
@@ -254,6 +274,11 @@ export type Overview = { status: Status,
  * The latest detection readings, to make smart pause easy to test.
  */
 signals: Signals, 
+/**
+ * The name of the excluded app that is open (the first, if several are); `None` while none
+ * is. Blink is paused for as long as one is (`State::Excluded`).
+ */
+excludedApp: string | null, 
 /**
  * The last seven days, oldest first; the last entry is today.
  */

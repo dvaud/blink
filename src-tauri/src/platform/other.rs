@@ -1,5 +1,6 @@
 //! Other platforms (Linux): no detection yet. Reminders still run; smart pause never triggers.
 
+use blink_core::DesktopApp;
 use tauri::WebviewWindow;
 
 pub fn idle_ms() -> u64 {
@@ -12,6 +13,14 @@ pub fn fullscreen_app_in_front() -> bool {
 
 pub fn microphone_in_use() -> bool {
     false
+}
+
+pub fn open_apps() -> Vec<DesktopApp> {
+    Vec::new()
+}
+
+pub fn open_app_ids() -> Vec<String> {
+    Vec::new()
 }
 
 pub fn prepare_overlay(_window: &WebviewWindow) {}

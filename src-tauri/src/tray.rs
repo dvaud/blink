@@ -1,6 +1,7 @@
 //! The tray (Windows) / menu bar (macOS) icon and menu. On macOS the time to the next break is
 //! also shown as text next to the icon (unless `Settings::menu_bar_timer` is off). The icon's eye
-//! is open while reminders run and closed while Blink is paused. The icon can be put away (`Settings::menu_bar_icon`):
+//! is open while reminders run and closed while Blink is paused (by hand, or by an excluded app
+//! that is open). The icon can be put away (`Settings::menu_bar_icon`):
 //! opening Blink again then shows the settings window, which is the way back.
 //!
 //! The menu holds only what is needed while working: what Blink is doing, a break now, a pause,
@@ -45,7 +46,10 @@ struct Shown {
     icon: bool,
     text: String,
     title: String,
+    /// Paused by hand: "Resume" takes the place of "Pause" in the menu.
     paused: bool,
+    /// The eye is closed: paused by hand, or by an excluded app that is open.
+    eye_closed: bool,
     /// The size the icon is drawn at, in pixels (`icon_px`).
     icon_px: u32,
     /// Pausing is refused during a strict-mode break.
@@ -345,7 +349,8 @@ fn break_name(kind: BreakKind) -> &'static str {
 
 /// The menu status line and the compact macOS menu bar title. The title counts whole minutes,
 /// rounded up ("1 min" in the last minute): seconds ticking in the menu bar would make it jitter.
-fn describe(status: &Status, now: Millis) -> (String, String) {
+/// `excluded_app`: the name of the excluded app that is open, while the state is `Excluded`.
+fn describe(status: &Status, excluded_app: Option<&str>, now: Millis) -> (String, String) {
     match status.state {
         State::Working => match status.next_break {
             Some(next) => (
@@ -365,10 +370,18 @@ fn describe(status: &Status, now: Millis) -> (String, String) {
                 Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is in front",
                 Some(Hold::Call) => "Holding reminders: the microphone is in use",
                 Some(Hold::Tour) => "Holding reminders: the welcome tour is open",
-                Some(Hold::OffHours) | None => "Holding reminders",
+                Some(Hold::OffHours | Hold::ExcludedApp) | None => "Holding reminders",
             }
             .into(),
             "On hold".into(),
+        ),
+        // The user's own list: say which app, so they know what to close.
+        State::Excluded => (
+            match excluded_app {
+                Some(name) => format!("Paused while {name} is open"),
+                None => "Paused while an excluded app is open".into(),
+            },
+            "Paused".into(),
         ),
         // The user's own hours: say when the reminders are back.
         State::OffHours => (
@@ -495,16 +508,17 @@ pub fn refresh(app: &AppHandle) {
         Err(TryLockError::Poisoned(err)) => err.into_inner(),
         Err(TryLockError::WouldBlock) => return,
     };
-    let (status, icon, timer) = {
+    let (status, excluded_app, icon, timer) = {
         let engine = engine::lock(app);
         let settings = engine.scheduler.settings();
         (
             engine.scheduler.status(),
+            engine.excluded_app.clone(),
             settings.menu_bar_icon,
             settings.menu_bar_timer,
         )
     };
-    let (text, mut title) = describe(&status, engine::now_ms());
+    let (text, mut title) = describe(&status, excluded_app.as_deref(), engine::now_ms());
     if !timer {
         title.clear();
     }
@@ -513,6 +527,7 @@ pub fn refresh(app: &AppHandle) {
         text,
         title,
         paused: status.state == State::Paused,
+        eye_closed: matches!(status.state, State::Paused | State::Excluded),
         icon_px: icon_px(),
         // Only what the scheduler would accept: a strict-mode break can't be skipped, snoozed
         // or paused (its warning can), and a break that covers the screen is not started again.
@@ -560,8 +575,10 @@ pub fn refresh(app: &AppHandle) {
             // label of the last.
             set_accessibility_label(&tray_icon, format!("Blink, {}", shown.text));
         }
-        if before.as_ref().map(|s| (s.paused, s.icon_px)) != Some((shown.paused, shown.icon_px)) {
-            match icon_image(shown.paused, shown.icon_px) {
+        if before.as_ref().map(|s| (s.eye_closed, s.icon_px))
+            != Some((shown.eye_closed, shown.icon_px))
+        {
+            match icon_image(shown.eye_closed, shown.icon_px) {
                 #[cfg(target_os = "macos")]
                 Ok(image) => {
                     let _ = tray_icon.set_icon_templated(Some(image));

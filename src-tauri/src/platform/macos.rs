@@ -1,6 +1,8 @@
 //! macOS: Quartz idle time, the on-screen window list for fullscreen apps, CoreAudio for
-//! microphone use, and AppKit window levels so overlays also cover fullscreen Spaces.
+//! microphone use, the workspace's running apps, and AppKit window levels so overlays also cover
+//! fullscreen Spaces.
 
+use blink_core::DesktopApp;
 use blink_core::layout::{self, Rect, ScreenWindow};
 use core_foundation::{
     base::{CFType, TCFType},
@@ -16,9 +18,9 @@ use core_graphics::{
     },
 };
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSNormalWindowLevel, NSRunningApplication,
-    NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowTitleVisibility,
-    NSWorkspace,
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSNormalWindowLevel,
+    NSRunningApplication, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSWindowTitleVisibility, NSWorkspace,
 };
 use std::ffi::c_void;
 use tauri::WebviewWindow;
@@ -222,6 +224,45 @@ pub fn microphone_in_use() -> bool {
         .filter(|&device| device != 0)
         .and_then(|device| audio_u32(device, DEVICE_IS_RUNNING_SOMEWHERE))
         .is_some_and(|running| running != 0)
+}
+
+/// The Finder is always open, so excluding it would pause Blink for good: it is not offered.
+const FINDER: &str = "com.apple.finder";
+
+/// The apps open now: the ones in the Dock (activation policy "regular"), whether or not they
+/// have a window, each by its bundle identifier and its name. Without Blink itself (it is in the
+/// Dock while its settings window is open) and the Finder. Menu bar apps and background helpers
+/// are not "open apps" to a user and are left out.
+pub fn open_apps() -> Vec<DesktopApp> {
+    let own_pid = std::process::id() as i32;
+    // The calling threads (the ticker, a command's) have no autorelease pool of their own.
+    objc2::rc::autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|app| {
+                app.activationPolicy() == NSApplicationActivationPolicy::Regular
+                    && app.processIdentifier() != own_pid
+            })
+            .filter_map(|app| {
+                let id = app.bundleIdentifier()?.to_string();
+                if id.is_empty() || id.eq_ignore_ascii_case(FINDER) {
+                    return None;
+                }
+                let name = app
+                    .localizedName()
+                    .map(|name| name.to_string())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| id.clone());
+                Some(DesktopApp { id, name })
+            })
+            .collect()
+    })
+}
+
+/// The bundle identifiers of the apps open now (`open_apps`).
+pub fn open_app_ids() -> Vec<String> {
+    open_apps().into_iter().map(|app| app.id).collect()
 }
 
 fn with_ns_window(window: &WebviewWindow, f: impl FnOnce(&NSWindow) + Send + 'static) {

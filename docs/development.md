@@ -161,6 +161,12 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    merely maximised, with the settings window in front of a fullscreen video on another monitor, and while
    a utility that dims or tints the whole screen is running. macOS: try the green button (a fullscreen
    Space), also on a MacBook with a notch, and a video player's own fullscreen.
+   **Excluded apps**: Settings → Smart pause → "Add an app" lists the apps that are open (not Blink; on
+   macOS not the Finder). Choose one: within 2 s the state becomes "Paused while … is open", the tray's eye
+   closes and its menu says the same, and "Excluded app open" (under Advanced) names it. No reminder comes
+   and the countdowns are gone; "Take a break now" still works. Quit the app (macOS: ⌘Q, closing its last
+   window is not enough; Windows: close its windows, minimising is not enough): within 2 s the countdowns
+   are back where they stood. Open it again and remove it from the list: Blink resumes at once.
 8. macOS only: with an app in native fullscreen, choose "Take a break now" from the menu bar (move the
    pointer to the top of the screen). The break's line of light must appear over the fullscreen app.
 9. Tray: the menu is short (status, Take a break now, Pause, Settings, Quit). Pause → For 30 minutes shows
@@ -260,8 +266,13 @@ timers.
   all day (a noise filter, a voice chat left connected, a streaming tool) still counts as a call.
 - macOS microphone detection watches the default input device. A headset used for both input and output may
   count as "in use" while audio plays.
-- Linux runs via `scripts/linux-smoke.sh` for testing, but has no idle, fullscreen, call detection or
-  self-updates and is not a supported desktop target.
+- An excluded app is known on Windows by its program file's name (`chrome.exe`), so two programs with the
+  same file name count as one (every Java app is `javaw.exe`), and it counts as open while it has a window
+  (minimised too), not while it only sits in the notification area. On macOS it is known by its bundle
+  identifier and counts as open while it is in the Dock, with or without windows; menu bar apps can't be
+  excluded.
+- Linux runs via `scripts/linux-smoke.sh` for testing, but has no idle, fullscreen, call or open-app
+  detection or self-updates and is not a supported desktop target.
 - The tray writes the time work hours begin as `09:00` regardless of the system's 12- or 24-hour setting; the
   settings window follows the system format.
 - Shortcuts reserved by the OS (some Win+ combinations, for example) may register without firing.

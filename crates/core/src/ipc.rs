@@ -15,6 +15,9 @@ pub struct Overview {
     pub status: Status,
     /// The latest detection readings, to make smart pause easy to test.
     pub signals: Signals,
+    /// The name of the excluded app that is open (the first, if several are); `None` while none
+    /// is. Blink is paused for as long as one is (`State::Excluded`).
+    pub excluded_app: Option<String>,
     /// The last seven days, oldest first; the last entry is today.
     pub history: Vec<HistoryDay>,
     /// The oldest day on record (`YYYY-MM-DD`), as far back as earlier weeks of the history go;
