@@ -47,6 +47,13 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   listens with the plain `listen` gets what is meant for every other window too (Tauri hands targeted
   events to every catch-all listener).
 - Pages: `await onBlinkEvent(...)` before asking for the current state. Import `lib/log` first in every entry.
+- Animation loops write styles through `styleWriter` (`effects/styleWriter.ts`), which skips values that
+  haven't changed, and anything that moves on every frame gets a layer of its own (`will-change`). On macOS an
+  element moved by script without one repaints the full-screen layer under it on every frame, and each repaint
+  costs the web process, WebKit's GPU process and Blink's own process: on the break screen that was most of
+  the break's CPU (profiled on an M4, 2026-12-10). Once a break's lid is closed, the page sleeps between two
+  draws of the light: its frame function returns how long to rest (`animate` in `effects/timeline.ts`), so no
+  animation frame wakes it in between, and anything that changes the picture meanwhile calls `waker.wake()`.
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different
@@ -58,6 +65,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   timings live in `effects/design.ts`, the shader in `effects/material.ts`, the text layer in
   `styles/overlay.css`. Build new visuals from these (the lid, the line of light, the type scale, the unit
   `--u`) instead of adding styles, and change the mock-up along with the app.
+- The reminders' typeface is Josefin Sans, which the user chose from a specimen of thirteen
+  (`styles/type.css`; the file comes from `@fontsource-variable/josefin-sans`, its licence ships as
+  `ui/public/licenses/josefin-sans.txt`). It stands high in its line and has no tabular numerals, so
+  every piece of text is set `--type-drop` lower (`top`, or uneven padding in a button) and a count
+  is written with `writeCount` (`effects/count.ts`) into cells of one width, or it shifts with every
+  second. Do both for new text. Its weights stop at 700. The settings window keeps the system font.
 - The onboarding's second page plays the reminders one after another on a small screen
   (`ui/src/settings/ReminderPreview.tsx`) in the tilting deck (`.ob-stage-*`: bezel, floor glow, sheen,
   tilted by the pointer): the nudge, the eye break, the long break, and around again (a tab jumps to one;
@@ -178,7 +191,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   which shows the settings window, and the window's "Quit Blink" button, shown while the icon is off. Keep
   both working: without them a hidden Blink can't be reached or quit. The reason reminders are held is then
   only in the settings window and the log.
-- The light overlays live as long as the app, and nothing else draws the minimal reminders. Each page reports
+- The light overlays exist only around the reminders they draw: the ticker builds them `LIGHT_AHEAD_MS` before
+  a nudge, warning or minimal break is due (`Scheduler::light_due_within`) and lets them go `LIGHT_LINGER` after
+  the last one (`surfaces::keep_light`); they stay while the settings window is open (the tour and the "Blink
+  nudge" button use them). A loaded page held about 80 MB on a Mac, two thirds of Blink's memory, for the
+  minutes between reminders. Something that needs them sooner calls `ensure_nudges`, which builds them and
+  says whether they may still be loading. Nothing else draws the minimal reminders. Each page reports
   `surface_alive` when it has loaded and when pinged; `engine::watch_overlays` pings them with every reminder
   they draw and builds new ones when one stays silent. Keep that handshake in any page that takes over
   drawing reminders. `animate` (`effects/timeline.ts`) keeps its steps coming from a timer when a window gets

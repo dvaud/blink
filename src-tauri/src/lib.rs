@@ -161,7 +161,7 @@ pub fn run() {
             });
 
             tray::create(&handle)?;
-            surfaces::ensure_nudges(&handle);
+            // The nudge overlays are built by the ticker, when a reminder they draw comes near.
             if first_run {
                 let handle = handle.clone();
                 std::thread::spawn(move || surfaces::open_settings(&handle));

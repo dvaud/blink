@@ -1047,6 +1047,28 @@ impl Scheduler {
         }
     }
 
+    /// Whether the light (the blink nudge, the warning's light, a minimal break) is on now or
+    /// due within `within` of active time. The shell keeps the windows that draw it only while
+    /// this holds, and builds them this long before they are needed, so they hold no memory in
+    /// the minutes between reminders. A break that closes the screen has windows of its own; a
+    /// line of it beside a fullscreen app on another display is the shell's to know.
+    ///
+    /// Held reminders (a call, a fullscreen app) wait for the hold to end, so nothing is due
+    /// meanwhile; once they have waited too long they play minimised, and are due again.
+    pub fn light_due_within(&self, within: Millis) -> bool {
+        let status = self.status();
+        if let Some(current) = status.current {
+            return current.phase == PhaseKind::Warning || current.minimal;
+        }
+        let held = status.state == State::Busy && status.outlasted.is_none();
+        if held {
+            return false;
+        }
+        // A break that falls due starts with its warning, or, minimal, with the break itself.
+        status.next_blink_in_ms.is_some_and(|ms| ms <= within)
+            || status.next_break.is_some_and(|next| next.in_ms <= within)
+    }
+
     // ── internals ────────────────────────────────────────────────────────────────────────────
 
     /// Outside the user's work hours at the last tick, by the settings in effect now (so a

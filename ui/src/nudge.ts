@@ -1,5 +1,5 @@
-// The light overlay: one hidden, click-through window per monitor, created at startup so a
-// reminder never has to wait for a window. It shows itself, plays, and hides again.
+// The light overlay: one hidden, click-through window per monitor, created a little before a
+// reminder is due so it never has to wait for a window. It shows itself, plays, and hides again.
 //
 // It draws three things. The blink nudge: light on the screen edges while the lid dips like a
 // blink. The light of the pre-break warning, under the pill (which has its own small window,
@@ -12,8 +12,9 @@
 // What it is told is meant for its monitor: on one with a fullscreen app, while the user works on
 // another, the app sends it a break or a nudge as `minimal` and no warning, or nothing at all.
 //
-// The window lives as long as the app, and the minimal reminders have nothing else to draw them.
-// So the page tells the app when it has loaded and answers its pings (`surfaceAlive`): the app
+// The app builds the window shortly before a reminder it draws and lets it go when nothing is due,
+// so it holds no memory between reminders. The minimal reminders have nothing else to draw them,
+// so the page tells the app when it has loaded and answers its pings (`surfaceAlive`): the app
 // replaces an overlay that stays silent. And what it plays always ends, seen or not (`animate`).
 
 import { log } from "./lib/log";
@@ -22,7 +23,8 @@ import { ROLES, TIME, applyDesign } from "./effects/design";
 import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } from "./effects/frames";
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
-import { animate } from "./effects/timeline";
+import { styleWriter } from "./effects/styleWriter";
+import { Waker, animate } from "./effects/timeline";
 import { TOUR_LID, TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
 import {
   api,
@@ -49,9 +51,14 @@ const FEW_FRAMES_PER_SEC = 10;
  * for minutes over a film or a game, and should cost them next to nothing.
  */
 const CALM_FRAME_MS = 50;
+/** Between two calm draws the page sleeps this long: see `CALM_REST_MS` in break.ts. */
+const CALM_REST_MS = CALM_FRAME_MS - 8;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
 const tourOverlay = new TourOverlay();
+const bodyStyle = styleWriter(document.body);
+/** Wakes the drawing between two calm frames: something new is coming, or the break ends. */
+const waker = new Waker();
 
 interface Nudge {
   /** When the scheduler started it. */
@@ -223,7 +230,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
   return light;
 }
 
-function draw(now: number, onScreen = true): boolean {
+function draw(now: number, onScreen = true): boolean | number {
   if (rest && onScreen) rest.frames += 1;
   // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
   const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
@@ -236,10 +243,10 @@ function draw(now: number, onScreen = true): boolean {
   const drawn = layer.render(frame, state ? now - state.since : 0);
   if (state && onScreen) document.body.classList.toggle("no-webgl", !drawn);
   // Without WebGL2: a plain glow on the edges, as strong as the edge light or the hairline would be.
-  const style = document.body.style;
-  style.setProperty("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
-  style.setProperty("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
-  return state !== null;
+  bodyStyle("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
+  bodyStyle("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
+  if (state === null) return false;
+  return calm && onScreen ? CALM_REST_MS : true;
 }
 
 /** Sets the colours of the canvas and the text layer for what is playing, and clears the canvas. */
@@ -255,9 +262,8 @@ function resetReminderVisuals() {
   } catch {
     // Context may already be unusable; CSS fallback is cleared below.
   }
-  const style = document.body.style;
-  style.setProperty("--light", "0");
-  style.setProperty("--hair", "0");
+  bodyStyle("--light", "0");
+  bodyStyle("--hair", "0");
   document.body.classList.remove("no-webgl");
 }
 
@@ -335,7 +341,7 @@ async function play() {
         draw(Date.now(), false);
         await api.showSurface(false);
         try {
-          await animate((now) => draw(now));
+          await animate((now) => draw(now), undefined, waker);
         } catch (err) {
           // Whatever went wrong drawing it, the reminder is over: the window must not stay up.
           log.error(`drawing a reminder failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -430,6 +436,7 @@ async function init() {
     }
     if (event.type === "breakStarted" && event.minimal) startRest(event);
     if (event.type === "breakEnded") endRest();
+    waker.wake();
   });
   await onTourEffect((payload) => {
     const next: TourPlay = {
@@ -463,6 +470,9 @@ async function init() {
   }
   // Loaded and listening: a nudge that waited for this window plays now.
   await api.surfaceAlive();
+  // The window is built a little before the reminder it is for (`surfaces::keep_light`): get the
+  // shader ready now, so that reminder's first frames don't wait for it to compile.
+  if (!running) prepare();
 }
 
 void init();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   STALLED_FRAME_MS,
+  Waker,
   animate,
   clamp01,
   easeInOutCubic,
@@ -84,6 +85,77 @@ describe("animate", () => {
     await done;
     // 99 animation frames, then one frame by the timer; the frame after it was the last.
     expect(frames).toBe(100);
+  });
+
+  it("asks for no frames while the frame function rests, then goes on", async () => {
+    const t = fakeClock();
+    const seen: number[] = [];
+    // Draws, then rests 22 ms after each draw: as a break does once its lid has closed.
+    const done = animate((now) => {
+      seen.push(now);
+      return seen.length < 3 ? 22 : false;
+    }, t.clock);
+    t.frame();
+    expect(seen).toEqual([16]);
+    // Resting: a frame delivered now would run nothing.
+    t.frame();
+    expect(seen).toEqual([16]);
+    t.pass(22);
+    t.frame();
+    expect(seen).toEqual([16, 70]);
+    t.pass(22);
+    t.frame();
+    await done;
+    expect(seen).toEqual([16, 70, 108]);
+    expect(t.waiting()).toBe(0);
+  });
+
+  it("still ends when no animation frame comes after a rest", async () => {
+    const t = fakeClock();
+    let frames = 0;
+    const done = animate(() => (++frames < 3 ? 22 : false), t.clock);
+    t.pass(10_000);
+    await done;
+    expect(frames).toBe(3);
+    expect(t.waiting()).toBe(0);
+  });
+
+  it("asks for the next frame at once when woken during a rest", async () => {
+    const t = fakeClock();
+    const waker = new Waker();
+    const seen: number[] = [];
+    const done = animate(
+      (now) => {
+        seen.push(now);
+        return seen.length < 2 ? 40 : false;
+      },
+      t.clock,
+      waker,
+    );
+    t.frame();
+    expect(seen).toEqual([16]);
+    t.pass(10);
+    waker.wake();
+    t.frame();
+    await done;
+    expect(seen).toEqual([16, 42]);
+    expect(t.waiting()).toBe(0);
+    // Woken when nothing rests: nothing happens.
+    waker.wake();
+    expect(t.waiting()).toBe(0);
+  });
+
+  it("takes a rest of zero, or no number, as the next frame", async () => {
+    const t = fakeClock();
+    const results: (number | boolean)[] = [0, Number.NaN, true, false];
+    let i = 0;
+    const done = animate(() => results[i++], t.clock);
+    t.frame();
+    t.frame();
+    t.frame();
+    t.frame();
+    await done;
+    expect(i).toBe(4);
   });
 
   it("rejects when the frame function throws, instead of never ending", async () => {

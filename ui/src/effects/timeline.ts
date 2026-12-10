@@ -42,32 +42,71 @@ const pageClock = (): FrameClock => ({
 });
 
 /**
+ * Cuts a rest of `animate` short: when something changes what the frame function draws (a break
+ * ends, a reminder comes) while it rests, the next frame is asked for now, not when the rest ends.
+ */
+export class Waker {
+  private run: (() => void) | null = null;
+
+  /** Asks for the next frame now if the animation rests; does nothing otherwise. */
+  wake(): void {
+    const run = this.run;
+    this.run = null;
+    run?.();
+  }
+
+  /** @internal What `wake` runs while an animation rests (null while it doesn't). */
+  onWake(run: (() => void) | null): void {
+    this.run = run;
+  }
+}
+
+/**
  * Runs `frame` on every animation frame until it returns false; nothing runs while idle. Frames
  * that don't come are run by a timer (`STALLED_FRAME_MS`), so it always ends. Rejects if `frame`
  * throws.
+ *
+ * `frame` may return a number instead of true: nothing changes on screen for that many
+ * milliseconds, so no frame is asked for until then (or until `waker` wakes it). A frame that
+ * draws nothing still costs something: on macOS each one wakes the page, and the compositor in
+ * the app's own process.
  */
-export function animate(frame: (now: number) => boolean, clock: FrameClock = pageClock()): Promise<void> {
+export function animate(
+  frame: (now: number) => boolean | number,
+  clock: FrameClock = pageClock(),
+  waker?: Waker,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     let requested = 0;
     let timer = 0;
+    /** Asks for the next frame, and for the timer that runs it if no frame comes. */
+    const next = () => {
+      waker?.onWake(null);
+      clock.clearTimer(timer);
+      requested = clock.requestFrame(step);
+      timer = clock.setTimer(step, STALLED_FRAME_MS);
+    };
     const step = () => {
       clock.cancelFrame(requested);
       clock.clearTimer(timer);
-      let more: boolean;
+      let more: boolean | number;
       try {
         more = frame(clock.now());
       } catch (err) {
         reject(err);
         return;
       }
-      if (!more) {
+      if (more === false) {
         resolve();
         return;
       }
-      requested = clock.requestFrame(step);
-      timer = clock.setTimer(step, STALLED_FRAME_MS);
+      if (typeof more === "number" && more > 0) {
+        timer = clock.setTimer(next, more);
+        waker?.onWake(next);
+        return;
+      }
+      next();
     };
-    requested = clock.requestFrame(step);
-    timer = clock.setTimer(step, STALLED_FRAME_MS);
+    next();
   });
 }

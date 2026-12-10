@@ -12,17 +12,28 @@
 import { log } from "./lib/log";
 import "./styles/overlay.css";
 import { chime, preloadChime } from "./effects/chime";
+import { writeCount } from "./effects/count";
 import { ROLES, TIME, applyDesign } from "./effects/design";
 import { breakFrame } from "./effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
-import { animate } from "./effects/timeline";
+import { quantize, styleWriter } from "./effects/styleWriter";
+import { Waker, animate } from "./effects/timeline";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, formatDuration, onBlinkEvent, type BreakChime, type BreakKind } from "./lib/api";
 
 /** Leave on our own if the end of the break is this late: never stay up over the desktop. */
 const END_GRACE_MS = 3000;
-/** Once the lid is closed, the light only drifts slowly: draw it this often, to spare the GPU. */
+/**
+ * Once the lid is closed, the light only drifts slowly: draw the screen this often (every other
+ * frame at 60 Hz), to spare the GPU and the windows' compositing.
+ */
 const CALM_FRAME_MS = 30;
+/**
+ * Between two calm draws the page sleeps this long, then asks for the frame that comes
+ * `CALM_FRAME_MS` after the last draw: it isn't woken for the frames in between. The margin leaves
+ * a late timer time to still catch that frame.
+ */
+const CALM_REST_MS = CALM_FRAME_MS - 8;
 const CALM_AFTER_MS = TIME.breakIn.ring + TIME.breakIn.bloom;
 
 const TITLES: Record<BreakKind, string> = { short: "Eye break", long: "Long break" };
@@ -50,10 +61,8 @@ let leavingAt: number | null = null;
 let chimeAtEnd = false;
 let chimeKind: BreakChime = "kalimba";
 let token = 0;
-
-const setText = (element: HTMLElement, text: string) => {
-  if (element.textContent !== text) element.textContent = text;
-};
+/** Wakes the drawing between two calm frames: the break is ending. */
+const waker = new Waker();
 
 async function start(next: ActiveBreak) {
   if (active && active.startedAt === next.startedAt) return;
@@ -93,32 +102,47 @@ async function start(next: ActiveBreak) {
   ui.error.textContent = "";
 
   let drawnAt = 0;
-  const draw = (now: number): boolean => {
+  const bodyStyle = styleWriter(document.body);
+  const contentStyle = styleWriter(ui.content);
+  const lineStyle = styleWriter(ui.line);
+  // The line in quarter device pixels: it moves when its end has, and not on the frames between.
+  const lineSteps = (ui.line.parentElement?.getBoundingClientRect().width ?? 0) * window.devicePixelRatio * 4;
+  // How the calm frames came, for the log: their pace is the light's smoothness.
+  const pace = { frames: 0, firstAt: 0, lastAt: 0, longestGapMs: 0 };
+  const draw = (now: number): boolean | number => {
     if (my !== token) return false;
     if (leavingAt === null && now >= next.endsAt + END_GRACE_MS) {
       log.warn("break end not received in time; leaving on our own");
       leavingAt = now;
     }
-    const reduced = prefersReducedMotion();
     const ms = now - next.startedAt;
+    // Once the lid is closed, nothing on the screen changes between two draws of the light (the
+    // line's end moves less than a pixel), so the frames between them touch nothing, and the page
+    // sleeps through them.
+    const calm = leavingAt === null && ms > CALM_AFTER_MS;
+    if (calm && now - drawnAt < CALM_FRAME_MS) return true;
+    if (calm) {
+      if (pace.frames === 0) pace.firstAt = now;
+      else pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
+      pace.frames += 1;
+      pace.lastAt = now;
+    }
+    drawnAt = now;
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt },
       next.kind,
-      reduced,
+      prefersReducedMotion(),
     );
-    const calm = leavingAt === null && ms > CALM_AFTER_MS;
-    if (!calm || now - drawnAt >= CALM_FRAME_MS) {
-      // A GPU context lost during the break: the plain night sky takes over.
-      const drawn = layer.render(frame, ms);
-      document.body.classList.toggle("no-webgl", !drawn);
-      drawnAt = now;
-    }
+    // A GPU context lost during the break: the plain night sky takes over.
+    const drawn = layer.render(frame, ms);
+    document.body.classList.toggle("no-webgl", !drawn);
     // Without WebGL2: a plain night sky that fades like the lid closes.
-    document.body.style.setProperty("--light", String(Math.min(1, frame.u.lid) * frame.fade));
-    ui.content.style.opacity = String(frame.text);
-    ui.line.style.transform = `scaleX(${frame.left})`;
-    setText(ui.countdown, formatDuration(next.endsAt - now));
-    return !frame.done;
+    bodyStyle("--light", String(Math.min(1, frame.u.lid) * frame.fade));
+    contentStyle("opacity", String(frame.text));
+    lineStyle("transform", `scaleX(${quantize(frame.left, lineSteps)})`);
+    writeCount(ui.countdown, formatDuration(next.endsAt - now));
+    if (frame.done) return false;
+    return calm ? CALM_REST_MS : true;
   };
 
   draw(Date.now());
@@ -126,11 +150,15 @@ async function start(next: ActiveBreak) {
   // another, and Tab and VoiceOver would land on whichever came last.
   await api.showSurface(info.lead);
   try {
-    await animate(draw);
+    await animate(draw, undefined, waker);
   } catch (err) {
     // Whatever went wrong drawing it, the screen must not stay closed: the app ends the break
     // on time, and this window goes now.
     log.error(`drawing the break failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (pace.frames > 1) {
+    const apart = Math.round((pace.lastAt - pace.firstAt) / (pace.frames - 1));
+    log.info(`break drew ${pace.frames} calm frames, ${apart} ms apart, longest gap ${pace.longestGapMs} ms`);
   }
 
   if (my === token) {
@@ -142,6 +170,8 @@ async function start(next: ActiveBreak) {
 function leave(completed: boolean) {
   if (!active || leavingAt !== null) return;
   leavingAt = Date.now();
+  // The lid lifts from the next frame, not after the calm rest.
+  waker.wake();
   if (completed && chimeAtEnd) {
     void chime(chimeKind).catch((err) => log.warn(`no chime: ${errorMessage(err)}`));
   }

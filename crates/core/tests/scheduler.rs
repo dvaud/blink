@@ -2567,3 +2567,84 @@ fn the_excluded_state_serializes_for_the_frontend() {
     let signals = serde_json::to_value(EXCLUDED).unwrap();
     assert_eq!(signals["excludedApp"], true);
 }
+
+/// How far ahead the shell asks whether the light is due.
+const LIGHT_AHEAD: Millis = 15 * SEC;
+
+#[test]
+fn the_light_is_due_only_shortly_before_a_nudge() {
+    let mut sim = Sim::new(blinks_only());
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(44 * SEC);
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(46 * SEC);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["blink"]);
+    // A nudge is no phase: once it has fired, the next one is a minute off.
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+}
+
+#[test]
+fn the_light_is_due_for_a_warning_but_not_for_a_break_that_closes_the_screen() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN + 44 * SEC);
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(9 * MIN + 46 * SEC);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(10 * MIN + 5 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    sim.rest(10 * MIN + 15 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning-end", "break"]);
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    sim.rest(10 * MIN + 31 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+}
+
+#[test]
+fn the_light_is_due_for_the_whole_of_a_minimal_break() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.style = ReminderStyle::Minimal;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 5 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break"]);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(10 * MIN + 19 * SEC);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    sim.work(10 * MIN + 21 * SEC);
+    assert_eq!(kinds(&sim.take()), ["break-end"]);
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+}
+
+#[test]
+fn held_reminders_need_no_light_until_they_play() {
+    let mut sim = Sim::new(blinks_only());
+    // The nudge falls due during a call, and waits for its end.
+    sim.run(2 * MIN, IN_CALL, false);
+    assert!(sim.take().is_empty());
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    // Held so long that reminders play minimised: they are due again, like any other.
+    sim.run(MAX_HOLD_MS + SEC, IN_CALL, false);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Call));
+    assert!(kinds(&sim.take()).contains(&"blink"));
+    while sim.s.status().next_blink_in_ms > Some(LIGHT_AHEAD + SEC) {
+        sim.run(sim.now + TICK, IN_CALL, false);
+        assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    }
+    sim.run(sim.now + 2 * SEC, IN_CALL, false);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+}
+
+#[test]
+fn no_light_is_due_while_paused() {
+    let mut sim = Sim::new(blinks_only());
+    sim.work(50 * SEC);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+    ok(sim.s.pause(sim.now, None));
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+}

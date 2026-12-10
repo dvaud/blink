@@ -6,6 +6,7 @@ import "./styles/overlay.css";
 import { ROLES, applyDesign } from "./effects/design";
 import { pillFrame } from "./effects/frames";
 import { prefersReducedMotion } from "./effects/materialLayer";
+import { styleWriter } from "./effects/styleWriter";
 import { animate } from "./effects/timeline";
 import { api, errorMessage, onBlinkEvent, type BreakKind } from "./lib/api";
 
@@ -24,6 +25,8 @@ const name = $("#name");
 const secs = $("#secs");
 const ring = $<HTMLElement>("#ring");
 const error = $("#error");
+const pillStyle = styleWriter(pill);
+const ringStyle = styleWriter(ring);
 let shown: Warning | null = null;
 
 function draw(warning: Warning, now: number): boolean {
@@ -36,10 +39,10 @@ function draw(warning: Warning, now: number): boolean {
     },
     prefersReducedMotion(),
   );
-  pill.style.opacity = String(frame.opacity);
-  pill.style.transform = `translate(-50%, ${frame.slide * -80}%)`;
+  pillStyle("opacity", String(frame.opacity));
+  pillStyle("transform", `translate(-50%, ${frame.slide * -80}%)`);
   // The ring's light is as long as the time left (its path is 100 long).
-  ring.style.strokeDashoffset = String(100 - 100 * frame.remaining);
+  ringStyle("stroke-dashoffset", String(100 - 100 * frame.remaining));
   const count = String(frame.secs);
   if (secs.textContent !== count) secs.textContent = count;
   return !frame.done;
