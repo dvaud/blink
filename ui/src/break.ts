@@ -12,16 +12,21 @@
 import { log } from "./lib/log";
 import "./styles/overlay.css";
 import { chime, preloadChime } from "./effects/chime";
+import { writeCount } from "./effects/count";
 import { ROLES, TIME, applyDesign } from "./effects/design";
 import { breakFrame } from "./effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
+import { quantize, styleWriter } from "./effects/styleWriter";
 import { animate } from "./effects/timeline";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorMessage, formatDuration, onBlinkEvent, type BreakChime, type BreakKind } from "./lib/api";
 
 /** Leave on our own if the end of the break is this late: never stay up over the desktop. */
 const END_GRACE_MS = 3000;
-/** Once the lid is closed, the light only drifts slowly: draw it this often, to spare the GPU. */
+/**
+ * Once the lid is closed, the light only drifts slowly: draw the screen this often (every other
+ * frame at 60 Hz), to spare the GPU and the windows' compositing.
+ */
 const CALM_FRAME_MS = 30;
 const CALM_AFTER_MS = TIME.breakIn.ring + TIME.breakIn.bloom;
 
@@ -50,10 +55,6 @@ let leavingAt: number | null = null;
 let chimeAtEnd = false;
 let chimeKind: BreakChime = "kalimba";
 let token = 0;
-
-const setText = (element: HTMLElement, text: string) => {
-  if (element.textContent !== text) element.textContent = text;
-};
 
 async function start(next: ActiveBreak) {
   if (active && active.startedAt === next.startedAt) return;
@@ -93,31 +94,36 @@ async function start(next: ActiveBreak) {
   ui.error.textContent = "";
 
   let drawnAt = 0;
+  const bodyStyle = styleWriter(document.body);
+  const contentStyle = styleWriter(ui.content);
+  const lineStyle = styleWriter(ui.line);
+  // The line in quarter device pixels: it moves when its end has, and not on the frames between.
+  const lineSteps = (ui.line.parentElement?.getBoundingClientRect().width ?? 0) * window.devicePixelRatio * 4;
   const draw = (now: number): boolean => {
     if (my !== token) return false;
     if (leavingAt === null && now >= next.endsAt + END_GRACE_MS) {
       log.warn("break end not received in time; leaving on our own");
       leavingAt = now;
     }
-    const reduced = prefersReducedMotion();
     const ms = now - next.startedAt;
+    // Once the lid is closed, nothing on the screen changes between two draws of the light (the
+    // line's end moves less than a pixel), so the frames between them touch nothing.
+    const calm = leavingAt === null && ms > CALM_AFTER_MS;
+    if (calm && now - drawnAt < CALM_FRAME_MS) return true;
+    drawnAt = now;
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt },
       next.kind,
-      reduced,
+      prefersReducedMotion(),
     );
-    const calm = leavingAt === null && ms > CALM_AFTER_MS;
-    if (!calm || now - drawnAt >= CALM_FRAME_MS) {
-      // A GPU context lost during the break: the plain night sky takes over.
-      const drawn = layer.render(frame, ms);
-      document.body.classList.toggle("no-webgl", !drawn);
-      drawnAt = now;
-    }
+    // A GPU context lost during the break: the plain night sky takes over.
+    const drawn = layer.render(frame, ms);
+    document.body.classList.toggle("no-webgl", !drawn);
     // Without WebGL2: a plain night sky that fades like the lid closes.
-    document.body.style.setProperty("--light", String(Math.min(1, frame.u.lid) * frame.fade));
-    ui.content.style.opacity = String(frame.text);
-    ui.line.style.transform = `scaleX(${frame.left})`;
-    setText(ui.countdown, formatDuration(next.endsAt - now));
+    bodyStyle("--light", String(Math.min(1, frame.u.lid) * frame.fade));
+    contentStyle("opacity", String(frame.text));
+    lineStyle("transform", `scaleX(${quantize(frame.left, lineSteps)})`);
+    writeCount(ui.countdown, formatDuration(next.endsAt - now));
     return !frame.done;
   };
 

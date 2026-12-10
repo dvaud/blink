@@ -112,3 +112,6 @@ Architecture, Linux smoke testing, manual checklist, logs, and release signing a
 ## License
 
 MIT
+
+The reminders are set in [Josefin Sans](https://fonts.google.com/specimen/Josefin+Sans) (SIL Open Font License 1.1),
+which ships with the app together with its licence (`ui/public/licenses/josefin-sans.txt`).

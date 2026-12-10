@@ -1,12 +1,16 @@
 /* The text layer of the transparent overlay windows: break and toast (the nudge has no text). One unit, one type
    scale, one glass, one button and one line of light, as in design/reminders.html. The colours
-   (--ink, --night, --glass, --lead…) are set from effects/design.ts before a window is shown. */
+   (--ink, --night, --glass, --lead…) are set from effects/design.ts before a window is shown.
+   The typeface, and the two allowances every piece of text makes for it (--type-drop, the
+   count's cells), are in type.css. */
+
+@import "./type.css";
 
 :root {
   /* The design unit: 1% of the screen's width on a 16:10 screen, less on a wider one
      (`layout::unit` in the Rust core computes the same value). */
   --u: min(1vw, 1.6vh);
-  font-family: Inter, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--type);
   line-height: 1.2;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -46,7 +50,7 @@ button {
   font-size: calc(var(--u) * 1.45);
   font-weight: 600;
   color: var(--ink);
-  padding: calc(var(--u) * 0.6) calc(var(--u) * 1.5);
+  padding: calc(var(--u) * 0.6 + var(--type-drop)) calc(var(--u) * 1.5) calc(var(--u) * 0.6 - var(--type-drop));
   border-radius: 99px;
   border: 1px solid rgb(255 255 255 / 0.16);
   background: rgb(255 255 255 / 0.07);
@@ -193,12 +197,15 @@ body.nudge.no-webgl::after {
   inset: 0;
   display: grid;
   place-items: center;
+  /* Centred, so twice the drop. */
+  padding-top: calc(var(--type-drop) * 2);
   font-size: calc(var(--u) * 1.15);
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .toast .name {
+  position: relative;
+  top: var(--type-drop);
   margin: 0 calc(var(--u) * 0.9) 0 calc(var(--u) * 0.6);
   font-size: calc(var(--u) * 1.3);
   font-weight: 600;
@@ -217,7 +224,7 @@ body.nudge.no-webgl::after {
 .toast button {
   font-size: calc(var(--u) * 1.3);
   font-weight: 500;
-  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.85);
+  padding: calc(var(--u) * 0.45 + var(--type-drop)) calc(var(--u) * 0.85) calc(var(--u) * 0.45 - var(--type-drop));
   border-color: transparent;
   background: transparent;
   color: rgb(245 243 255 / 0.7);
@@ -276,21 +283,30 @@ body.nudge.no-webgl::after {
 }
 
 .break .title {
+  position: relative;
+  top: var(--type-drop);
   margin: 0;
   font-size: calc(var(--u) * 2.5);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
+/* Written numeral by numeral into cells of one width (effects/count.ts, type.css). */
 .break .count {
+  position: relative;
+  top: var(--type-drop);
   font-size: calc(var(--u) * 11);
   font-weight: 200;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .break .line { width: calc(var(--u) * 30); }
+
+/* The running-out light on a layer of its own: moving it then repaints nothing. Without it, every
+   step of the line repainted the screen's layer under it, the count's numerals included, which
+   cost more than the whole drifting light of the break. */
+.break .line i { will-change: transform; }
 
 .break .actions { margin-top: calc(var(--u) * 0.6); }
 

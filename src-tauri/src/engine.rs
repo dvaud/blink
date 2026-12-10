@@ -9,8 +9,8 @@
 
 use crate::{persist, platform, surfaces, tray};
 use blink_core::{
-    AppError, CommandError, Event, Form, Fullscreen, Hold, Millis, Outcome, Scheduler, Signals,
-    State, Stats, Status, TickOutput, layout,
+    AppError, CommandError, Event, Form, Fullscreen, Hold, Millis, Outcome, PhaseKind, Scheduler,
+    Signals, State, Stats, Status, TickOutput, layout,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
@@ -308,7 +308,7 @@ fn run_ticker(app: &AppHandle) {
                 ..signals
             };
             log_excluded(&mut logged_excluded, &excluded_app);
-            let status = {
+            let (status, light_due) = {
                 let mut engine = lock(app);
                 let now = now_ms();
                 match utc_offset_ms(now) {
@@ -330,10 +330,18 @@ fn run_ticker(app: &AppHandle) {
                 engine.fullscreen_elsewhere = fullscreen_elsewhere;
                 engine.excluded_app = excluded_app;
                 engine.absorb(out);
-                engine.scheduler.status()
+                (
+                    engine.scheduler.status(),
+                    engine.scheduler.light_due_within(surfaces::LIGHT_AHEAD_MS),
+                )
             };
             log_state(&mut logged, &status);
             log_snoozed(&mut logged_snoozed, &status);
+            // Outside the engine lock: it may build or close windows.
+            let full_break = status
+                .current
+                .is_some_and(|c| c.phase == PhaseKind::Break && !c.minimal);
+            surfaces::keep_light(app, light_due, full_break);
             // Countdowns in the tray change without events.
             tray::refresh(app);
             if last_save.elapsed() >= SAVE_EVERY {
@@ -483,6 +491,8 @@ fn watch_overlays(app: &AppHandle, asked: Instant, loading: bool, nudge: Option<
                     },
                 );
             }
+            // What they were sent plays from now: they stay for it.
+            surfaces::light_used(&app);
         });
     };
     if let Err(err) = std::thread::Builder::new()

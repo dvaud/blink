@@ -5,6 +5,7 @@
 // onboarding.css.
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { writeCount } from "../effects/count";
 import { ROLES, cssVariables } from "../effects/design";
 import { MaterialLayer, prefersReducedMotion } from "../effects/materialLayer";
 import { previewAt, sequenceAt, type PreviewKind, type PreviewStyle } from "./previewModel";
@@ -123,7 +124,7 @@ export function ReminderPreview(props: {
         column.current.style.opacity = String(moment.column?.opacity ?? 0);
         if (moment.column) {
           if (line.current) line.current.style.transform = `scaleX(${moment.column.left})`;
-          setText(count.current, moment.column.count);
+          if (count.current) writeCount(count.current, moment.column.count);
         }
       }
     };

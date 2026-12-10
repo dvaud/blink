@@ -1,0 +1,35 @@
+/* The reminders' typeface: Josefin Sans (SIL Open Font License 1.1; its licence is shipped as
+   licenses/josefin-sans.txt). The user chose it from a specimen of thirteen for its delicate thin
+   numerals. One variable file holds every weight the reminders use (200, 500, 600); it goes up
+   to 700 and no further. overlay.css and onboarding.css both take it from here, and
+   design/reminders.html carries its own copy of the file.
+
+   Two things about it that every piece of text has to allow for:
+
+   - It stands high in its line. Its capitals and numerals sit above the middle of the line box,
+     where the system fonts centre theirs, so text in a pill or a button looked pushed up. Text is
+     set `--type-drop` lower: `top` on a line of text, uneven padding in a button.
+   - It has no tabular numerals, so `font-variant-numeric` does nothing and a centred count would
+     shift sideways with every second. The count is written digit by digit into cells of one
+     width (`effects/count.ts`, `.count-digit`). */
+@font-face {
+  font-family: "Josefin Sans";
+  font-style: normal;
+  font-weight: 100 700;
+  /* Nothing is shown in a system font first: the file is local and loads at once. */
+  font-display: block;
+  src: url("@fontsource-variable/josefin-sans/files/josefin-sans-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  /* The system fonts stand in only for a character the file doesn't have. */
+  --type: "Josefin Sans", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --type-drop: 0.09em;
+}
+
+/* One numeral of a count: as wide as the widest (the 0, a full circle), each centred in it. */
+.count-digit {
+  display: inline-block;
+  width: 0.59em;
+  text-align: center;
+}

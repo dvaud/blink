@@ -1,7 +1,8 @@
 //! The app's windows ("surfaces"): per-monitor overlays, the warning toast and settings.
 //!
-//! - Blink nudge overlays: one per monitor, created hidden at startup and reused, so a nudge
-//!   starts instantly. Click-through and never focused. They also draw the light of the
+//! - Blink nudge overlays: one per monitor, created hidden shortly before a reminder they draw
+//!   is due and let go when nothing is (`keep_light`), so a nudge starts at once and they hold
+//!   no memory in between. Click-through and never focused. They also draw the light of the
 //!   pre-break warning (behind the pill, and on the screen edges before the break), and the
 //!   minimal reminders, breaks included: those cover nothing and take no click.
 //! - Break screens: one per monitor, created when the pre-break warning starts (hidden behind
@@ -18,9 +19,9 @@
 //! `current_phase`), and which monitor has the pill, the keyboard and the chime
 //! (`SurfaceInfo::lead`).
 //!
-//! The nudge overlays live for as long as the app does, hidden most of the time, and the minimal
-//! reminders are drawn by nothing else. So they are checked whenever they have something to
-//! draw (`engine::watch_overlays`): each page says when it has loaded and answers a ping
+//! The nudge overlays are hidden most of the time they exist, and the minimal reminders are
+//! drawn by nothing else. So they are checked whenever they have something to draw
+//! (`engine::watch_overlays`): each page says when it has loaded and answers a ping
 //! (`surface_alive`), and overlays that stay silent are built again.
 
 use crate::{engine, platform, shortcuts};
@@ -47,6 +48,9 @@ pub struct Surfaces {
     alive: Mutex<HashMap<String, Instant>>,
     /// Held while the overlays are being checked, so two checks don't both rebuild them.
     checking: Mutex<()>,
+    /// When the nudge overlays were last wanted (`ensure_nudges`, `keep_light`). Held while they
+    /// are built or let go, so a reminder that wants them never finds them going.
+    light: Mutex<Option<Instant>>,
 }
 
 impl Surfaces {
@@ -60,6 +64,10 @@ impl Surfaces {
 
     fn plan(&self) -> MutexGuard<'_, Plan> {
         self.plan.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn light(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.light.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -336,17 +344,83 @@ pub fn show(window: &WebviewWindow, focus: bool) {
 }
 
 /// Makes sure there is a hidden nudge overlay on every display. Returns true when their pages
-/// may not be listening yet: the overlays had to be (re)created, or one made earlier (at startup,
-/// say, a moment before a nudge that was already due) has not said that it has loaded.
+/// may not be listening yet: the overlays had to be (re)created, or one made a moment ago (for a
+/// nudge that was already due when it was built, say) has not said that it has loaded.
 pub fn ensure_nudges(app: &AppHandle) -> bool {
+    let surfaces = app.state::<Surfaces>();
+    let mut wanted = surfaces.light();
+    *wanted = Some(Instant::now());
     if build_nudges(app, false) {
         return true;
     }
-    let surfaces = app.state::<Surfaces>();
     let alive = surfaces.alive();
     windows_with(app, NUDGE)
         .iter()
         .any(|w| !alive.contains_key(w.label()))
+}
+
+/// The nudge overlays were just used: they stay for `LIGHT_LINGER` from now.
+pub fn light_used(app: &AppHandle) {
+    *app.state::<Surfaces>().light() = Some(Instant::now());
+}
+
+/// How long before the light is due (`Scheduler::light_due_within`) the nudge overlays are
+/// built: time for their pages to load and their shader to compile, with plenty to spare.
+pub const LIGHT_AHEAD_MS: u64 = 15_000;
+
+/// How long the nudge overlays stay once nothing wants them: what they were playing has ended by
+/// then (a nudge, the warning's light fading under a closing lid, a minimal break's way out).
+const LIGHT_LINGER: Duration = Duration::from_secs(15);
+
+/// How long the ticker waits before it builds the nudge overlays again when they could not be.
+const LIGHT_RETRY: Duration = Duration::from_secs(10);
+
+/// Keeps the nudge overlays only while they have something to draw, or soon will, and lets them
+/// go in between: a loaded page holds tens of megabytes for the minutes between reminders, more
+/// than everything else in Blink together. Called on every tick. `due`: the scheduler's
+/// `light_due_within(LIGHT_AHEAD_MS)`. `full_break`: a break that closes the screen is on, which
+/// the overlays draw only as its line beside a fullscreen app on another display.
+///
+/// While the settings window is open they stay: its tour plays its lids on them, and its "Blink
+/// nudge" button should play at once. A reminder that comes sooner than foreseen (a call ends
+/// with a nudge overdue) builds them itself and plays once they have loaded (`watch_overlays`).
+pub fn keep_light(app: &AppHandle, due: bool, full_break: bool) {
+    let surfaces = app.state::<Surfaces>();
+    let wanted = due
+        || app.get_webview_window(SETTINGS).is_some()
+        || (full_break && surfaces.plan().aside_form() == Some(Form::Minimal));
+    let built = !windows_with(app, NUDGE).is_empty();
+    if wanted {
+        if built {
+            *surfaces.light() = Some(Instant::now());
+        } else if surfaces
+            .light()
+            .is_none_or(|at| at.elapsed() >= LIGHT_RETRY)
+        {
+            // Not on every tick when building them fails: the reminder tries again itself.
+            ensure_nudges(app);
+        }
+        return;
+    }
+    if !built {
+        return;
+    }
+    let mut last = surfaces.light();
+    if last.is_some_and(|at| at.elapsed() < LIGHT_LINGER) {
+        return;
+    }
+    // A check of the overlays is under way (`engine::watch_overlays`): they stay until it is done.
+    let Ok(_checking) = surfaces.checking.try_lock() else {
+        return;
+    };
+    log::info!("letting the nudge overlays go until the next reminder");
+    close_all(app, NUDGE);
+    surfaces
+        .nudge_layout
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    *last = None;
 }
 
 /// Replaces the nudge overlays with new ones: their pages stopped answering.

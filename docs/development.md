@@ -16,7 +16,8 @@ crates/core   blink-core: pure Rust, no OS or UI code; the caller passes the tim
 src-tauri     Tauri 2 shell
   engine.rs     ticker thread (500 ms: sample OS signals → scheduler.tick()) and dispatcher thread
                 (events → windows, tray, pages, in the order the scheduler produced them)
-  surfaces.rs   windows: per-monitor nudge overlays (pre-created, hidden), per-monitor break screens
+  surfaces.rs   windows: per-monitor nudge overlays (built hidden shortly before a reminder they draw,
+                let go between reminders), per-monitor break screens
                 (created at the warning, closed after the break), warning toast, settings
   platform/     idle time, fullscreen and microphone detection, overlay window levels (Windows, macOS)
   shortcuts.rs  registers the global shortcuts with the OS
