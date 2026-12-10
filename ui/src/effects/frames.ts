@@ -4,7 +4,7 @@
 // design/reminders.html; the timings are in design.ts.
 
 import type { BreakKind } from "../lib/api";
-import { LID, MINI, NUDGE_STRENGTH, TIME } from "./design";
+import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
 import { OFF, type MaterialInputs } from "./material";
 import { clamp01, easeInOutCubic, easeInOutSine, easeOutCubic, segment } from "./timeline";
 
@@ -151,7 +151,7 @@ export interface BreakFrame extends Frame {
   done: boolean;
 }
 
-/** The long break's light `ms` into a break: how far it has swelled (0..1) before it settles again. */
+/** The long break's breath `ms` into a break: how far it has swelled (0..1) before it settles again. */
 function breathAt(ms: number): number {
   const B = TIME.breath;
   const beat = Math.max(0, ms - TIME.breakIn.ring) % (B.in + B.out);
@@ -163,10 +163,43 @@ function breathAt(ms: number): number {
 /** How long a break takes to leave the screen: the sky brightens, then the lid lifts. */
 export const BREAK_OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
 
+/** With reduced motion the long break's cloth is a still picture: the cloth this many seconds in, long settled. */
+const STILL_SILK_AGE = 40;
+
+/**
+ * How long a break's screen is still the user's after it starts: its light is on the screen, but
+ * keys and clicks go to their work, so a thought can be finished. Only the long break's slow
+ * arrival leaves that room; it ends when the count comes in.
+ */
+export function breakOpenMs(kind: BreakKind, reduced: boolean): number {
+  return kind === "long" && !reduced ? TIME.longIn.text[0] : 0;
+}
+
+/**
+ * How much of the screen a break's night has taken (0..1), for a page that can't draw the light
+ * and shows a plain night sky instead: the lid as it closes, or the long break's cloth as it
+ * comes to cover the desktop.
+ */
+export function nightCover(u: MaterialInputs): number {
+  const lid = Math.min(1, u.lid);
+  return u.silk > 0 ? lid * easeInOutSine(segment(u.age * 1000, 900 * SILK.fade, 3600 * SILK.fade)) : lid;
+}
+
+/**
+ * When a long break's cloth is at rest `ms` into the break: it has settled, and no glint is
+ * running along its folds. Nothing in it moves faster than the breath then, so it can be drawn
+ * far less often.
+ */
+export function silkAtRest(ms: number): boolean {
+  const since = ms - TIME.longIn.glints;
+  return ms >= TIME.longIn.settled && since >= 0 && since % (SILK.glintEvery * 1000) >= SILK.glintLasts * 1000;
+}
+
 /**
  * A break: the lid closes into a night sky, the text appears, and at the end the sky brightens
- * for a beat and the lid lifts. The long break adds drifting blooms and a ring that swells and
- * settles slowly. Nothing on the screen says to breathe with it: it is light, not an exercise.
+ * for a beat and the lid lifts. The long break has no lid coming down: an aurora comes up over
+ * the desktop and turns into a sheet of silk (`SILK`), whose folds move a little with a slow
+ * breath. Nothing on the screen says to breathe with it: it is light, not an exercise.
  */
 export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): BreakFrame {
   const I = TIME.breakIn;
@@ -180,7 +213,8 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
   if (reduced) {
     const gone = 1 - segment(out, 0, R.fadeOut);
     return {
-      u: { ...OFF, lid: LID.closed, deep: 1, bloom: long ? 1 : 0, breath: 0.5 },
+      // The long break's cloth as it lies once it has settled.
+      u: { ...OFF, lid: LID.closed, deep: 1, silk: long ? 1 : 0, age: long ? STILL_SILK_AGE : 0, breath: 0.5 },
       fade: segment(ms, 0, R.fadeIn) * gone,
       still: true,
       text: segment(ms, R.textIn[0], R.textIn[1]) * gone,
@@ -189,18 +223,22 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
     };
   }
   const breath = breathAt(ms);
+  const lifted = 1 - easeInOutCubic(segment(out, O.brighten, BREAK_OUT_MS));
+  const text = long ? TIME.longIn.text : I.text;
   return {
     u: {
       ...OFF,
-      lid: LID.closed * easeInOutCubic(segment(ms, 0, I.lid)) * (1 - easeInOutCubic(segment(out, O.brighten, BREAK_OUT_MS))),
-      deep: segment(ms, I.sky[0], I.sky[1]),
-      bloom: long ? easeInOutCubic(segment(ms, I.ring, I.ring + I.bloom)) * (1 - segment(out, 0, O.bloomOut)) : 0,
+      // The long break's cloth arrives by itself: its lid is closed from the first frame.
+      lid: LID.closed * (long ? 1 : easeInOutCubic(segment(ms, 0, I.lid))) * lifted,
+      deep: long ? 1 : segment(ms, I.sky[0], I.sky[1]),
+      silk: long ? 1 : 0,
+      age: long ? ms / 1000 : 0,
       breath,
       lift: segment(out, 0, O.brighten) * (1 - segment(out, O.dimFrom, BREAK_OUT_MS)),
     },
     fade: 1,
     still: false,
-    text: segment(ms, I.text[0], I.text[1]) * (1 - segment(out, 0, O.textOut)),
+    text: segment(ms, text[0], text[1]) * (1 - segment(out, 0, O.textOut)),
     left,
     done: leaving && out >= BREAK_OUT_MS,
   };

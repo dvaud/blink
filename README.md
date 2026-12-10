@@ -37,9 +37,9 @@
       <sub><strong>Eye break</strong> · 20 s every 20 min — dims every screen with a soft closing chime</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/long-break.png" alt="Long break screen with violet aurora and a ring of light round the countdown" />
+      <img src="docs/images/long-break.png" alt="Long break screen: folds of dark violet silk with the countdown over them" />
       <br />
-      <sub><strong>Long break</strong> · 5 min every hour — a deeper rest inside a slow ring of light</sub>
+      <sub><strong>Long break</strong> · 5 min every hour — aurora light that settles into slow folds of silk</sub>
     </td>
   </tr>
 </table>

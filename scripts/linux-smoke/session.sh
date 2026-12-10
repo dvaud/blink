@@ -8,12 +8,18 @@
 # "displays" is the full session on a screen twice as wide that counts as two displays, with a
 # fullscreen app on the right one (BLINK_TEST_DISPLAYS, BLINK_TEST_FULLSCREEN: stand-ins in
 # platform/other.rs): the reminders must play in full on the left and as their line on the right.
+# "long" is the full session with a 12 s long break in the eye break's place: for its first 5 s
+# its screen is shown open (click-through, the keyboard left where it was), then it takes it.
 set -uo pipefail
 out=/out
 mode="${SMOKE_STYLE:-full}"
 style="$mode"
 [ "$mode" = recover ] && style=minimal
 [ "$mode" = displays ] && style=full
+[ "$mode" = long ] && style=full
+# The break the session plays, as the log names it.
+kind=Short
+[ "$mode" = long ] && kind=Long
 screen=1600x1000
 if [ "$mode" = displays ]; then
   screen=3200x1000
@@ -78,11 +84,17 @@ if [ "$mode" = first-run ]; then
   exit "$failed"
 fi
 # Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it. The minimal style
-# has no warning: its break starts at 90 s.
+# has no warning: its break starts at 90 s. "long": a 12 s long break instead, from 95 s.
+short='{"enabled": true, "intervalSecs": 90, "durationSecs": 6}'
+long='{"enabled": false, "intervalSecs": 3600, "durationSecs": 300}'
+if [ "$mode" = long ]; then
+  short='{"enabled": false, "intervalSecs": 1200, "durationSecs": 20}'
+  long='{"enabled": true, "intervalSecs": 90, "durationSecs": 12}'
+fi
 cat > "$config/settings.json" <<JSON
 { "blink": {"enabled": true, "intervalSecs": 30, "durationSecs": 3},
-  "shortBreak": {"enabled": true, "intervalSecs": 90, "durationSecs": 6},
-  "longBreak": {"enabled": false, "intervalSecs": 3600, "durationSecs": 300},
+  "shortBreak": $short,
+  "longBreak": $long,
   "preBreakWarningSecs": 5,
   "style": "$style" }
 JSON
@@ -142,6 +154,15 @@ if [ "$mode" = recover ]; then
 elif [ "$style" = minimal ]; then
   at 93 && snap 3-break
   at 99 && snap 4-after-break
+elif [ "$mode" = long ]; then
+  at 93 && snap 3-warning
+  # The break starts at 95 s. Open until 100 s: the aurora over the settings window, which still
+  # has the keyboard. Then the count is in and the break has it.
+  at 98 && snap 4-break-open
+  xdotool getwindowfocus getwindowname > "$out/4-break-open.focus.txt" 2>&1
+  at 105 && snap 5-break-taken
+  xdotool getwindowfocus getwindowname > "$out/5-break-taken.focus.txt" 2>&1
+  at 108 && snap 6-after-break
 else
   at 93 && snap 3-warning
   at 99 && snap 4-break
@@ -201,8 +222,16 @@ if [ "$style" = minimal ]; then
   expect "the light overlay played the break" grep -q "minimal eye break played" "$log"
 else
   expect "the nudge is full" grep -q "event: BlinkNudge {.*minimal: false" "$log"
-  expect "warning, then break" grep -q "event: WarningEnded { kind: Short, outcome: Started }" "$log"
-  expect "the break is full" grep -q "event: BreakStarted { kind: Short.*minimal: false" "$log"
+  expect "warning, then break" grep -q "event: WarningEnded { kind: $kind, outcome: Started }" "$log"
+  expect "the break is full" grep -q "event: BreakStarted { kind: $kind.*minimal: false" "$log"
+fi
+if [ "$mode" = long ]; then
+  # The lines are logged in this order only if the screen was left to the user first.
+  expect "the long break's screen is shown open" grep -q "break-.* is shown open" "$log"
+  expect "and takes the screen afterwards" test "$(grep -n "has taken the screen" "$log" | head -1 | cut -d: -f1)" \
+    -gt "$(grep -n "is shown open" "$log" | head -1 | cut -d: -f1)"
+  expect "it is on the screen while open" grep -Eq '"Long break": \("blink" "Blink"\) +1600x1000\+0\+0' "$out/4-break-open.windows.txt"
+  expect "the keyboard is not the break's while it is open" not grep -q "Long break" "$out/4-break-open.focus.txt"
 fi
 if [ "$mode" = displays ]; then
   # The left display is the one in use, the right one has the fullscreen app. A window list
@@ -220,7 +249,7 @@ if [ "$mode" = displays ]; then
 fi
 # Linux has no idle detection (`platform/other.rs` reports input on every tick), so the break
 # that runs its length counts as worked through here; on Windows and macOS it depends on the input.
-expect "break ran its length" grep -Eq "event: BreakEnded \{ kind: Short, outcome: (Completed|WorkedThrough) \}" "$log"
+expect "break ran its length" grep -Eq "event: BreakEnded \{ kind: $kind, outcome: (Completed|WorkedThrough) \}" "$log"
 expect "timers saved" grep -q '"savedAt"' "$out/state.json"
 expect "global shortcuts registered" grep -q "4 global shortcuts registered, 0 unavailable" "$log"
 expect "pause shortcut pauses" grep -q "event: Paused { until: None }" "$log"

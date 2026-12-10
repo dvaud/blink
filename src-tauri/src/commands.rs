@@ -221,6 +221,19 @@ pub fn surface_show(window: WebviewWindow, focus: bool) {
     surfaces::show(&window, focus);
 }
 
+/// Called by a long break's page with its first frame: the break's light is on the screen, but
+/// the screen is still the user's for a few seconds, so nothing is taken from the app in front.
+#[tauri::command]
+pub fn surface_show_open(window: WebviewWindow) {
+    surfaces::show_open(&window);
+}
+
+/// Called by that page when its count comes in: the break takes the screen.
+#[tauri::command]
+pub fn surface_take(window: WebviewWindow, focus: bool) {
+    surfaces::take(&window, focus);
+}
+
 #[tauri::command]
 pub fn surface_hide(window: WebviewWindow) {
     let _ = window.hide();

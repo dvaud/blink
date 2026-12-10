@@ -6,9 +6,9 @@
 // Each window draws its own monitor; windows stay in step because their inputs and time come
 // from shared timestamps.
 
-import { LID, MINI, ORB, ROLES, TOKENS, rgb, type Roles } from "./design";
+import { COLUMN, LID, MINI, ROLES, SILK, TOKENS, rgb, type Roles } from "./design";
 
-/** What the material draws. Every input is 0 when off; all but the two lids run from 0 to 1. */
+/** What the material draws. Every input is 0 when off; all but the two lids and `age` run from 0 to 1. */
 export interface MaterialInputs {
   /** Light on all four screen edges: the nudge, and the last seconds of the warning. */
   edge: number;
@@ -20,9 +20,14 @@ export interface MaterialInputs {
   deep: number;
   /** Light at the top edge, behind the warning pill. */
   leak: number;
-  /** The long break's drifting blooms and breathing ring. */
-  bloom: number;
-  /** How full the breath is: the ring swells with it, and so does the hairline. */
+  /**
+   * The long break's cloth: behind a closed lid there is no curtain of light but an aurora that
+   * turns into silk, and it arrives by itself (see `SILK`). `age` is where in that it is.
+   */
+  silk: number;
+  /** Seconds since the long break started. */
+  age: number;
+  /** How full the breath is: the silk's folds move with it, and the hairline swells. */
   breath: number;
   /** The brightening beat before a break lifts. */
   lift: number;
@@ -34,7 +39,7 @@ export interface MaterialInputs {
   spent: number;
 }
 
-export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
+export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, age: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
 
 export interface Material {
   /** Draws one frame; `timeSec` drives the drift of the light. Clears the canvas when all inputs are 0. */
@@ -57,16 +62,17 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uBloom, uBreath, uLift, uHair, uSquint, uSpent, uArch;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uSilk, uAge, uBreath, uLift, uHair, uSquint, uSpent, uArch, uColumn;
 uniform vec2 uMini;
-uniform vec3 uLead, uBody, uFringe, uNight, uOrb;
+uniform vec4 uPace;
+uniform vec3 uLead, uBody, uFringe, uNight;
 out vec4 o;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x), u.y); }
 float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<4;i++){ v+=a*noise(p); p=p*2.03+vec2(17.1,9.2); a*=.5; } return v; }
 float fall(float a, float b, float x){ return 1.-smoothstep(a,b,x); }    // 1 below a, 0 above b (a < b)
-float angle(vec2 v){ return dot(v,v)>1e-8 ? atan(v.y,v.x) : 0.; }
+float seg(float x, float a, float b){ return clamp((x-a)/(b-a),0.,1.); }
 void main(){
   vec2 uv=gl_FragCoord.xy/uRes; uv.y=1.-uv.y; float asp=uRes.x/uRes.y; vec2 p=vec2(uv.x*asp,uv.y); float t=uT;
   vec3 C=vec3(0.); float A=0.;                       // premultiplied colour and alpha, built back to front
@@ -75,7 +81,7 @@ void main(){
   // away from them, and may play for minutes over a film or a game: it ends here for the rest of the screen.
   vec2 hs=vec2(asp*.5,.5), q=(uv-.5)*vec2(asp,1.);
   float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
-  if(uEdge<=0.&&uLid<=0.&&uLower<=0.&&uLeak<=0.&&uBloom<=0.&&min(dT,min(dS,dB))>.11){ o=vec4(0.); return; }
+  if(uEdge<=0.&&uLid<=0.&&uLower<=0.&&uLeak<=0.&&min(dT,min(dS,dB))>.11){ o=vec4(0.); return; }
 
   // The light itself: vertical rays and slow ribbons. Every layer below is lit by this one field.
   float wave=fbm(vec2(p.x*1.4+t*.10,t*.13));
@@ -121,6 +127,75 @@ void main(){
     float ha=clamp(uHair*left*(rim*.95+glow+.26*lids),0.,1.); C=hc*ha+C*(1.-ha); A=ha+A*(1.-ha);
   }
 
+  // The long break's cloth. It needs no lid to bring it: the lid is closed from its first frame, and this
+  // sets what is behind it. An aurora comes up over the desktop, and its curtains turn into the folds of a
+  // sheet of silk: nothing fades out and nothing fades in, every curtain is a fold from the start.
+  // sc: the picture where the cloth has come. cover: how much of the desktop it has taken, per pixel.
+  // extra: its light, drawn over the desktop too where the cloth has not come yet. shade: how much the
+  // desktop dims under it. uPace: SILK's fade, turn and drift, and how often the glints come back.
+  vec3 sc=vec3(0.), extra=vec3(0.); float cover=1., shade=0.;
+  if(uSilk>0.){
+    float F=uPace.x, G=uPace.y, a=uAge, E=1.3*F+2.7*G;                  // E: when the lights have become the folds
+    float am=a*uPace.z, tm=t*uPace.z;                                   // the clocks of what moves by itself
+    float m=smoothstep(1.3*F,E,a);                                      // how far the lights have turned into folds
+    float air=1.-smoothstep(0.,E+.4*G,a);                               // how far above the screen it all still is
+    float lift=air*.30*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7));   // the air still under it: wide, slow billows
+    vec2 s=q*(1.-.10*air)+vec2(.05,-.035)*air; float y=s.y+.5;          // in the air it is nearer: a little larger, and not yet in its place
+    float n=noise(s*.9+vec2(tm*.020,-tm*.014));                         // two slow, smooth warps: the cloth's lie
+    float mm=noise(s*1.6+vec2(-tm*.016,tm*.011)+n*1.4+5.2);
+    float k=noise(s*vec2(.7,2.3)+vec2(3.,tm*.012)+mm);
+    float phS=(s.x*.75+s.y)*9.5+n*7.+mm*4.5+tm*.10+uBreath*1.1;         // where on a fold of the silk this point is; the breath moves the folds along
+    float phA=(s.x*.35+s.y)*13.+5.75+1.3*sin(s.x*1.9+am*.25)+.55*sin(s.x*4.7-am*.40+1.);   // and on the aurora's curtains: long, slowly swaying bends across the screen
+    float ph=mix(phA,phS,m)+lift*5.;                                    // one set of bands, bending from curtains into folds
+    float w=(ph-1.5708)/6.2832, band=floor(w+.5), x=w-band;             // which band, and where across it: 0 on its crest, growing downwards
+    float fold=.5+.5*sin(ph), fold2=.5+.5*sin((s.x*1.2-s.y*.35)*4.2+mm*6.+k*3.-tm*.06-lift*2.);   // and a second, broader set across the first
+    // The glints: a small light runs along a fold's crest and leaves a thread of light behind it, which fades.
+    // The first runs as the folds settle; then all the folds get one again every uPace.w seconds, each a
+    // moment apart. (The page draws the cloth less often between two such passes: see break.ts.)
+    float u=dot(s,vec2(.8,-.6));                                        // the way the folds run
+    float since=a-(E-G+hash(vec2(band,3.))*.7*G);
+    float T=-1.2+.40*mod(max(since,0.),uPace.w), gone=T-u;              // where the light is, and how far it has passed this point
+    float tip=exp(-pow(gone/.11,2.))*step(0.,since);
+    float trail=smoothstep(0.,.12,gone)*exp(-max(gone,0.)/.8)*step(0.,since);   // the thread behind it fades in about two seconds
+    float spec=pow(fold,28.)*(.35+.65*fold2)*m*(.40+.60*trail)+pow(fold,40.)*tip*m*.93;   // the thread of light on a fold's crest
+    vec3 base=mix(uLead,uBody,smoothstep(.2,.8,mm*.55+y*.5+.02));       // the silk's colour
+    base=mix(base,uFringe,smoothstep(.55,.9,k)*.6);
+    float valley=1.-.40*pow(1.-fold,3.)*m;                              // the shade in a fold's valley
+    // The curtains. Each has a bright lower edge, and rays standing on it: fine upright streaks, each reaching
+    // its own height, the fringe light at the foot, the leading light above, the body light at the tips. A
+    // curtain is taller than the gap to the next, so the one below shows through this one's foot: two are
+    // drawn here, this band's and the one below's. Turning into silk, the rays shorten into the band, the
+    // streaks smooth out, and what is left is the fold's sheen.
+    vec3 glow=vec3(0.); float claim=0.;
+    for(int j=0;j<2;j++){
+      if(j==1&&m>=1.) break;                                             // at rest a fold is only its own
+      float bj=band+float(j), xj=x-float(j)-.10*(1.-m), up=max(-xj,0.);  // across this curtain: 0 on its lower edge, up above it
+      float r1=noise(vec2(s.x*6.+bj*17.,am*.10+bj));                     // how high the curtain reaches here
+      float r2=noise(vec2(s.x*27.+bj*31.+r1*3.,am*.16+bj));              // its fine streaks
+      float H=mix(.20+.52*r1,.197,m);
+      float pj=xj>0.?exp(-pow(xj/mix(.014,.197,m),mix(1.,2.,m))):exp(-pow(up/H,mix(1.25,2.,m)));
+      pj*=1.-smoothstep(1.,1.45,up);
+      float core=exp(-abs(xj)/.022)*(1.-m);                              // the edge itself, the brightest thing in it
+      float streak=mix(1.,.48+.95*r2,smoothstep(.02,.30,up));            // the foot is one line of light; the streaks show above it
+      float herej=mix(smoothstep(0.,1.3*F,a-hash(vec2(bj,3.))*.9*F)*(.55+.45*noise(vec2(s.x*1.4+bj*7.,am*.22))),1.,m);   // each glows up in its own time, unevenly along its length
+      vec3 ca=mix(uFringe,uLead,smoothstep(.03,.24,up)); ca=mix(ca,uBody,smoothstep(.26,.66,up));
+      ca=mix(ca,vec3(1.),.30*core);
+      float sh=j==0?mix(pj,pow(fold,2.6),smoothstep(.7,1.,m)):pj;        // this band's light ends as the fold's sheen
+      float tex=mix((.72+.42*rays)*streak*1.35*(1.+.5*core),(.86+.16*uBreath)*.50,m);
+      glow+=mix(ca,base,m)*sh*mix(.9,.5+.5*fold2,m)*tex*herej;
+      claim+=pj*herej;
+    }
+    vec3 light=(glow+base*.08*(.86+.16*uBreath)*m+mix(base,vec3(1.),.65)*spec*.30)*valley*(1.+.6*lift);
+    vec3 dark=uNight*mix(.45,1.15,clamp(y,0.,1.))*.55*valley;
+    float body=smoothstep(.9*F,3.6*F,a);
+    cover=clamp(max(body+(fold-.6)*.6*sin(3.14159*body),.34*min(claim*1.4,1.)*(1.-m)),0.,1.);   // a faint night behind the light, then the cloth, thin between its folds
+    float d=length(vec2(q.x,uv.y-uColumn))/min(1.,asp/1.6);             // from the middle of the text column
+    float calm=1.-.34*fall(.16,.42,d)*seg(a,2.2*F,3.5*F);               // a little darker there, so the count stays readable
+    sc=(dark+light)*calm;
+    extra=light*calm*(1.-cover);                                        // the light is whole from the start, wherever the cloth has not come yet
+    shade=.25*smoothstep(.3*F,2.2*F,a);                                 // the desktop dims under it as it comes
+  }
+
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
   // deep, it is the curtain that closes the screen, and uDeep turns what is behind it into night sky.
   if(uLid>0.){
@@ -136,9 +211,12 @@ void main(){
     float ba=inside*.30*quiet;
     vec3 Ct=col*a+night*ba*(1.-a); float At=a+ba*(1.-a);                  // translucent: a blink
     float ad=max(inside,fr*.6);                                       // deep: a break
-    vec3 dc=night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60+uFringe*fr*.45;
+    vec3 dc=(uSilk>0. ? sc : night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60)+uFringe*fr*.45;
     vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
+    Cl*=cover; Al*=cover;                                             // the cloth takes the screen bit by bit
+    C*=1.-shade; A=shade+A*(1.-shade);                                // and what is under it dims
     C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
+    C+=extra*ad; A=max(A,max(C.r,max(C.g,C.b)));                      // its light, over the desktop too
   }
 
   // The lower lid: in a blink, the same light rises a little from the bottom edge to meet the lid, arched
@@ -164,29 +242,6 @@ void main(){
     float la=clamp(shape*(.55+.65*rays)*.9,0.,1.);
     vec3 lc=mix(uLead,uFringe,smoothstep(0.,.55,abs(uv.x-.5)*2.));
     C=lc*la+C*(1.-la); A=la+A*(1.-la);
-  }
-
-  // Long break: slow blooms of the same light, and a ring round the text that swells and settles at breathing
-  // pace. It is the nudge's edge light bent into a circle: a crisp rim with a soft glow behind it.
-  // uOrb is the ring's centre height, resting radius and swell.
-  if(uBloom>0.){
-    float unit=min(1.,asp/1.6);
-    vec3 add=vec3(0.);
-    for(int i=0;i<5;i++){
-      float fi=float(i);
-      vec2 c=vec2((.14+.72*fract(fi*.381+.17))*asp,.42+.42*hash(vec2(fi,9.3)));
-      c+=.06*vec2(sin(t*.21+fi*1.7),cos(t*.17+fi*2.3));
-      float r=.20+.10*hash(vec2(fi,1.7));
-      vec3 bc=i%3==0?uLead:(i%3==1?uBody:uFringe);
-      add+=bc*exp(-dot(p-c,p-c)/(r*r))*.24*(.75+.4*rays)*clamp(asp/1.6,.45,1.);   // dimmer where a narrow screen crowds them
-    }
-    vec2 od=p-vec2(asp*.5,uOrb.x); float d=length(od)/unit, R=uOrb.y+uOrb.z*uBreath;
-    vec3 oc=mix(uLead,uBody,smoothstep(-1.,1.,od.y/(R*unit)));          // the ring follows the same rule
-    oc=mix(oc,uFringe,.30*(.5+.5*sin(angle(od)*2.-t*.2+1.)));
-    float dr=abs(d-R);
-    add+=mix(oc,vec3(1.),exp(-dr/.004)*.35)*(exp(-dr/.004)*.55+exp(-dr/.022)*.30+exp(-max(d-R,0.)/.07)*(.10+.08*uBreath));
-    C*=1.-.30*uBloom*fall(R-.06,R,d);                  // a darker centre, so the text stays readable
-    C+=add*uBloom*A;
   }
 
   C*=1.+.22*uLift;                                     // the brightening beat before a break lifts
@@ -245,7 +300,8 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
       lower: u("uLower"),
       deep: u("uDeep"),
       leak: u("uLeak"),
-      bloom: u("uBloom"),
+      silk: u("uSilk"),
+      age: u("uAge"),
       breath: u("uBreath"),
       lift: u("uLift"),
       hair: u("uHair"),
@@ -255,7 +311,8 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
   };
   gl.useProgram(program);
   gl.uniform3fv(u("uNight"), rgb(TOKENS.night));
-  gl.uniform3f(u("uOrb"), ORB.cy, ORB.r, ORB.swell);
+  gl.uniform1f(u("uColumn"), COLUMN.cy);
+  gl.uniform4f(u("uPace"), SILK.fade, SILK.turn, SILK.drift, SILK.glintEvery);
   gl.uniform1f(u("uArch"), LID.arch);
   gl.uniform2f(u("uMini"), MINI.lid, MINI.lower);
 

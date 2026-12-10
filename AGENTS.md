@@ -26,7 +26,7 @@ npm test                                                  # frontend unit tests 
 npm run tauri dev                                         # run the app (needs Windows/macOS, or WebKitGTK dev libs on Linux)
 cargo fmt --all && cargo clippy -p blink-core --all-targets
 CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
-scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all five variants)
+scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all six variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
 node scripts/render-icon.mjs                              # rebuild src-tauri/icons (app, tray, menu bar) from design/icon.html and menu-bar-icon.html (--preview: target/icon only)
@@ -119,8 +119,24 @@ scripts/set-version.sh 0.2.0                              # bump the version for
 - A break screen's column is the break's name, the countdown, the line of light and Snooze / Skip (nothing
   under the line in strict mode), the same in both breaks. The user had the rest taken off as junk: the tip
   under the name ("Look at something far away…", one of several per break) and the long break's "Breathe
-  in" / "Breathe out" under the buttons. Don't put a sentence that tells the user what to do on it. The long
-  break's ring stayed, as light: it swells and settles slowly, and nothing says to breathe with it.
+  in" / "Breathe out" under the buttons. Don't put a sentence that tells the user what to do on it.
+- The long break is its own picture, chosen by the user from mock-ups over many rounds
+  (`design/long-break-silk.html`): aurora curtains fade in over the desktop and themselves turn into the
+  folds of a dark silk (one phase field in the shader, `silk` and `age` in `MaterialInputs`; never a
+  cross-fade of two pictures, and nothing that wipes, drops or bursts: the user called those "violent").
+  The paces are the user's picks (`SILK` in `design.ts`: "8 s" and "4.5 s" on the mock-up's pace
+  controls). Now and then a glint runs along each fold's crest and its trail fades again; it must not
+  stay lit. The ring it replaced is gone.
+- A long break's first 5 s are open on purpose (`TIME.longIn.text[0]`, `breakOpenMs`): the user wants a
+  moment to notice the break and finish a thought while the aurora is already coming in. The break window
+  is shown without focus and click-through (`surface_show_open`), and takes the mouse and keyboard when
+  the count comes in (`surface_take`). Not under reduced motion, and not for the eye break. The desktop
+  only dims in those seconds; blurring it (what the mock-up shows) needs the OS's window blur and is not
+  built.
+- The settled long break draws at 8 frames a second (`REST_FRAME_MS`, `silkAtRest` in `frames.ts`), and at
+  the calm rate only while the glints run. The glints pass as one group every `SILK.glintEvery` seconds so
+  that the page knows when the cloth is at rest: a change to their timing in the shader must keep
+  `silkAtRest` true to it.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - Reminders must never go missing without the app saying why. Whatever holds them back is in
@@ -255,6 +271,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `scripts/linux-smoke.sh displays` plays the full session on two displays with a fullscreen app on the
   second (stand-ins from `platform/other.rs`, the only code for several displays that runs here): run it
   after changing how reminders are laid out over the displays or what the windows are told.
+  `scripts/linux-smoke.sh long` plays a long break in the eye break's place: run it after changing the
+  long break or its open first seconds (`show_open`, `take`).
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

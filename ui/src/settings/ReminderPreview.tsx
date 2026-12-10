@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { writeCount } from "../effects/count";
 import { ROLES, cssVariables } from "../effects/design";
+import { nightCover } from "../effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "../effects/materialLayer";
 import { previewAt, sequenceAt, type PreviewKind, type PreviewStyle } from "./previewModel";
 
@@ -109,7 +110,7 @@ export function ReminderPreview(props: {
       // Without WebGL2: the plain glows and night sky the real windows fall back to.
       el.classList.toggle("no-webgl", !drawn);
       el.style.setProperty("--glow", String(Math.max(u.edge, u.leak) * fade));
-      el.style.setProperty("--sky", String(u.deep > 0 ? Math.min(1, u.lid) * fade : 0));
+      el.style.setProperty("--sky", String(u.deep > 0 ? nightCover(u) * fade : 0));
       el.style.setProperty("--hair", String(u.hair * (1 - u.spent) * fade));
 
       if (pill.current) {

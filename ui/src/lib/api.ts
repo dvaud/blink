@@ -63,6 +63,10 @@ export const api = {
   surfaceInfo: () => invoke<SurfaceInfo | null>("surface_info"),
   /** Overlay windows only: show once the first frame is drawn. */
   showSurface: (focus: boolean) => invoke<void>("surface_show", { focus }),
+  /** Shows this window while the screen is still the user's: it takes no focus, and clicks pass through it. */
+  showSurfaceOpen: () => invoke<void>("surface_show_open"),
+  /** This window takes the screen it was shown open on: clicks reach it, and with `focus` the keyboard too. */
+  takeSurface: (focus: boolean) => invoke<void>("surface_take", { focus }),
   hideSurface: () => invoke<void>("surface_hide"),
   /** Light overlays only: this page is loaded and listening (see {@link onPing}). */
   surfaceAlive: () => invoke<void>("surface_alive"),

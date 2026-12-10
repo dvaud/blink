@@ -30,6 +30,18 @@ export const ROLES: Record<BreakKind, Roles> = {
   long: { lead: "violet", body: "pink", fringe: "teal" },
 };
 
+/**
+ * The long break's cloth: an aurora comes up over the desktop and its curtains turn into the folds
+ * of a sheet of silk, which then lies nearly still (the shader's `silk` block). The paces are the
+ * ones the user picked from design/long-break-silk.html.
+ * `fade`: how slowly the lights glow up and the night covers the desktop (1: lit after 1.3 s,
+ * covered after 3.6 s). `turn`: how slowly the curtains then become folds (1: 2.7 s). `drift`: how
+ * fast everything moves by itself. `glintEvery`: every so many seconds a small light runs along
+ * each fold's crest, the first time as the folds settle; `glintLasts`: for how long one such pass
+ * is on the screen.
+ */
+export const SILK = { fade: 2.2, turn: 1.7, drift: 1, glintEvery: 60, glintLasts: 13 } as const;
+
 /** Motion timings in milliseconds; a pair is `[from, to]`. */
 export const TIME = {
   /**
@@ -39,10 +51,25 @@ export const TIME = {
    */
   nudge: { edgeIn: 900, lidStart: 450, lidClose: 950, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000 },
   warning: { edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
-  /** The lid closing into a break, counted from the break's start. */
-  breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, bloom: 1700 },
+  /**
+   * The lid closing into a break, counted from the break's start. `calm`: from then on only the
+   * light's slow drift moves. `ring`: when the long break's breath starts.
+   */
+  breakIn: { lid: 1500, sky: [150, 1200], edgeOut: [300, 1050], leakOut: 675, text: [900, 1500], ring: 900, calm: 2600 },
+  /**
+   * The long break arrives by itself, without the lid (see `SILK`). Until `text` begins, the
+   * screen is still the user's: the curtains come up over their work, and keys and clicks still
+   * reach it, so a thought can be finished. Then the count comes in and the break has the
+   * screen. `settled`: the cloth has come to rest.
+   */
+  longIn: {
+    text: [Math.round(2300 * SILK.fade), Math.round(3100 * SILK.fade)],
+    settled: Math.round(1000 * (1.3 * SILK.fade + 3.1 * SILK.turn)),
+    /** When the first glints set off: a little before the folds have settled. */
+    glints: Math.round(1000 * (1.3 * SILK.fade + 1.7 * SILK.turn)),
+  },
   /** The end of a break: the sky brightens, then the lid lifts. */
-  breakOut: { brighten: 350, lift: 750, textOut: 330, bloomOut: 330, dimFrom: 660 },
+  breakOut: { brighten: 350, lift: 750, textOut: 330, dimFrom: 660 },
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
   /**
@@ -78,10 +105,10 @@ export const MINI = { strength: 0.7, lid: 0.034, lower: 0.02, settle: 0.45 } as 
 export const LID = { blink: 0.11, lower: 0.065, arch: 0.17, closed: 1.45 } as const;
 
 /**
- * The long break's breathing ring, round the whole text column: centre, resting radius and how
- * much a full breath adds, each as a fraction of the height of a 16:10 screen.
+ * The middle of a break's text column, as a fraction of the screen's height: the long break's
+ * cloth is a little darker round it, so the count stays readable.
  */
-export const ORB = { cy: 0.5, r: 0.38, swell: 0.03 } as const;
+export const COLUMN = { cy: 0.5 } as const;
 
 export type Rgb = [number, number, number];
 

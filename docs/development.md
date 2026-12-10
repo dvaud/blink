@@ -110,12 +110,15 @@ for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
   (`BLINK_TEST_DISPLAYS`), and the second is said to have a fullscreen app (`BLINK_TEST_FULLSCREEN`; see
   `platform/other.rs`). What it runs for real is everything after detection: the plan, what each window is
   told, where the pill and the break screen open.
+- `scripts/linux-smoke.sh long` plays the full session with a 12 s long break in the eye break's place
+  (`target/linux-smoke-long/`): its screen must be shown open first (on the screen, the keyboard left where it
+  was) and take the screen 5 s later.
 
 The windows, pages, commands and events are the same code as on Windows and macOS, so it is a quick end-to-end
 check after changing the shell or the pages. The first run builds the image and the app (a few minutes); later
 runs take about two.
 
-CI runs all five sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each
+CI runs all six sessions on every push to `main` and every pull request (the "Linux smoke" jobs) and keeps each
 one's screenshots, `Blink.log`, stdout and console output as an artifact, also when it fails.
 
 ### Settings window preview & accessibility audit
@@ -155,9 +158,12 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
    work, and it ends on its own after 20 s with a soft chime (Kalimba by default, changeable in settings to
    Marimba, Felt piano or Modern; once, also with several monitors). No chime after Skip or Snooze, or with
-   "Chime when a break ends" switched off. A **long break** looks the same in other colours, with a ring round
-   the text that swells and settles. Both show only the break's name, the countdown, the line and the two
-   buttons: no tip, no "Breathe in".
+   "Chime when a break ends" switched off. A **long break** comes in slowly instead: violet aurora curtains fade
+   in over the desktop for about 5 s, during which you can still type and click in your app and keyboard
+   focus stays there; then the count and the buttons come in, the screen takes the mouse and keyboard, and
+   the curtains turn into folds of dark silk (settled after about 8 s). About once a minute a glint runs
+   along the folds and fades. With "Reduce motion" on, the silk is there at once and still. Both breaks
+   show only the break's name, the countdown, the line and the two buttons: no tip, no "Breathe in".
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
    and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
    Skip. When the break starts, the edge light fades under the closing sky without a flash.

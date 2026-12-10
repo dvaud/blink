@@ -328,6 +328,13 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     } else {
         platform::show_without_focus(window);
     }
+    if window.label().starts_with(BREAK) {
+        // A long break skipped in its open first seconds leaves its screens click-through, and
+        // they may be the ones the next break is shown on.
+        if let Err(err) = window.set_ignore_cursor_events(false) {
+            log::warn!("{} could not take the clicks: {err}", window.label());
+        }
+    }
     if !window.label().starts_with(NUDGE) {
         return;
     }
@@ -341,6 +348,39 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     {
         platform::show_without_focus(&toast);
     }
+}
+
+/// Shows a break screen while the screen is still the user's: on top, but taking neither the
+/// keyboard from the app in front nor the clicks, which pass through it. A long break starts so,
+/// with its light over the user's work, so they can finish a thought; `take` ends it.
+pub fn show_open(window: &WebviewWindow) {
+    let pass_through = |window: &WebviewWindow| {
+        if let Err(err) = window.set_ignore_cursor_events(true) {
+            log::warn!("could not make {} click-through: {err}", window.label());
+        }
+    };
+    if !CLICK_THROUGH_ON_SHOW {
+        pass_through(window);
+    }
+    platform::show_without_focus(window);
+    if CLICK_THROUGH_ON_SHOW {
+        pass_through(window);
+    }
+    log::info!(
+        "{} is shown open: the screen is still the user's",
+        window.label()
+    );
+}
+
+/// A break screen shown with `show_open` takes the screen: clicks reach it again, and with
+/// `focus` (the display that leads) it takes the keyboard as any break screen does.
+pub fn take(window: &WebviewWindow, focus: bool) {
+    if focus {
+        show(window, true);
+    } else if let Err(err) = window.set_ignore_cursor_events(false) {
+        log::warn!("{} could not take the clicks: {err}", window.label());
+    }
+    log::info!("{} has taken the screen", window.label());
 }
 
 /// Makes sure there is a hidden nudge overlay on every display. Returns true when their pages

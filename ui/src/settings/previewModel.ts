@@ -8,7 +8,7 @@
 // - the warning before a full break is the one-second warning the app plays when the warning is
 //   set to its shortest (it is 10 s by default);
 // - a break is not played to its end: it leaves after a few seconds, as it does when it is
-//   skipped (the long break after its ring has swelled and settled once, as the lid lifts);
+//   skipped (the long break once its cloth has arrived and settled, with its first glints running);
 // - the minimal eye break, whose hairline runs out with the time, is a break of `MINI_LINE_MS`.
 // With reduced motion nothing plays: the preview is one still picture of the reminder chosen.
 
@@ -64,12 +64,12 @@ const AFTER_MS = 250;
 export const WARNING_MS = 1000;
 /**
  * How long a break stays before it leaves: the eye break long enough to see its count and its line
- * of light run, the long break for the ring's arrival and one whole breath, the last of which is
- * breathed out as the lid lifts.
+ * of light run, the long break for its whole arrival (the aurora turning into silk, the count
+ * coming in) and a moment of the settled cloth.
  */
 const SHOWN_MS: Record<BreakKind, number> = {
   short: 5000,
-  long: TIME.breakIn.ring + TIME.breath.in + TIME.breath.out - BREAK_OUT_MS,
+  long: TIME.longIn.settled + 1700,
 };
 /**
  * The minimal eye break is its hairline running out, so it is played to the end, in this time:

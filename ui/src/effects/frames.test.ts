@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LID, MINI, NUDGE_STRENGTH, TIME } from "./design";
-import { BREAK_OUT_MS, breakFrame, miniBreakFrame, miniNudgeFrame, nudgeFrame, pillFrame, warningFrame, type WarningTimes } from "./frames";
+import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
+import { BREAK_OUT_MS, breakFrame, breakOpenMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkAtRest, warningFrame, type WarningTimes } from "./frames";
 import { OFF } from "./material";
 
 const N = TIME.nudge;
@@ -172,18 +172,58 @@ describe("breakFrame", () => {
   it("the lid closes into a night sky and the text appears", () => {
     expect(breakFrame(running(0), "short", false)).toMatchObject({ u: OFF, text: 0, left: 1, done: false });
     const closed = breakFrame(running(I.lid), "short", false);
-    expect(closed.u).toMatchObject({ lid: LID.closed, deep: 1, bloom: 0, lift: 0 });
+    expect(closed.u).toMatchObject({ lid: LID.closed, deep: 1, silk: 0, lift: 0 });
     expect(closed.text).toBe(1);
     expect(breakFrame(running(5000), "short", false).left).toBe(0.75);
   });
 
-  it("only the long break has blooms and a ring", () => {
-    const at = I.ring + I.bloom;
-    expect(breakFrame(running(at), "short", false).u.bloom).toBe(0);
-    expect(breakFrame(running(at), "long", false).u.bloom).toBe(1);
+  it("the long break is a cloth that arrives by itself: no lid comes down, and its age runs", () => {
+    expect(breakFrame(running(3000), "short", false).u).toMatchObject({ silk: 0, age: 0 });
+    expect(breakFrame(running(0, 300_000), "long", false).u).toMatchObject({ lid: LID.closed, deep: 1, silk: 1, age: 0 });
+    expect(breakFrame(running(3000, 300_000), "long", false).u).toMatchObject({ lid: LID.closed, silk: 1, age: 3 });
   });
 
-  it("the ring swells for 4 s and settles for 6 s", () => {
+  it("the long break's count comes in when its first seconds are over, and not before", () => {
+    const [from, to] = TIME.longIn.text;
+    expect(from).toBeGreaterThan(4000);
+    expect(breakFrame(running(from, 300_000), "long", false).text).toBe(0);
+    expect(breakFrame(running((from + to) / 2, 300_000), "long", false).text).toBeCloseTo(0.5);
+    expect(breakFrame(running(to, 300_000), "long", false).text).toBe(1);
+  });
+
+  it("the long break's first seconds are the user's; an eye break and reduced motion leave none", () => {
+    expect(breakOpenMs("long", false)).toBe(TIME.longIn.text[0]);
+    expect(breakOpenMs("long", true)).toBe(0);
+    expect(breakOpenMs("short", false)).toBe(0);
+  });
+
+  it("the cloth is at rest once it has settled, but for the glints that come back", () => {
+    const L = TIME.longIn;
+    const pass = SILK.glintLasts * 1000;
+    const every = SILK.glintEvery * 1000;
+    expect(silkAtRest(L.settled - 1)).toBe(false);
+    expect(silkAtRest(L.settled)).toBe(false); // the first glints are still running
+    expect(silkAtRest(L.glints + pass - 1)).toBe(false);
+    expect(silkAtRest(L.glints + pass)).toBe(true);
+    expect(silkAtRest(L.glints + every - 1)).toBe(true);
+    expect(silkAtRest(L.glints + every)).toBe(false); // they are back
+    expect(silkAtRest(L.glints + every + pass)).toBe(true);
+    expect(pass).toBeLessThan(every);
+  });
+
+  it("without the light, the night comes as the lid closes, and with the long break's cloth", () => {
+    expect(nightCover(breakFrame(running(I.lid / 2), "short", false).u)).toBeCloseTo(LID.closed / 2);
+    expect(nightCover(breakFrame(running(I.lid), "short", false).u)).toBe(1);
+    const cloth = (ms: number) => nightCover(breakFrame(running(ms, 300_000), "long", false).u);
+    expect(cloth(0)).toBe(0);
+    expect(cloth(TIME.longIn.text[0])).toBeGreaterThan(0.3);
+    expect(cloth(TIME.longIn.text[0])).toBeLessThan(0.8);
+    expect(cloth(TIME.longIn.settled)).toBe(1);
+    // It leaves with the lid.
+    expect(nightCover(breakFrame({ ms: 60_000, lengthMs: 60_000, leavingMs: BREAK_OUT_MS }, "long", false).u)).toBe(0);
+  });
+
+  it("the breath swells for 4 s and settles for 6 s", () => {
     const breath = (sinceRing: number) => breakFrame(running(I.ring + sinceRing, 300_000), "long", false).u.breath;
     expect(breath(0)).toBe(0);
     expect(breath(2000)).toBeCloseTo(0.5);
@@ -195,7 +235,7 @@ describe("breakFrame", () => {
   it("at the end the sky brightens for a beat, then the lid lifts", () => {
     const O = TIME.breakOut;
     const leaving = (out: number) => breakFrame({ ms: 20_000 + out, lengthMs: 20_000, leavingMs: out }, "long", false);
-    expect(leaving(O.brighten).u).toMatchObject({ lid: LID.closed, lift: 1, bloom: 0 });
+    expect(leaving(O.brighten).u).toMatchObject({ lid: LID.closed, lift: 1, silk: 1 });
     expect(leaving(O.textOut).text).toBe(0);
     expect(leaving(BREAK_OUT_MS - 1).done).toBe(false);
     expect(leaving(BREAK_OUT_MS)).toMatchObject({ u: { lid: 0, lift: 0 }, done: true });
@@ -208,7 +248,9 @@ describe("breakFrame", () => {
 
   it("with reduced motion: a still night sky that fades, and no breathing", () => {
     const frame = breakFrame(running(5000), "long", true);
-    expect(frame).toMatchObject({ u: { ...OFF, lid: LID.closed, deep: 1, bloom: 1, breath: 0.5 }, fade: 1, still: true, text: 1 });
+    expect(frame).toMatchObject({ u: { lid: LID.closed, deep: 1, silk: 1, breath: 0.5, lift: 0, edge: 0 }, fade: 1, still: true, text: 1 });
+    expect(frame.u.age).toBeGreaterThan(TIME.longIn.settled / 1000); // the cloth as it lies, not as it arrives
+    expect(breakFrame(running(5000), "short", true).u).toMatchObject({ silk: 0, age: 0 });
     expect(breakFrame(running(250), "short", true).fade).toBe(0.5);
     const R = TIME.reduced;
     expect(breakFrame({ ms: 20_000, lengthMs: 20_000, leavingMs: R.fadeOut }, "short", true)).toMatchObject({ fade: 0, text: 0, done: true });
@@ -297,7 +339,7 @@ describe("miniBreakFrame", () => {
     for (const kind of ["short", "long"] as const) {
       for (let ms = 0; ms <= 20_000; ms += 250) {
         const { u, still } = miniBreakFrame(running(ms, kind === "long" ? 300_000 : 20_000), kind, false);
-        expect(u).toMatchObject({ edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, bloom: 0, hair: 1, squint: 0 });
+        expect(u).toMatchObject({ edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, hair: 1, squint: 0 });
         expect(still).toBe(true);
         if (kind === "short") expect(u.breath).toBe(0);
         else expect(u.spent).toBe(0);

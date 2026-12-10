@@ -97,6 +97,8 @@ pub fn run() {
             commands::set_tour_chrome,
             commands::surface_info,
             commands::surface_show,
+            commands::surface_show_open,
+            commands::surface_take,
             commands::surface_hide,
             commands::surface_alive,
             commands::record_shortcut,

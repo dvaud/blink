@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LID, TIME } from "../effects/design";
+import type { MaterialInputs } from "../effects/material";
 import {
   SEQUENCE,
   WARNING_MS,
@@ -17,11 +18,17 @@ const KINDS: PreviewKind[] = ["nudge", "short", "long"];
 const STYLES: PreviewStyle[] = ["full", "minimal"];
 const LENGTH: Record<PreviewKind, number> = { nudge: 0, short: 20_000, long: 300_000 };
 
+/**
+ * How much of the screen a lid has taken. The long break's cloth has its lid closed from the first
+ * frame and comes up by itself with its age: about three seconds until it is plainly there.
+ */
+const lidOf = (u: MaterialInputs) => (u.silk > 0 ? u.lid * Math.min(1, u.age / 3) : u.lid);
+
 /** How much light a moment puts on the screen: 0 when the desktop is alone. */
 const light = (kind: PreviewKind, style: PreviewStyle, ms: number, reduced = false) => {
   const { frame } = previewAt(kind, style, ms, LENGTH[kind], reduced);
-  const { edge, lid, lower, leak, hair, spent } = frame.u;
-  return (edge + lid + lower + leak + hair * (1 - spent)) * frame.fade;
+  const { edge, lower, leak, hair, spent } = frame.u;
+  return (edge + lidOf(frame.u) + lower + leak + hair * (1 - spent)) * frame.fade;
 };
 
 describe("one pass of a reminder in the onboarding's preview", () => {
@@ -93,17 +100,17 @@ describe("one pass of a reminder in the onboarding's preview", () => {
     expect(previewAt("long", "full", 0, 300_000, true).column?.count).toBe("5:00");
   });
 
-  it("gives the long break's ring one whole swell and settle", () => {
+  it("shows the long break's cloth arrive and settle, with its count, before it leaves", () => {
     const loop = previewPassMs("long", "full", 300_000);
-    const ring = Array.from({ length: Math.floor(loop / 100) }, (_, i) => previewAt("long", "full", i * 100, 300_000, false))
-      .filter((moment) => moment.column && moment.column.opacity > 0.9)
-      .map((moment) => moment.frame.u.breath);
-    const fullest = ring.indexOf(Math.max(...ring));
-    expect(ring[fullest]).toBeGreaterThan(0.99);
-    // It settles again as the lid lifts, after the text has gone.
-    expect(ring[ring.length - 1]).toBeLessThan(0.25);
-    expect(fullest * 100).toBeGreaterThan(TIME.breath.in * 0.6);
-    expect((ring.length - fullest) * 100).toBeGreaterThan(TIME.breath.out * 0.6);
+    const running = Array.from({ length: Math.floor(loop / 100) }, (_, i) => previewAt("long", "full", i * 100, 300_000, false))
+      .filter((moment) => moment.frame.u.silk > 0 && moment.frame.u.lid === LID.closed);
+    // At its real pace, from its first second to the settled cloth.
+    expect(running[0].frame.u.age).toBeLessThan(0.2);
+    expect(Math.max(...running.map((moment) => moment.frame.u.age)) * 1000).toBeGreaterThan(TIME.longIn.settled + 1000);
+    // The count is on the screen for a while before the cloth leaves.
+    const counted = running.filter((moment) => (moment.column?.opacity ?? 0) > 0.9);
+    expect(counted.length * 100).toBeGreaterThan(2000);
+    expect(counted[0].column?.count).toBe("4:54");
   });
 
   it("shows nothing in a break's column but the count and the line", () => {
@@ -182,8 +189,8 @@ describe("the onboarding preview's sequence", () => {
       const at = (ms: number) => {
         const { kind, ms: t } = sequenceAt("nudge", style, ms, LENGTHS);
         const { frame } = previewAt(kind, style, t, kind === "nudge" ? 0 : LENGTHS[kind], false);
-        const { edge, lid, lower, leak, hair, spent } = frame.u;
-        return (edge + lid + lower + leak + hair * (1 - spent)) * frame.fade;
+        const { edge, lower, leak, hair, spent } = frame.u;
+        return (edge + lidOf(frame.u) + lower + leak + hair * (1 - spent)) * frame.fade;
       };
       for (let ms = 0; ms < cycle + 1000; ms += 16) {
         expect(Math.abs(at(ms + 16) - at(ms)), `${style} at ${ms}`).toBeLessThan(0.12);
