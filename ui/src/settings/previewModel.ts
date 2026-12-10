@@ -166,14 +166,15 @@ export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, le
   // The warning, then the break. In the app the warning's light is drawn by another window, under
   // the break's; here one canvas draws both.
   const warning = { ms: t, lengthMs: WARNING_MS, endedMs: t >= WARNING_MS ? WARNING_MS : null, breakFollows: true };
-  const light = warningFrame(warning, false);
+  const light = warningFrame(warning, kind, false);
   const pill = pillFrame(warning, false);
   const b = t - WARNING_MS;
   if (b < 0) return { frame: light, pill, column: null };
-  const frame = breakFrame({ ms: b, lengthMs, leavingMs: b >= stay ? b - stay : null }, kind, false);
+  const frame = breakFrame({ ms: b, lengthMs, leavingMs: b >= stay ? b - stay : null, lead: { ms: WARNING_MS, lengthMs: WARNING_MS } }, kind, false);
   if (frame.done) return EMPTY;
   return {
-    frame: { ...frame, u: { ...frame.u, edge: light.u.edge, leak: light.u.leak } },
+    // The two windows' shares of the long break's early aurora add up, as their pictures do.
+    frame: { ...frame, u: { ...frame.u, edge: light.u.edge, leak: light.u.leak, pre: frame.u.pre + light.u.pre } },
     pill: pill.done ? null : pill,
     column: { opacity: frame.text, count: formatDuration(lengthMs - b), left: frame.left },
   };

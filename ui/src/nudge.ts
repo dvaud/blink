@@ -194,6 +194,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
         endedMs: warning.ended && warning.ended.at - warning.startedAt,
         breakFollows: warning.ended?.breakFollows ?? false,
       },
+      warning.kind,
       reduced,
     );
     if (frame.done) warning = null;

@@ -8,7 +8,7 @@
 
 import { COLUMN, LID, MINI, ROLES, SILK, TOKENS, rgb, type Roles } from "./design";
 
-/** What the material draws. Every input is 0 when off; all but the two lids and `age` run from 0 to 1. */
+/** What the material draws. Every input is 0 when off; all but the two lids, `age` and `sway` run from 0 to 1. */
 export interface MaterialInputs {
   /** Light on all four screen edges: the nudge, and the last seconds of the warning. */
   edge: number;
@@ -27,6 +27,17 @@ export interface MaterialInputs {
   silk: number;
   /** Seconds since the long break started. */
   age: number;
+  /**
+   * How much of the aurora's light is there before it glows up by itself (0..1): what a warning's
+   * countdown showed of it. Each curtain glows up from this instead of from nothing.
+   */
+  pre: number;
+  /**
+   * Seconds added to `age` for what moves by itself in the cloth (the curtains' sway); negative
+   * before the break is due. The warning's window and the break's draw the same curtains in the
+   * same places by counting from one moment.
+   */
+  sway: number;
   /** How full the breath is: the silk's folds move with it, and the hairline swells. */
   breath: number;
   /** The brightening beat before a break lifts. */
@@ -39,7 +50,7 @@ export interface MaterialInputs {
   spent: number;
 }
 
-export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, age: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
+export const OFF: MaterialInputs = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, age: 0, pre: 0, sway: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
 
 export interface Material {
   /** Draws one frame; `timeSec` drives the drift of the light. Clears the canvas when all inputs are 0. */
@@ -62,7 +73,7 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uSilk, uAge, uBreath, uLift, uHair, uSquint, uSpent, uArch, uColumn;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uSilk, uAge, uPre, uSway, uBreath, uLift, uHair, uSquint, uSpent, uArch, uColumn;
 uniform vec2 uMini;
 uniform vec4 uPace;
 uniform vec3 uLead, uBody, uFringe, uNight;
@@ -136,7 +147,7 @@ void main(){
   vec3 sc=vec3(0.), extra=vec3(0.); float cover=1., shade=0.;
   if(uSilk>0.){
     float F=uPace.x, G=uPace.y, a=uAge, E=1.3*F+2.7*G;                  // E: when the lights have become the folds
-    float am=a*uPace.z, tm=t*uPace.z;                                   // the clocks of what moves by itself
+    float am=(a+uSway)*uPace.z, tm=t*uPace.z;                           // the clocks of what moves by itself
     float m=smoothstep(1.3*F,E,a);                                      // how far the lights have turned into folds
     float air=1.-smoothstep(0.,E+.4*G,a);                               // how far above the screen it all still is
     float lift=air*.30*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7));   // the air still under it: wide, slow billows
@@ -177,7 +188,7 @@ void main(){
       pj*=1.-smoothstep(1.,1.45,up);
       float core=exp(-abs(xj)/.022)*(1.-m);                              // the edge itself, the brightest thing in it
       float streak=mix(1.,.48+.95*r2,smoothstep(.02,.30,up));            // the foot is one line of light; the streaks show above it
-      float herej=mix(smoothstep(0.,1.3*F,a-hash(vec2(bj,3.))*.9*F)*(.55+.45*noise(vec2(s.x*1.4+bj*7.,am*.22))),1.,m);   // each glows up in its own time, unevenly along its length
+      float herej=mix((uPre+(1.-uPre)*smoothstep(0.,1.3*F,a-hash(vec2(bj,3.))*.9*F))*(.55+.45*noise(vec2(s.x*1.4+bj*7.,am*.22))),1.,m);   // each glows up in its own time, unevenly along its length, from what the warning already showed of it
       vec3 ca=mix(uFringe,uLead,smoothstep(.03,.24,up)); ca=mix(ca,uBody,smoothstep(.26,.66,up));
       ca=mix(ca,vec3(1.),.30*core);
       float sh=j==0?mix(pj,pow(fold,2.6),smoothstep(.7,1.,m)):pj;        // this band's light ends as the fold's sheen
@@ -302,6 +313,8 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
       leak: u("uLeak"),
       silk: u("uSilk"),
       age: u("uAge"),
+      pre: u("uPre"),
+      sway: u("uSway"),
       breath: u("uBreath"),
       lift: u("uLift"),
       hair: u("uHair"),

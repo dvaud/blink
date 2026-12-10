@@ -167,6 +167,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 4. With a 0.5 min interval: the warning pill appears 10 s before the break, in front of the light behind it,
    and the screen edges light up for its last 3 s; you can click beside the pill. Try Start now, Snooze and
    Skip. When the break starts, the edge light fades under the closing sky without a flash.
+   Before a **long break** the aurora's curtains are there too during the countdown, very faint at first and
+   growing; when the break starts they carry on in the same places and brighten, without a jump, a flash or
+   a dip (also after Start now half-way through the countdown). After Skip or Snooze they go with the pill.
    **Snoozed twice** (Settings → Breaks, "Snooze for" on 0.5 min): snooze the warning; the break comes back
    with its warning and closes the screen. Snooze it again: now it comes back without a warning, as the line
    on the screen edges, and the Overview says "Snoozed twice: this break is minimised". Once it has played

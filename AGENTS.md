@@ -127,6 +127,15 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   The paces are the user's picks (`SILK` in `design.ts`: "8 s" and "4.5 s" on the mock-up's pace
   controls). Now and then a glint runs along each fold's crest and its trail fades again; it must not
   stay lit. The ring it replaced is gone.
+- The long break's aurora must not come from nothing (the user, after 1.3.0; strength picked from
+  `design/long-break-lead-in.html`): during its warning the curtains come up very faintly (`silkLead`,
+  to `SILK.lead` of their light), drawn by the light overlays under the pill, and the break's window
+  takes them over in its first 0.6 s (`TIME.longIn.handover`): the overlay lets its share go as the
+  break brings the same share up, so the two always add up to what was there. Both draw the same
+  curtains in the same places because they count the sway from one moment, the time the break is due
+  (`sway` in `MaterialInputs`), and the light's drift from the warning's start; keep both when changing
+  either page. The break page learns of the warning it came out of from `warningStarted` or, created
+  after it, from `currentPhase` (`warned` in `break.ts`); a break without a warning starts as before.
 - A long break's first 5 s are open on purpose (`TIME.longIn.text[0]`, `breakOpenMs`): the user wants a
   moment to notice the break and finish a thought while the aurora is already coming in. The break window
   is shown without focus and click-through (`surface_show_open`), and takes the mouse and keyboard when

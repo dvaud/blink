@@ -38,9 +38,11 @@ export const ROLES: Record<BreakKind, Roles> = {
  * covered after 3.6 s). `turn`: how slowly the curtains then become folds (1: 2.7 s). `drift`: how
  * fast everything moves by itself. `glintEvery`: every so many seconds a small light runs along
  * each fold's crest, the first time as the folds settle; `glintLasts`: for how long one such pass
- * is on the screen.
+ * is on the screen. `lead`: the share of the curtains' light that is there already when the
+ * break starts, brought up through the warning's countdown so the aurora doesn't come from
+ * nothing (the user picked it from design/long-break-lead-in.html).
  */
-export const SILK = { fade: 2.2, turn: 1.7, drift: 1, glintEvery: 60, glintLasts: 13 } as const;
+export const SILK = { fade: 2.2, turn: 1.7, drift: 1, glintEvery: 60, glintLasts: 13, lead: 0.16 } as const;
 
 /** Motion timings in milliseconds; a pair is `[from, to]`. */
 export const TIME = {
@@ -50,7 +52,8 @@ export const TIME = {
    * has no word: the user removed the "Blink" label; nothing but the light may appear.
    */
   nudge: { edgeIn: 900, lidStart: 450, lidClose: 950, lidDwell: 150, lidOpen: 1050, edgeOut: 800, total: 3000 },
-  warning: { edgesSwellLast: 3000, pillIn: 400, pillOut: 375 },
+  /** `auroraFrom`: when, before a long break, the first of its aurora shows (see `SILK.lead`). */
+  warning: { edgesSwellLast: 3000, pillIn: 400, pillOut: 375, auroraFrom: 600 },
   /**
    * The lid closing into a break, counted from the break's start. `calm`: from then on only the
    * light's slow drift moves. `ring`: when the long break's breath starts.
@@ -60,9 +63,11 @@ export const TIME = {
    * The long break arrives by itself, without the lid (see `SILK`). Until `text` begins, the
    * screen is still the user's: the curtains come up over their work, and keys and clicks still
    * reach it, so a thought can be finished. Then the count comes in and the break has the
-   * screen. `settled`: the cloth has come to rest.
+   * screen. `settled`: the cloth has come to rest. `handover`: over this long the aurora the
+   * warning brought up passes from the window that drew the warning's light to the break's.
    */
   longIn: {
+    handover: 600,
     text: [Math.round(2300 * SILK.fade), Math.round(3100 * SILK.fade)],
     settled: Math.round(1000 * (1.3 * SILK.fade + 3.1 * SILK.turn)),
     /** When the first glints set off: a little before the folds have settled. */

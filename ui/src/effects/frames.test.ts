@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
-import { BREAK_OUT_MS, breakFrame, breakOpenMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkAtRest, warningFrame, type WarningTimes } from "./frames";
+import { BREAK_OUT_MS, breakFrame, breakOpenMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkAtRest, silkLead, warningFrame, type WarningTimes } from "./frames";
 import { OFF } from "./material";
 
 const N = TIME.nudge;
@@ -94,8 +94,8 @@ const warning = (ms: number, more: Partial<WarningTimes> = {}): WarningTimes => 
 
 describe("warningFrame", () => {
   it("light leaks from behind the pill and grows with the countdown", () => {
-    const early = warningFrame(warning(1000), false);
-    const late = warningFrame(warning(6000), false);
+    const early = warningFrame(warning(1000), "short", false);
+    const late = warningFrame(warning(6000), "short", false);
     expect(early.u.leak).toBeGreaterThan(0.2);
     expect(late.u.leak).toBeGreaterThan(early.u.leak);
     expect(early.u.edge).toBe(0);
@@ -104,19 +104,19 @@ describe("warningFrame", () => {
   });
 
   it("the screen edges light up over the last three seconds", () => {
-    expect(warningFrame(warning(7000), false).u.edge).toBe(0);
-    expect(warningFrame(warning(8500), false).u.edge).toBeCloseTo(0.45);
-    expect(warningFrame(warning(10_000), false).u).toMatchObject({ edge: 0.9, leak: 1 });
+    expect(warningFrame(warning(7000), "short", false).u.edge).toBe(0);
+    expect(warningFrame(warning(8500), "short", false).u.edge).toBeCloseTo(0.45);
+    expect(warningFrame(warning(10_000), "short", false).u).toMatchObject({ edge: 0.9, leak: 1 });
     // A warning shorter than that swells from its start.
-    expect(warningFrame(warning(1000, { lengthMs: 2000 }), false).u.edge).toBeCloseTo(0.45);
+    expect(warningFrame(warning(1000, { lengthMs: 2000 }), "short", false).u.edge).toBeCloseTo(0.45);
   });
 
   it("holds its last frame until the end arrives (the scheduler ticks twice a second)", () => {
-    expect(warningFrame(warning(10_400), false)).toMatchObject({ u: { edge: 0.9, leak: 1 }, done: false });
+    expect(warningFrame(warning(10_400), "short", false)).toMatchObject({ u: { edge: 0.9, leak: 1 }, done: false });
   });
 
   it("when the break starts, the light fades under the closing lid", () => {
-    const at = (since: number) => warningFrame(warning(10_000 + since, { endedMs: 10_000, breakFollows: true }), false);
+    const at = (since: number) => warningFrame(warning(10_000 + since, { endedMs: 10_000, breakFollows: true }), "short", false);
     const [from, to] = TIME.breakIn.edgeOut;
     expect(at(from).u.edge).toBe(0.9);
     expect(at(TIME.breakIn.leakOut).u.leak).toBe(0);
@@ -125,24 +125,89 @@ describe("warningFrame", () => {
   });
 
   it("started early, it fades from where it was", () => {
-    const frame = warningFrame(warning(2000, { endedMs: 2000, breakFollows: true }), false);
+    const frame = warningFrame(warning(2000, { endedMs: 2000, breakFollows: true }), "short", false);
     expect(frame.u.edge).toBe(0);
     expect(frame.u.leak).toBeCloseTo(0.22 + 0.78 * 0.2);
   });
 
   it("skipped or snoozed, it leaves with the pill", () => {
-    const at = (since: number) => warningFrame(warning(9000 + since, { endedMs: 9000 }), false);
+    const at = (since: number) => warningFrame(warning(9000 + since, { endedMs: 9000 }), "short", false);
     expect(at(0).u.edge).toBeGreaterThan(0);
     expect(at(TIME.warning.pillOut / 2).u.leak).toBeCloseTo(at(0).u.leak / 2);
     expect(at(TIME.warning.pillOut)).toMatchObject({ u: OFF, done: true });
   });
 
   it("with reduced motion: a still light behind the pill that fades in and out", () => {
-    const running = warningFrame(warning(5000), true);
+    const running = warningFrame(warning(5000), "short", true);
     expect(running).toMatchObject({ u: { ...OFF, leak: 0.6 }, fade: 1, still: true, done: false });
-    expect(warningFrame(warning(250), true).fade).toBe(0.5);
-    const gone = warningFrame(warning(10_000 + TIME.reduced.fadeOut, { endedMs: 10_000, breakFollows: true }), true);
+    expect(warningFrame(warning(250), "short", true).fade).toBe(0.5);
+    const gone = warningFrame(warning(10_000 + TIME.reduced.fadeOut, { endedMs: 10_000, breakFollows: true }), "short", true);
     expect(gone).toMatchObject({ fade: 0, done: true });
+  });
+});
+
+describe("the long break's aurora during its warning", () => {
+  const long = (ms: number, more: Partial<WarningTimes> = {}) => warningFrame(warning(ms, more), "long", false);
+
+  it("comes up through the countdown, to a small share of its light", () => {
+    expect(long(TIME.warning.auroraFrom).u).toMatchObject({ silk: 0, pre: 0 });
+    const early = long(3000).u;
+    const late = long(8000).u;
+    expect(early).toMatchObject({ silk: 1, lid: LID.closed, deep: 1, age: 0 });
+    expect(early.pre).toBeGreaterThan(0);
+    expect(late.pre).toBeGreaterThan(early.pre);
+    expect(long(10_000).u.pre).toBeCloseTo(SILK.lead);
+    // The pill's light and the edges are as before any break.
+    expect(late.leak).toBe(warningFrame(warning(8000), "short", false).u.leak);
+    expect(warningFrame(warning(8000), "short", false).u).toMatchObject({ silk: 0, pre: 0 });
+  });
+
+  it("sways on the warning's clock, also after it ended", () => {
+    // Counted from the moment the break is due: a break that starts on time sways as it always did.
+    expect(long(4000).u.sway).toBe(-6);
+    expect(long(10_300, { endedMs: 10_000, breakFollows: true }).u.sway).toBeCloseTo(0.3);
+    expect(breakFrame({ ms: 300, lengthMs: 300_000, leavingMs: null, lead: { ms: 10_000, lengthMs: 10_000 } }, "long", false).u.sway).toBe(0);
+  });
+
+  it("when the break starts, its window takes the aurora over: the two shares add up to what was there", () => {
+    const H = TIME.longIn.handover;
+    for (const since of [0, H / 4, H / 2, H]) {
+      const under = long(10_000 + since, { endedMs: 10_000, breakFollows: true }).u;
+      const over = breakFrame({ ms: since, lengthMs: 300_000, leavingMs: null, lead: { ms: 10_000, lengthMs: 10_000 } }, "long", false).u;
+      expect(under.pre + over.pre).toBeCloseTo(SILK.lead);
+      // The same curtains in the same places: both count their sway from the warning's start.
+      if (under.pre > 0) expect(over.age + over.sway).toBeCloseTo(under.sway);
+    }
+    expect(long(10_000 + H, { endedMs: 10_000, breakFollows: true }).u.silk).toBe(0);
+  });
+
+  it("started early, the break carries on from what the countdown had shown", () => {
+    const shown = silkLead(4000, 10_000);
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThan(SILK.lead / 2);
+    const H = TIME.longIn.handover;
+    const over = breakFrame({ ms: H, lengthMs: 300_000, leavingMs: null, lead: { ms: 4000, lengthMs: 10_000 } }, "long", false).u;
+    expect(over.pre).toBeCloseTo(shown);
+    expect(over.sway).toBe(-6);
+    expect(over.age + over.sway).toBeCloseTo((H - 6000) / 1000);
+    expect(long(4000 + H / 2, { endedMs: 4000, breakFollows: true }).u.pre).toBeCloseTo(shown / 2);
+  });
+
+  it("skipped or snoozed, it leaves with the pill", () => {
+    const at = (since: number) => long(9000 + since, { endedMs: 9000 });
+    expect(at(TIME.warning.pillOut / 2).u.pre).toBeCloseTo(at(0).u.pre / 2);
+    expect(at(TIME.warning.pillOut)).toMatchObject({ u: OFF, done: true });
+  });
+
+  it("a break without a warning, and an eye break, start as before", () => {
+    expect(breakFrame({ ms: 300, lengthMs: 300_000, leavingMs: null }, "long", false).u).toMatchObject({ pre: 0, sway: 0 });
+    expect(breakFrame({ ms: 300, lengthMs: 20_000, leavingMs: null, lead: { ms: 10_000, lengthMs: 10_000 } }, "short", false).u).toMatchObject({ pre: 0, sway: 0 });
+  });
+
+  it("a very short warning still brings it up", () => {
+    expect(silkLead(0, 1000)).toBe(0);
+    expect(silkLead(1000, 1000)).toBeCloseTo(SILK.lead);
+    expect(warningFrame(warning(5000), "long", true).u).toMatchObject({ silk: 0, pre: 0 });
   });
 });
 

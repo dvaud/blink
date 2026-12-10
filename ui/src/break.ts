@@ -69,6 +69,13 @@ interface ActiveBreak {
 }
 
 let active: ActiveBreak | null = null;
+/**
+ * The warning that is running, or that the break came out of: a long break's aurora carries on
+ * from what the warning's window showed of it (`BreakTimes.lead`).
+ */
+let warned: { kind: BreakKind; startedAt: number; endsAt: number } | null = null;
+/** A break follows its warning if it starts during it ("Start now") or no later than this after its time. */
+const FOLLOWS_WITHIN_MS = 2000;
 let leavingAt: number | null = null;
 let chimeAtEnd = false;
 let chimeKind: BreakChime = "kalimba";
@@ -123,6 +130,13 @@ async function start(next: ActiveBreak) {
   // draws of a long break's cloth at rest, which are meant to be far apart.
   const pace = { frames: 0, firstAt: 0, lastAt: 0, longestGapMs: 0, resting: 0 };
   let wasResting = true;
+  // The warning this break came out of. Its window drew the long break's aurora on the warning's
+  // clock, and this one draws it on the same: the light drifts from the warning's start.
+  const lead =
+    warned && warned.kind === next.kind && next.startedAt >= warned.startedAt && next.startedAt <= warned.endsAt + FOLLOWS_WITHIN_MS
+      ? { ms: next.startedAt - warned.startedAt, lengthMs: warned.endsAt - warned.startedAt }
+      : null;
+  warned = null;
   // A long break's first seconds are the user's: the window is shown without taking anything
   // from the app in front. `open` until this window has taken the screen.
   const openMs = breakOpenMs(next.kind, prefersReducedMotion());
@@ -161,12 +175,12 @@ async function start(next: ActiveBreak) {
     wasResting = resting;
     drawnAt = now;
     const frame = breakFrame(
-      { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt },
+      { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt, lead },
       next.kind,
       prefersReducedMotion(),
     );
     // A GPU context lost during the break: the plain night sky takes over.
-    const drawn = layer.render(frame, ms);
+    const drawn = layer.render(frame, ms + (lead?.ms ?? 0));
     document.body.classList.toggle("no-webgl", !drawn);
     // Without WebGL2: a plain night sky that fades like the lid closes.
     bodyStyle("--light", String(nightCover(frame.u) * frame.fade));
@@ -229,12 +243,17 @@ async function init() {
   // Listen first, then ask: this window may load after the break started (it is created on
   // demand), and an event sent in between must not be missed.
   await onBlinkEvent((event) => {
+    if (event.type === "warningStarted") warned = event;
+    // A warning that was skipped, snoozed or withdrawn leads to no break.
+    if (event.type === "warningEnded" && event.outcome !== "started") warned = null;
     // A minimal break is drawn by the light overlays (nudge.ts): this screen stays away.
     if (event.type === "breakStarted" && !event.minimal) void start(event);
     // A break ran its length whether the user rested or worked through it: both end with the chime.
     if (event.type === "breakEnded") leave(event.outcome === "completed" || event.outcome === "workedThrough");
   });
   const phase = await api.currentPhase();
+  // This window is created when the warning starts: its event came before the page listened.
+  if (phase?.phase === "warning") warned ??= phase;
   if (phase?.phase === "break" && !phase.minimal) void start(phase);
 }
 

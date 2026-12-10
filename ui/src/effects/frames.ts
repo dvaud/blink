@@ -76,11 +76,23 @@ export interface WarningFrame extends Frame {
 }
 
 /**
+ * How much of a long break's aurora its warning shows `ms` into a countdown of `lengthMs`: the
+ * curtains come up very faintly from soon after the pill, and reach `SILK.lead` of their light as
+ * the break starts. The break's own glow carries on from wherever this had got to.
+ */
+export function silkLead(ms: number, lengthMs: number): number {
+  const from = Math.min(TIME.warning.auroraFrom, lengthMs / 4);
+  return SILK.lead * easeInOutCubic(segment(ms, from, Math.max(from + 1, lengthMs)));
+}
+
+/**
  * The warning's light, drawn under the pill on every monitor: light leaks from behind the pill
  * and grows as the countdown runs, and in the last seconds the screen edges light up. When the
  * break starts, both fade under the lid as it closes; otherwise they leave with the pill.
+ * Before a long break the break's aurora is there too, faintly (`silkLead`): the same curtains
+ * the break will draw, in the same places, so the break's window can take them over.
  */
-export function warningFrame(w: WarningTimes, reduced: boolean): WarningFrame {
+export function warningFrame(w: WarningTimes, kind: BreakKind, reduced: boolean): WarningFrame {
   const W = TIME.warning;
   const I = TIME.breakIn;
   const R = TIME.reduced;
@@ -93,18 +105,25 @@ export function warningFrame(w: WarningTimes, reduced: boolean): WarningFrame {
   const pillIn = easeOutCubic(segment(at, 0, W.pillIn));
   let leak = (0.22 + 0.78 * clamp01(at / length)) * pillIn;
   let edge = 0.9 * easeInOutCubic(segment(at, Math.max(0, length - W.edgesSwellLast), length));
+  let pre = kind === "long" ? silkLead(at, length) : 0;
   let done = false;
   if (ended && w.breakFollows) {
     edge *= 1 - segment(since, I.edgeOut[0], I.edgeOut[1]);
     leak *= 1 - segment(since, 0, I.leakOut);
+    // The break's window brings the same light up as this one lets it go (`breakFrame`).
+    pre *= 1 - segment(since, 0, TIME.longIn.handover);
     done = since >= I.edgeOut[1];
   } else if (ended) {
     const left = 1 - segment(since, 0, W.pillOut);
     edge *= left;
     leak *= left;
+    pre *= left;
     done = since >= W.pillOut;
   }
-  return { u: { ...OFF, edge, leak }, fade: 1, still: false, done };
+  // The aurora as it is before the break has begun (`age` 0). Its sway counts from the moment the
+  // break is due, so a break that starts on time arrives as it does without a warning.
+  const aurora = pre > 0 ? { lid: LID.closed, deep: 1, silk: 1, pre, sway: (w.ms - length) / 1000 } : null;
+  return { u: { ...OFF, edge, leak, ...aurora }, fade: 1, still: false, done };
 }
 
 export interface PillFrame {
@@ -140,6 +159,12 @@ export interface BreakTimes {
   lengthMs: number;
   /** Since the break began to leave (it ended, or was skipped or snoozed); `null` while it runs. */
   leavingMs: number | null;
+  /**
+   * The warning this break came out of, if any: how long it had run when the break started
+   * (`ms`; less than `lengthMs` after "Start now"). A long break's aurora carries on from what
+   * that warning showed of it.
+   */
+  lead?: { ms: number; lengthMs: number } | null;
 }
 
 export interface BreakFrame extends Frame {
@@ -225,6 +250,9 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
   const breath = breathAt(ms);
   const lifted = 1 - easeInOutCubic(segment(out, O.brighten, BREAK_OUT_MS));
   const text = long ? TIME.longIn.text : I.text;
+  // What the warning showed of the aurora comes over from its window as that lets it go.
+  const lead = long && b.lead ? b.lead : null;
+  const pre = lead ? silkLead(lead.ms, lead.lengthMs) * segment(ms, 0, TIME.longIn.handover) : 0;
   return {
     u: {
       ...OFF,
@@ -233,6 +261,10 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
       deep: long ? 1 : segment(ms, I.sky[0], I.sky[1]),
       silk: long ? 1 : 0,
       age: long ? ms / 1000 : 0,
+      pre,
+      // The curtains sway on the warning's clock, as its window drew them: counted from the moment
+      // the break was due, which is now unless it was started early.
+      sway: lead ? (lead.ms - lead.lengthMs) / 1000 : 0,
       breath,
       lift: segment(out, 0, O.brighten) * (1 - segment(out, O.dimFrom, BREAK_OUT_MS)),
     },
