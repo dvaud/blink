@@ -51,8 +51,9 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   haven't changed, and anything that moves on every frame gets a layer of its own (`will-change`). On macOS an
   element moved by script without one repaints the full-screen layer under it on every frame, and each repaint
   costs the web process, WebKit's GPU process and Blink's own process: on the break screen that was most of
-  the break's CPU (profiled on an M4, 2026-12-10). Once a break's lid is closed, its frames between two draws
-  of the light touch nothing.
+  the break's CPU (profiled on an M4, 2026-12-10). Once a break's lid is closed, the page sleeps between two
+  draws of the light: its frame function returns how long to rest (`animate` in `effects/timeline.ts`), so no
+  animation frame wakes it in between, and anything that changes the picture meanwhile calls `waker.wake()`.
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different

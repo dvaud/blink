@@ -24,7 +24,7 @@ import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } 
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { styleWriter } from "./effects/styleWriter";
-import { animate } from "./effects/timeline";
+import { Waker, animate } from "./effects/timeline";
 import { TOUR_LID, TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
 import {
   api,
@@ -51,10 +51,14 @@ const FEW_FRAMES_PER_SEC = 10;
  * for minutes over a film or a game, and should cost them next to nothing.
  */
 const CALM_FRAME_MS = 50;
+/** Between two calm draws the page sleeps this long: see `CALM_REST_MS` in break.ts. */
+const CALM_REST_MS = CALM_FRAME_MS - 8;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
 const tourOverlay = new TourOverlay();
 const bodyStyle = styleWriter(document.body);
+/** Wakes the drawing between two calm frames: something new is coming, or the break ends. */
+const waker = new Waker();
 
 interface Nudge {
   /** When the scheduler started it. */
@@ -226,7 +230,7 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
   return light;
 }
 
-function draw(now: number, onScreen = true): boolean {
+function draw(now: number, onScreen = true): boolean | number {
   if (rest && onScreen) rest.frames += 1;
   // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
   const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
@@ -241,7 +245,8 @@ function draw(now: number, onScreen = true): boolean {
   // Without WebGL2: a plain glow on the edges, as strong as the edge light or the hairline would be.
   bodyStyle("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
   bodyStyle("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
-  return state !== null;
+  if (state === null) return false;
+  return calm && onScreen ? CALM_REST_MS : true;
 }
 
 /** Sets the colours of the canvas and the text layer for what is playing, and clears the canvas. */
@@ -336,7 +341,7 @@ async function play() {
         draw(Date.now(), false);
         await api.showSurface(false);
         try {
-          await animate((now) => draw(now));
+          await animate((now) => draw(now), undefined, waker);
         } catch (err) {
           // Whatever went wrong drawing it, the reminder is over: the window must not stay up.
           log.error(`drawing a reminder failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -431,6 +436,7 @@ async function init() {
     }
     if (event.type === "breakStarted" && event.minimal) startRest(event);
     if (event.type === "breakEnded") endRest();
+    waker.wake();
   });
   await onTourEffect((payload) => {
     const next: TourPlay = {
