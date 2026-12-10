@@ -107,6 +107,8 @@ async function start(next: ActiveBreak) {
   const lineStyle = styleWriter(ui.line);
   // The line in quarter device pixels: it moves when its end has, and not on the frames between.
   const lineSteps = (ui.line.parentElement?.getBoundingClientRect().width ?? 0) * window.devicePixelRatio * 4;
+  // How the calm frames came, for the log: their pace is the light's smoothness.
+  const pace = { frames: 0, firstAt: 0, lastAt: 0, longestGapMs: 0 };
   const draw = (now: number): boolean | number => {
     if (my !== token) return false;
     if (leavingAt === null && now >= next.endsAt + END_GRACE_MS) {
@@ -119,6 +121,12 @@ async function start(next: ActiveBreak) {
     // sleeps through them.
     const calm = leavingAt === null && ms > CALM_AFTER_MS;
     if (calm && now - drawnAt < CALM_FRAME_MS) return true;
+    if (calm) {
+      if (pace.frames === 0) pace.firstAt = now;
+      else pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
+      pace.frames += 1;
+      pace.lastAt = now;
+    }
     drawnAt = now;
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt },
@@ -147,6 +155,10 @@ async function start(next: ActiveBreak) {
     // Whatever went wrong drawing it, the screen must not stay closed: the app ends the break
     // on time, and this window goes now.
     log.error(`drawing the break failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (pace.frames > 1) {
+    const apart = Math.round((pace.lastAt - pace.firstAt) / (pace.frames - 1));
+    log.info(`break drew ${pace.frames} calm frames, ${apart} ms apart, longest gap ${pace.longestGapMs} ms`);
   }
 
   if (my === token) {
