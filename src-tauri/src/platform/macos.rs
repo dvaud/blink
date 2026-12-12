@@ -331,3 +331,16 @@ pub fn set_seamless_title_bar(window: &WebviewWindow, on: bool) {
 pub fn show_without_focus(window: &WebviewWindow) {
     with_ns_window(window, |ns| ns.orderFrontRegardless());
 }
+
+pub fn set_click_through(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
+    window.set_ignore_cursor_events(on)
+}
+
+pub fn hide(window: &WebviewWindow) {
+    let _ = window.hide();
+}
+
+/// Only Windows takes a window over a whole display for a fullscreen app.
+pub fn mark_not_fullscreen(_window: &WebviewWindow) {}
+
+pub fn before_destroy(_window: &WebviewWindow) {}

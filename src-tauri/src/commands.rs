@@ -236,7 +236,7 @@ pub fn surface_take(window: WebviewWindow, focus: bool) {
 
 #[tauri::command]
 pub fn surface_hide(window: WebviewWindow) {
-    let _ = window.hide();
+    platform::hide(&window);
 }
 
 /// Called by a light overlay's page when it has loaded and is listening, and in answer to a

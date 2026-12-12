@@ -207,7 +207,17 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   screen-dimming utility's invisible window of the size of the display once counted as "a fullscreen app"
   and held every reminder, so another app's window must also be opaque to count. On Windows the shell's
   word decides `in_front` as it always did, except when the window in front plainly leaves its monitor
-  open while another monitor is covered; the measuring alone never makes a fullscreen app "in front".
+  open while another monitor is covered, by an app or by one of Blink's own windows; the measuring alone
+  never makes a fullscreen app "in front". The shell counts any window over a whole display as a
+  fullscreen app, a transparent click-through one too: Blink's light overlays once made it report one
+  as a long break's warning began, and the break came as its line (1.3.1). So the light overlays carry
+  `NonRudeHWND` (`platform::mark_not_fullscreen`, set before they are first shown, or it doesn't hold);
+  the break screens don't, as they cover the taskbar like a fullscreen app. And a warning that is
+  showing gives way to a fullscreen app only once the app has stayed `FULLSCREEN_SETTLES_MS`.
+- On Windows, `platform::show_without_focus` shows a window around tao, which then still believes it
+  hidden and hides it again on its next change of window flags: change the click-through of such a window
+  with `platform::set_click_through` and hide it with `platform::hide`, never through tao alone (a long
+  break's screen on a second monitor once vanished when its open seconds ended).
 - The tray menu holds only what is needed while working: the status line, skip and snooze while a break
   is on, "Take a break now", Pause (a submenu) or Resume, Settings, "Restart to update" once an update is
   ready, Quit. The user asked for it to be cleaned up: put new actions in the settings window, not there.

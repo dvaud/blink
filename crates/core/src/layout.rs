@@ -380,19 +380,25 @@ fn spans(window: Rect, display: Rect) -> bool {
 
 /// Windows: where the fullscreen apps are. `app_windows` are the rectangles of the windows a
 /// user would call an app's (as Alt+Tab lists them, without Blink's and without minimised ones),
-/// front to back; `front` is the window in front, if it is known; `shell_says` is whether
-/// Windows itself reports a fullscreen app (the signal it holds its own notifications by).
+/// front to back; `own_windows` are Blink's own windows on view (its light overlays, its break
+/// screens); `front` is the window in front, if it is known; `shell_says` is whether Windows
+/// itself reports a fullscreen app (the signal it holds its own notifications by).
 ///
 /// A display has a fullscreen app when the app window in front on it covers it exactly: a
 /// maximised window doesn't, it overhangs the display by its frame. The shell's word decides
 /// whether the user is in a fullscreen app, as it always has, with one exception: it is not
 /// about the user when the window in front plainly leaves its display open (it does not reach
-/// every edge, or is merely maximised) while a fullscreen app shows on another display. A
-/// window in front that spans its display without measuring like a fullscreen one (a game
-/// that is larger than the screen) is not doubted.
+/// every edge, or is merely maximised) while something else covers a display: a fullscreen
+/// app on another display, or one of Blink's own windows. The shell counts any window that
+/// covers a display as a fullscreen app, a transparent click-through one too, so Blink's light
+/// over the screen or its break screen on a display the user is not typing in would otherwise
+/// read as the user being in a fullscreen app, and a warning would give way to a minimal break
+/// (seen on Windows with 1.3.1). A window in front that spans its display without measuring
+/// like a fullscreen one (a game that is larger than the screen) is not doubted.
 pub fn fullscreen_on_top(
     displays: &[Rect],
     app_windows: &[Rect],
+    own_windows: &[Rect],
     front: Option<FrontWindow>,
     shell_says: bool,
 ) -> Fullscreen {
@@ -414,7 +420,10 @@ pub fn fullscreen_on_top(
     let open = front_at
         .is_some_and(|(at, f)| !covered[at] && (f.maximised || !spans(f.rect, displays[at])));
     let front_at = front_at.map(|(at, _)| at);
-    let in_front = shell_says && !(open && covered.contains(&true));
+    let ours = displays
+        .iter()
+        .any(|&d| own_windows.iter().any(|&w| spans(w, d)));
+    let in_front = shell_says && !(open && (covered.contains(&true) || ours));
     Fullscreen {
         in_front,
         displays: displays

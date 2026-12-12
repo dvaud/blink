@@ -21,7 +21,10 @@ use blink_core::{DesktopApp, Fullscreen, Signals, open_excluded};
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use imp::split_for_test;
-pub use imp::{prepare_overlay, set_above_overlays, set_seamless_title_bar, show_without_focus};
+pub use imp::{
+    before_destroy, hide, mark_not_fullscreen, prepare_overlay, set_above_overlays,
+    set_click_through, set_seamless_title_bar, show_without_focus,
+};
 #[cfg(target_os = "macos")]
 pub use imp::{remember_front_app, return_to_front_app};
 

@@ -82,6 +82,14 @@ pub const MAX_UNATTENDED_MS: Millis = 4 * 60 * 60 * 1000;
 /// held them is gone.
 pub const MAX_HOLD_MS: Millis = 2 * 60 * 60 * 1000;
 
+/// A warning that is showing gives way to a fullscreen app (it is withdrawn, or becomes a
+/// minimal break) only once the app has been in front for this long. The adapters sample the
+/// fullscreen state every two seconds, and one reading is too little to take a break off the
+/// screen the user has just been warned about: on Windows, a moment's word from the shell (which
+/// counts any window over a whole display as a fullscreen app) once turned a long break into
+/// its line. Three readings in a row.
+pub const FULLSCREEN_SETTLES_MS: Millis = 4_000;
+
 /// Blink nudges are held back when a break is due within this margin, so the two don't collide.
 const BLINK_BREAK_MARGIN_MS: Millis = 30_000;
 
@@ -464,6 +472,8 @@ pub struct Scheduler {
     unconfirmed: Millis,
     /// A fullscreen app was in front on the last tick (and the user still counted as there).
     fullscreen: bool,
+    /// Since when a fullscreen app has been in front without a break in it.
+    fullscreen_since: Option<Millis>,
     /// What held the reminders back on the last tick, if anything.
     held_by: Option<Hold>,
     /// What would hold the reminders back, had it not done so for [`MAX_HOLD_MS`] already.
@@ -495,6 +505,7 @@ impl Scheduler {
             busy_at: None,
             unconfirmed: 0,
             fullscreen: false,
+            fullscreen_since: None,
             held_by: None,
             outlasted: None,
             held_since: None,
@@ -609,6 +620,14 @@ impl Scheduler {
         let attended = !smart.idle_enabled || signals.idle_ms < MAX_UNATTENDED_MS;
         let in_call = smart.calls_enabled && signals.in_call && attended;
         self.fullscreen = signals.fullscreen && attended;
+        self.fullscreen_since = match self.fullscreen_since {
+            Some(since) if self.fullscreen && away == 0 && !set_back => Some(since),
+            _ => self.fullscreen.then_some(now),
+        };
+        // A fullscreen app that has been in front long enough to withdraw a warning.
+        let settled = self
+            .fullscreen_since
+            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
         // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
         // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
         // The tour comes first: whatever else would hold the reminders, its timers start afresh.
@@ -737,19 +756,20 @@ impl Scheduler {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                } else if busy {
+                } else if busy && (self.held_by != Some(Hold::Fullscreen) || settled) {
                     // A call or fullscreen app started during the warning: withdraw it. The timers
                     // stay due, so the break is held and warned about again once the user is free.
+                    // A fullscreen app only once it has stayed (`FULLSCREEN_SETTLES_MS`).
                     self.phase = Phase::Working;
                     self.activity = Activity::Busy;
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                } else if self.break_minimal_now() {
-                    // A fullscreen app that gets minimal reminders came to the front (or the
-                    // settings changed): the warning goes, and the break starts in its minimal
-                    // form.
+                } else if self.minimal_with(self.fullscreen && settled) || self.snoozed_twice() {
+                    // A fullscreen app that gets minimal reminders came to the front and stayed
+                    // (or the settings changed): the warning goes, and the break starts in its
+                    // minimal form.
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
@@ -1082,10 +1102,14 @@ impl Scheduler {
     /// front that gets minimal reminders, or a call or fullscreen app that held them for too
     /// long.
     fn minimal_now(&self) -> bool {
+        self.minimal_with(self.fullscreen)
+    }
+
+    /// [`Scheduler::minimal_now`], with or without a fullscreen app in front.
+    fn minimal_with(&self, fullscreen: bool) -> bool {
         self.settings.style == ReminderStyle::Minimal
             || self.outlasted.is_some()
-            || (self.settings.smart_pause.fullscreen == FullscreenReminders::Minimal
-                && self.fullscreen)
+            || (self.settings.smart_pause.fullscreen == FullscreenReminders::Minimal && fullscreen)
     }
 
     /// The break that is coming was snoozed twice in a row, and so takes its minimal form. Never

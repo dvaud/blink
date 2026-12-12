@@ -1,9 +1,9 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    BreakKind, CommandError, Event, FullscreenReminders, Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS,
-    Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler, Settings, Signals,
-    Snapshot, State,
+    BreakKind, CommandError, Event, FULLSCREEN_SETTLES_MS, FullscreenReminders, Hold, MAX_HOLD_MS,
+    MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler,
+    Settings, Signals, Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -1697,9 +1697,21 @@ fn a_warning_becomes_a_minimal_break_when_a_fullscreen_app_comes_to_the_front() 
     let mut sim = Sim::new(s);
     sim.work(10 * MIN + 3 * SEC);
     assert_eq!(kinds(&sim.take()), ["warning"]);
-    sim.run(10 * MIN + 4 * SEC, FULLSCREEN, false);
+    // Once the app has stayed in front for a few seconds.
+    sim.run(
+        10 * MIN + 3 * SEC + FULLSCREEN_SETTLES_MS,
+        FULLSCREEN,
+        false,
+    );
+    assert!(sim.take().is_empty());
+    sim.run(
+        10 * MIN + 4 * SEC + FULLSCREEN_SETTLES_MS,
+        FULLSCREEN,
+        false,
+    );
     let log = sim.take();
     assert_eq!(kinds(&log), ["warning-end", "break"]);
+    assert_eq!(log[0].0, 10 * MIN + 3 * SEC + TICK + FULLSCREEN_SETTLES_MS);
     assert!(matches!(
         log[0].1,
         Event::WarningEnded {
@@ -1709,6 +1721,94 @@ fn a_warning_becomes_a_minimal_break_when_a_fullscreen_app_comes_to_the_front() 
     ));
     assert!(matches!(
         log[1].1,
+        Event::BreakStarted { minimal: true, .. }
+    ));
+}
+
+#[test]
+fn a_moment_of_fullscreen_leaves_a_warning_and_its_break_as_they_are() {
+    // Windows' shell counts any window over a whole display as a fullscreen app, and its word
+    // can come and go within a reading or two (the adapters read it every two seconds).
+    for choice in [FullscreenReminders::Minimal, FullscreenReminders::Never] {
+        let mut s = settings();
+        s.smart_pause.fullscreen = choice;
+        s.blink.enabled = false;
+        let mut sim = Sim::new(s);
+        sim.work(10 * MIN + SEC);
+        assert_eq!(kinds(&sim.take()), ["warning"]);
+        // Two readings of "fullscreen", then none.
+        sim.run(10 * MIN + 5 * SEC, FULLSCREEN, false);
+        sim.work(10 * MIN + 11 * SEC);
+        let log = sim.take();
+        assert_eq!(kinds(&log), ["warning-end", "break"], "{choice:?}");
+        assert!(matches!(
+            log[0].1,
+            Event::WarningEnded {
+                outcome: Outcome::Started,
+                ..
+            }
+        ));
+        assert!(matches!(
+            log[1].1,
+            Event::BreakStarted { minimal: false, .. }
+        ));
+        // Gaps between the moments don't add up: each starts the count over.
+        let mut s = settings();
+        s.smart_pause.fullscreen = choice;
+        s.blink.enabled = false;
+        let mut sim = Sim::new(s);
+        sim.work(10 * MIN + SEC);
+        sim.take();
+        for at in [3, 6, 9] {
+            sim.run(10 * MIN + at * SEC, FULLSCREEN, false);
+            sim.work(10 * MIN + at * SEC + TICK);
+        }
+        sim.work(10 * MIN + 11 * SEC);
+        let log = sim.take();
+        assert!(matches!(
+            log[1].1,
+            Event::BreakStarted { minimal: false, .. }
+        ));
+    }
+}
+
+#[test]
+fn a_fullscreen_app_that_stays_withdraws_a_warning_when_reminders_never_play_over_one() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    sim.run(
+        10 * MIN + SEC + FULLSCREEN_SETTLES_MS + TICK,
+        FULLSCREEN,
+        false,
+    );
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }
+    ));
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+}
+
+#[test]
+fn a_fullscreen_app_in_front_when_a_break_is_due_still_gets_no_warning() {
+    // Only a warning already showing waits for the app to stay: one in front when the break is
+    // due gets its minimal break at once, as before.
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN - SEC);
+    sim.run(10 * MIN + SEC, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["break"]);
+    assert!(matches!(
+        log[0].1,
         Event::BreakStarted { minimal: true, .. }
     ));
 }

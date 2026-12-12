@@ -82,3 +82,16 @@ pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
 pub fn show_without_focus(window: &WebviewWindow) {
     let _ = window.show();
 }
+
+pub fn set_click_through(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
+    window.set_ignore_cursor_events(on)
+}
+
+pub fn hide(window: &WebviewWindow) {
+    let _ = window.hide();
+}
+
+/// Only Windows takes a window over a whole display for a fullscreen app.
+pub fn mark_not_fullscreen(_window: &WebviewWindow) {}
+
+pub fn before_destroy(_window: &WebviewWindow) {}

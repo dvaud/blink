@@ -426,7 +426,8 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
     // A film over the whole left monitor, the user in a maximised editor on the right one.
     // Whatever the shell says about "a fullscreen app": the user is not in it.
     for shell_says in [true, false] {
-        let seen = layout::fullscreen_on_top(&displays, &[editor, LEFT], front(editor), shell_says);
+        let seen =
+            layout::fullscreen_on_top(&displays, &[editor, LEFT], &[], front(editor), shell_says);
         assert_eq!(
             seen,
             Fullscreen {
@@ -447,11 +448,11 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
         rect: wide,
         maximised: true,
     });
-    let seen = layout::fullscreen_on_top(&displays, &[wide, LEFT], in_editor, true);
+    let seen = layout::fullscreen_on_top(&displays, &[wide, LEFT], &[], in_editor, true);
     assert!(!seen.in_front);
     assert_eq!(seen.displays, [LEFT]);
     // In the film: the shell's word stands.
-    let seen = layout::fullscreen_on_top(&displays, &[LEFT, editor], front(LEFT), true);
+    let seen = layout::fullscreen_on_top(&displays, &[LEFT, editor], &[], front(LEFT), true);
     assert!(seen.in_front);
     assert_eq!(seen.displays, [LEFT]);
     // A window on top of the film on its monitor: the film is not what that monitor shows.
@@ -461,20 +462,21 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
         width: 800.0,
         height: 600.0,
     };
-    let seen = layout::fullscreen_on_top(&displays, &[editor, chat, LEFT], front(editor), false);
+    let seen =
+        layout::fullscreen_on_top(&displays, &[editor, chat, LEFT], &[], front(editor), false);
     assert!(seen.displays.is_empty());
 }
 
 #[test]
 fn windows_the_shell_decides_unless_another_display_explains_it() {
     // One monitor, a game: as it always was.
-    let seen = layout::fullscreen_on_top(&[RIGHT], &[RIGHT], front(RIGHT), true);
+    let seen = layout::fullscreen_on_top(&[RIGHT], &[RIGHT], &[], front(RIGHT), true);
     assert!(seen.in_front);
     assert_eq!(seen.displays, [RIGHT]);
     // The shell says fullscreen and no window covers a display (presentation settings, a
     // window that is no app's): the shell knows better.
     let odd = maximised(RIGHT);
-    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[odd], front(odd), true).in_front);
+    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[odd], &[], front(odd), true).in_front);
     // A game whose window is larger than its monitor, a film on the other: the game does not
     // measure like a fullscreen app, but it leaves nothing of its monitor open, so the shell's
     // word about the user is not doubted and no break covers the game.
@@ -484,22 +486,62 @@ fn windows_the_shell_decides_unless_another_display_explains_it() {
         width: 1922.0,
         height: 1105.0,
     };
-    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[game, LEFT], front(game), true);
+    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[game, LEFT], &[], front(game), true);
     assert!(seen.in_front);
     // Nor is the shell doubted when the window in front is not known.
-    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[LEFT], None, true).in_front);
+    assert!(layout::fullscreen_on_top(&[RIGHT, LEFT], &[LEFT], &[], None, true).in_front);
     // A window that covers the display the user works on, which the shell does not call
     // fullscreen: the reminder is never taken off the display in use on that evidence.
-    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[RIGHT], front(RIGHT), false);
+    let seen = layout::fullscreen_on_top(&[RIGHT, LEFT], &[RIGHT], &[], front(RIGHT), false);
     assert!(!seen.in_front);
     assert!(seen.displays.is_empty());
     // A maximised window is not fullscreen, and nothing is without displays.
-    let seen = layout::fullscreen_on_top(&[RIGHT], &[maximised(RIGHT)], None, false);
+    let seen = layout::fullscreen_on_top(&[RIGHT], &[maximised(RIGHT)], &[], None, false);
     assert!(seen.displays.is_empty());
     assert_eq!(
-        layout::fullscreen_on_top(&[], &[RIGHT], front(RIGHT), false),
+        layout::fullscreen_on_top(&[], &[RIGHT], &[], front(RIGHT), false),
         Fullscreen::default()
     );
+}
+
+#[test]
+fn windows_blinks_own_light_is_no_fullscreen_app() {
+    // Seen with 1.3.1: a long break's warning on two monitors, the user in a maximised chat app
+    // (its own title bar, so not "maximised" to Windows) on the right one. Blink's light overlays
+    // cover both monitors, transparent and click-through; the shell counts them as fullscreen
+    // apps all the same, and the warning gave way to a minimal break a few seconds in.
+    let displays = [RIGHT, LEFT];
+    let chat = maximised(RIGHT);
+    let light = [RIGHT, LEFT];
+    let seen = layout::fullscreen_on_top(&displays, &[chat], &light, front(chat), true);
+    assert_eq!(
+        seen,
+        Fullscreen {
+            in_front: false,
+            displays: vec![],
+            front_display: Some(RIGHT),
+        }
+    );
+    // A break screen on the left monitor only, the chat app keeping the keyboard on the right:
+    // the same.
+    let seen = layout::fullscreen_on_top(&displays, &[chat], &[LEFT], front(chat), true);
+    assert!(!seen.in_front);
+    // A game in front, which leaves nothing of its monitor open: the shell's word stands, Blink's
+    // light or not.
+    let seen = layout::fullscreen_on_top(&displays, &[RIGHT], &light, front(RIGHT), true);
+    assert!(seen.in_front);
+    // Nor is it doubted when the window in front is not known, or when Blink's window covers
+    // no display (the warning pill).
+    assert!(layout::fullscreen_on_top(&displays, &[chat], &light, None, true).in_front);
+    let pill = Rect {
+        x: 750.0,
+        y: 12.0,
+        width: 420.0,
+        height: 76.0,
+    };
+    assert!(layout::fullscreen_on_top(&displays, &[chat], &[pill], front(chat), true).in_front);
+    // Blink's light never makes a fullscreen app where the shell sees none.
+    assert!(!layout::fullscreen_on_top(&displays, &[chat], &light, front(chat), false).in_front);
 }
 
 // ── how a reminder is laid out over the displays ─────────────────────────────────────────────────

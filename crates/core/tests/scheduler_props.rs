@@ -17,9 +17,9 @@
 
 use blink_core::scheduler::MAX_TICK_GAP_MS;
 use blink_core::{
-    BreakKind, CommandError, Event, FullscreenReminders, Hold, HoursStart, LocalMillis,
-    MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle,
-    Scheduler, Settings, Signals, Snapshot, State, Status, Weekday, WorkHours,
+    BreakKind, CommandError, Event, FULLSCREEN_SETTLES_MS, FullscreenReminders, Hold, HoursStart,
+    LocalMillis, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings,
+    ReminderStyle, Scheduler, Settings, Signals, Snapshot, State, Status, Weekday, WorkHours,
 };
 use proptest::prelude::*;
 
@@ -409,6 +409,9 @@ struct Harness {
     hold: Option<(Hold, Millis)>,
     /// A fullscreen app counted as in front on the last tick (minimal reminders from commands).
     fullscreen_attended: bool,
+    /// Since when a fullscreen app has counted as in front without a break in it: a warning
+    /// that is showing gives way to it only after `FULLSCREEN_SETTLES_MS`.
+    fullscreen_since: Option<Millis>,
     due: [Due; 2],
     /// Active time since the blink, eye-break and long-break timers were surely last reset:
     /// a timer never runs ahead of it.
@@ -455,6 +458,7 @@ impl Harness {
             last_engaged: None,
             hold: None,
             fullscreen_attended: false,
+            fullscreen_since: None,
             due: [Due::Off; 2],
             since: [0; 3],
             seen: EPOCH,
@@ -704,6 +708,20 @@ impl Harness {
             self.outlasted_ticks += 1;
         }
         self.fullscreen_attended = fullscreen;
+        self.fullscreen_since = match self.fullscreen_since {
+            Some(since) if fullscreen && !slept && !set_back => Some(since),
+            _ => fullscreen.then_some(now),
+        };
+        let settled = self
+            .fullscreen_since
+            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
+        // A warning that is showing gives way to a fullscreen app only once the app has stayed:
+        // until then it runs out into its break as if the app weren't there.
+        let warning = before
+            .current
+            .is_some_and(|c| c.phase == PhaseKind::Warning);
+        let fullscreen_counts = !warning || settled;
+        let held_now = held && (reason != Some(Hold::Fullscreen) || fullscreen_counts);
         let working = before.current.is_none();
         // While an excluded app is open the status says so; a pause by hand wins.
         if excluded && !paused && working {
@@ -732,7 +750,7 @@ impl Harness {
         // excluded app is open. A warning already showing when the user leaves still turns into
         // its break (see `a_warning_runs_out_while_away`); one showing when the hours end or an
         // excluded app opens is withdrawn.
-        if held || paused || off || excluded || (away && working) {
+        if held_now || paused || off || excluded || (away && working) {
             assert!(
                 starts.is_empty(),
                 "a reminder started while held {held}, paused {paused}, outside the hours {off}, \
@@ -746,7 +764,7 @@ impl Harness {
             before_snap.snoozes,
             after_snap.snoozes
         );
-        let minimal = self.minimal_expected(outlasted, fullscreen);
+        let minimal = self.minimal_expected(outlasted, fullscreen && fullscreen_counts);
         // A break that comes by itself is also minimal once it was snoozed twice in a row; a
         // nudge never is for that. Nothing snoozes during a tick, so the count after it is the
         // count the break started with.
@@ -789,7 +807,7 @@ impl Harness {
         // A warning that runs out starts its break, unless something took it away.
         if let Some(c) = before.current.filter(|c| c.phase == PhaseKind::Warning)
             && now >= c.ends_at
-            && !held
+            && !held_now
             && !off
             && !excluded
             && !slept
@@ -808,9 +826,10 @@ impl Harness {
             && !slept
             && !set_back
         {
-            if held || off || excluded {
-                // A call or fullscreen app that holds reminders withdraws the warning, and so
-                // do the end of the hours and an excluded app being opened.
+            if held_now || off || excluded {
+                // A call or fullscreen app that holds reminders withdraws the warning (the app
+                // once it has stayed), and so do the end of the hours and an excluded app being
+                // opened.
                 assert_eq!(
                     out.events,
                     vec![Event::WarningEnded {
@@ -818,9 +837,9 @@ impl Harness {
                         outcome: Outcome::Cancelled
                     }]
                 );
-            } else if minimal {
-                // Reminders turned minimal (a fullscreen app came to the front): the warning
-                // turns into the minimal break.
+            } else if minimal_break {
+                // Reminders turned minimal (a fullscreen app came to the front and stayed): the
+                // warning turns into the minimal break.
                 assert!(
                     matches!(
                         out.events[..],

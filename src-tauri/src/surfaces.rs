@@ -270,6 +270,7 @@ fn close_all(app: &AppHandle, prefix: &str) {
     for window in windows_with(app, prefix) {
         surfaces.info().remove(window.label());
         surfaces.alive().remove(window.label());
+        platform::before_destroy(&window);
         // Not `close`: that asks the page first, and a page that hangs (the reason overlays
         // are replaced) would keep its window, and its place in the list, for good.
         if let Err(err) = window.destroy() {
@@ -301,6 +302,11 @@ fn create_overlays(
                 if click_through && !CLICK_THROUGH_ON_SHOW {
                     window.set_ignore_cursor_events(true)?;
                 }
+                // The light overlays are only light over the user's work: never a fullscreen
+                // app to the OS. Before they are first shown, or it doesn't hold.
+                if click_through {
+                    platform::mark_not_fullscreen(&window);
+                }
                 platform::prepare_overlay(&window);
                 Ok(window)
             });
@@ -331,7 +337,7 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     if window.label().starts_with(BREAK) {
         // A long break skipped in its open first seconds leaves its screens click-through, and
         // they may be the ones the next break is shown on.
-        if let Err(err) = window.set_ignore_cursor_events(false) {
+        if let Err(err) = platform::set_click_through(window, false) {
             log::warn!("{} could not take the clicks: {err}", window.label());
         }
     }
@@ -355,7 +361,7 @@ pub fn show(window: &WebviewWindow, focus: bool) {
 /// with its light over the user's work, so they can finish a thought; `take` ends it.
 pub fn show_open(window: &WebviewWindow) {
     let pass_through = |window: &WebviewWindow| {
-        if let Err(err) = window.set_ignore_cursor_events(true) {
+        if let Err(err) = platform::set_click_through(window, true) {
             log::warn!("could not make {} click-through: {err}", window.label());
         }
     };
@@ -377,7 +383,7 @@ pub fn show_open(window: &WebviewWindow) {
 pub fn take(window: &WebviewWindow, focus: bool) {
     if focus {
         show(window, true);
-    } else if let Err(err) = window.set_ignore_cursor_events(false) {
+    } else if let Err(err) = platform::set_click_through(window, false) {
         log::warn!("{} could not take the clicks: {err}", window.label());
     }
     log::info!("{} has taken the screen", window.label());
@@ -660,7 +666,7 @@ pub fn close_breaks_later(app: &AppHandle, outro: Duration, chime_tail: Duration
             return;
         }
         for window in windows_with(&app, BREAK) {
-            let _ = window.hide();
+            platform::hide(&window);
         }
         after_breaks(&app, in_settings);
         std::thread::sleep(chime_tail);

@@ -37,9 +37,10 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow,
         GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WS_CAPTION,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, RemovePropW,
+        SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SetPropW, SetWindowLongW, SetWindowPos, ShowWindow, WS_CAPTION,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     },
 };
 use windows_sys::core::BOOL;
@@ -72,6 +73,7 @@ fn blink_in_front() -> bool {
 /// well (`layout::fullscreen_on_top`, with tests): the monitors whose window in front covers
 /// them, and whether the shell's word is about a monitor the user is not working on. Blink in
 /// front is never "a fullscreen app": its own break screen covers the display and has the focus.
+/// Nor is Blink's window over a display the user's app is not on: the shell counts that too.
 pub fn fullscreen() -> Fullscreen {
     let own = blink_in_front();
     let mut state = 0;
@@ -94,13 +96,42 @@ pub fn fullscreen() -> Fullscreen {
                     && (GetWindowLongW(front, GWL_STYLE) as u32) & WS_CAPTION == WS_CAPTION,
             })
     };
-    let seen = layout::fullscreen_on_top(&monitors(), &app_window_rects(), front, shell_says);
+    let (apps, own_windows) = window_rects();
+    let seen = layout::fullscreen_on_top(&monitors(), &apps, &own_windows, front, shell_says);
+    log_shell_state(state, own);
     log_fullscreen(shell_says, &seen);
     Fullscreen {
         // Presentation mode is the user's own word that they are presenting, wherever the
         // slides are.
         in_front: seen.in_front || (!own && state == QUNS_PRESENTATION_MODE),
         ..seen
+    }
+}
+
+/// Says in the log when the shell starts or stops reporting a fullscreen app, and which kind:
+/// a fullscreen app in front holds or minimises the reminders (and withdraws a warning that is
+/// showing), so why a break came minimised, or not at all, is then answered by Blink.log.
+fn log_shell_state(state: i32, own: bool) {
+    static SAID: Mutex<i32> = Mutex::new(0);
+    let word = match state {
+        QUNS_BUSY => Some("a fullscreen app is in front"),
+        QUNS_RUNNING_D3D_FULL_SCREEN => Some("a Direct3D app is running fullscreen"),
+        QUNS_PRESENTATION_MODE => Some("presentation mode is on"),
+        _ => None,
+    };
+    let key = if word.is_some() { state } else { 0 };
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if *said == key {
+        return;
+    }
+    *said = key;
+    match word {
+        // Blink's own window in front: its break screen covers the display, and is no app.
+        Some(what) if own => {
+            log::info!("fullscreen: Windows says {what}, but it is Blink's: not counted");
+        }
+        Some(what) => log::info!("fullscreen: Windows says {what}"),
+        None => log::info!("fullscreen: Windows no longer reports a fullscreen app"),
     }
 }
 
@@ -116,7 +147,8 @@ fn log_fullscreen(shell_says: bool, seen: &Fullscreen) {
         if elsewhere {
             log::info!(
                 "fullscreen: Windows reports a fullscreen app, but the window in front leaves \
-                 its monitor open and another monitor is covered; not counted as in front"
+                 its monitor open while another app or Blink's own window covers a monitor; not \
+                 counted as in front"
             );
         }
     }
@@ -177,11 +209,15 @@ fn monitors() -> Vec<Rect> {
     found
 }
 
-/// The rectangles of the app windows on view, front to back: windows as Alt+Tab lists them
-/// (`app_window`), without minimised ones, ones kept from view, Blink's own, the shell's
-/// desktop, and windows no app is "in": click-through overlays (a game overlay, a screen dimmer)
-/// and ones that never take the focus.
-fn app_window_rects() -> Vec<Rect> {
+/// The windows on view, front to back, as rectangles: the app windows, and Blink's own.
+///
+/// App windows are the ones Alt+Tab lists (`app_window`), without minimised ones, ones kept
+/// from view, Blink's own, the shell's desktop, and windows no app is "in": click-through
+/// overlays (a game overlay, a screen dimmer) and ones that never take the focus.
+///
+/// Blink's own are all its windows on view (light overlays, break screens, the pill, settings):
+/// the shell counts one that covers a display as a fullscreen app (`layout::fullscreen_on_top`).
+fn window_rects() -> (Vec<Rect>, Vec<Rect>) {
     let mut windows: Vec<HWND> = Vec::new();
     // SAFETY: `collect_window` gets the vector it expects, which lives until the call returns;
     // the other calls are plain calls on window handles that fail harmlessly if a window is gone.
@@ -191,25 +227,27 @@ fn app_window_rects() -> Vec<Rect> {
             &mut windows as *mut Vec<HWND> as LPARAM,
         ) == 0
         {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let own_pid = std::process::id();
         let shell = GetShellWindow();
-        windows
+        let (own, others): (Vec<HWND>, Vec<HWND>) = windows
+            .into_iter()
+            .filter(|&window| {
+                IsWindowVisible(window) != 0 && IsIconic(window) == 0 && !cloaked(window)
+            })
+            .partition(|&window| window_pid(window) == own_pid);
+        let apps = others
             .into_iter()
             .filter(|&window| {
                 let overlay = (GetWindowLongW(window, GWL_EXSTYLE) as u32)
                     & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
                     != 0;
-                app_window(window)
-                    && !overlay
-                    && window != shell
-                    && IsIconic(window) == 0
-                    && !cloaked(window)
-                    && window_pid(window) != own_pid
+                app_window(window) && !overlay && window != shell
             })
             .filter_map(window_rect)
-            .collect()
+            .collect();
+        (apps, own.into_iter().filter_map(window_rect).collect())
     }
 }
 
@@ -602,6 +640,12 @@ pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
 }
 
 /// Shows a window on top without taking keyboard focus from the app the user is typing in.
+///
+/// This goes around tao, which then still believes the window hidden: any window flag changed
+/// through tao afterwards (click-through, say) makes it apply its belief and hide the window
+/// again. So a window shown here changes its click-through with `set_click_through` and is hidden
+/// with `hide`, never through tao alone. (A long break's screen on a second monitor vanished
+/// when its open seconds ended: tao's `set_ignore_cursor_events` hid it.)
 pub fn show_without_focus(window: &WebviewWindow) {
     match window.hwnd() {
         Ok(hwnd) => {
@@ -621,5 +665,83 @@ pub fn show_without_focus(window: &WebviewWindow) {
         Err(_) => {
             let _ = window.show();
         }
+    }
+}
+
+/// Lets the clicks through the window or takes them back, as tao's `set_ignore_cursor_events`
+/// does (the same two styles), but without tao rewriting the window's style from what it
+/// believes: see `show_without_focus`.
+pub fn set_click_through(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
+    let hwnd = window.hwnd()?.0 as HWND;
+    let bits = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    // SAFETY: `hwnd` is a live window handle owned by this process; the calls fail harmlessly
+    // if it is gone.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next = if on { style | bits } else { style & !bits };
+        if next != style {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Hides a window, also one shown by `show_without_focus`: tao, believing that one hidden
+/// already, does nothing when asked. Through tao first, so that it believes the window hidden
+/// either way and shows it when next asked to.
+pub fn hide(window: &WebviewWindow) {
+    let _ = window.hide();
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: `hwnd` is a live window handle owned by this process.
+        unsafe { ShowWindow(hwnd.0 as HWND, SW_HIDE) };
+    }
+}
+
+/// The window property by which the shell leaves a window out when it looks for fullscreen apps.
+/// Without it, any window that covers a display counts, a transparent click-through one too: a
+/// light overlay over the user's work made Windows report a fullscreen app (and hold back its
+/// own notifications, and put the taskbar under it). It must be set before the window is first
+/// shown; set later, the shell has already counted the window.
+const NOT_FULLSCREEN: windows_sys::core::PCWSTR = windows_sys::core::w!("NonRudeHWND");
+
+/// Keeps the shell from taking the window for a fullscreen app (`NOT_FULLSCREEN`). For the light
+/// overlays, which are only light over the user's work; not for the break screens, which close
+/// the screen and so cover the taskbar as a fullscreen app does.
+pub fn mark_not_fullscreen(window: &WebviewWindow) {
+    match window.hwnd() {
+        // SAFETY: `hwnd` is a live window handle owned by this process; the property holds a
+        // plain flag, no handle that would need freeing.
+        Ok(hwnd) => unsafe {
+            if SetPropW(
+                hwnd.0 as HWND,
+                NOT_FULLSCREEN,
+                std::ptr::without_provenance_mut(1),
+            ) == 0
+            {
+                log::warn!(
+                    "{} could not be marked as no fullscreen app",
+                    window.label()
+                );
+            }
+        },
+        Err(err) => log::warn!("{} has no window handle: {err}", window.label()),
+    }
+}
+
+/// Takes the window's properties off before it is destroyed, as Windows asks of whoever set them.
+pub fn before_destroy(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: `hwnd` is a live window handle owned by this process; removing a property it
+        // doesn't have does nothing.
+        unsafe { RemovePropW(hwnd.0 as HWND, NOT_FULLSCREEN) };
     }
 }
