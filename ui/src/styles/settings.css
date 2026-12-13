@@ -120,7 +120,7 @@ body {
 /* A faint aurora behind the whole window, the one decoration it has: light rising from the bottom
    left, as on the app icon, with a hint of pink top right. Three soft lights, each drifting a
    little and back in about two minutes, so it reads as still at a glance. Only transforms move,
-   in steps of a fraction of a pixel eight times a second, so it costs next to nothing. */
+   in gentle steps every ~2 s (~2 px on a 500 px radial gradient), so it costs next to nothing. */
 .sky {
   position: fixed;
   inset: 0;
@@ -145,7 +145,7 @@ body {
   background: radial-gradient(closest-side, var(--sky-1), transparent);
   animation-name: sky-1;
   animation-duration: 109s;
-  animation-timing-function: steps(872);
+  animation-timing-function: steps(55);
 }
 
 .sky i:nth-child(2) {
@@ -156,7 +156,7 @@ body {
   background: radial-gradient(closest-side, var(--sky-2), transparent);
   animation-name: sky-2;
   animation-duration: 139s;
-  animation-timing-function: steps(1112);
+  animation-timing-function: steps(70);
 }
 
 .sky i:nth-child(3) {
@@ -167,7 +167,7 @@ body {
   background: radial-gradient(closest-side, var(--sky-3), transparent);
   animation-name: sky-3;
   animation-duration: 89s;
-  animation-timing-function: steps(712);
+  animation-timing-function: steps(45);
 }
 
 @keyframes sky-1 { from { transform: translate(-5%, 5%); } to { transform: translate(15%, -7%); } }

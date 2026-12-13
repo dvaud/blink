@@ -3,11 +3,11 @@
 
 import "./lib/log";
 import "./styles/overlay.css";
-import { ROLES, applyDesign } from "./effects/design";
+import { ROLES, TIME, applyDesign } from "./effects/design";
 import { pillFrame } from "./effects/frames";
 import { prefersReducedMotion } from "./effects/materialLayer";
 import { styleWriter } from "./effects/styleWriter";
-import { animate } from "./effects/timeline";
+import { Waker, animate } from "./effects/timeline";
 import { api, errorMessage, onBlinkEvent, type BreakKind } from "./lib/api";
 
 interface Warning {
@@ -27,12 +27,14 @@ const ring = $<HTMLElement>("#ring");
 const error = $("#error");
 const pillStyle = styleWriter(pill);
 const ringStyle = styleWriter(ring);
+const waker = new Waker();
 let shown: Warning | null = null;
 
-function draw(warning: Warning, now: number): boolean {
+function draw(warning: Warning, now: number): boolean | number {
+  const ms = now - warning.startedAt;
   const frame = pillFrame(
     {
-      ms: now - warning.startedAt,
+      ms,
       lengthMs: warning.endsAt - warning.startedAt,
       endedMs: warning.endedAt && warning.endedAt - warning.startedAt,
       breakFollows: false,
@@ -41,11 +43,15 @@ function draw(warning: Warning, now: number): boolean {
   );
   pillStyle("opacity", String(frame.opacity));
   pillStyle("transform", `translate(-50%, ${frame.slide * -80}%)`);
-  // The ring's light is as long as the time left (its path is 100 long).
-  ringStyle("stroke-dashoffset", String(100 - 100 * frame.remaining));
+  // The ring's light is as long as the time left (its path is 100 long), quantized to 0.5% steps.
+  const offset = Math.round((100 - 100 * frame.remaining) * 2) / 2;
+  ringStyle("stroke-dashoffset", String(offset));
   const count = String(frame.secs);
   if (secs.textContent !== count) secs.textContent = count;
-  return !frame.done;
+  if (frame.done) return false;
+  // Once the pill has slid in and isn't fading out, only the tiny countdown ring moves: 10 fps.
+  const steady = warning.endedAt === null && ms >= TIME.warning.pillIn;
+  return steady ? 95 : 27;
 }
 
 async function show(next: Omit<Warning, "endedAt">) {
@@ -57,11 +63,14 @@ async function show(next: Omit<Warning, "endedAt">) {
   error.textContent = "";
   draw(warning, Date.now());
   await api.showSurface(false);
-  await animate((now) => shown === warning && draw(warning, now));
+  await animate((now) => (shown === warning ? draw(warning, now) : false), undefined, waker);
 }
 
 function hide() {
-  if (shown && shown.endedAt === null) shown.endedAt = Date.now();
+  if (shown && shown.endedAt === null) {
+    shown.endedAt = Date.now();
+    waker.wake();
+  }
 }
 
 async function run(action: () => Promise<void>) {

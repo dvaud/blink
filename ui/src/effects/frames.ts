@@ -223,7 +223,44 @@ export function nightCover(u: MaterialInputs): number {
 }
 
 /**
- * A break: the lid closes into a night sky (eye break) or an aurora turns into a sheet of dark
+ * True while a crest glint is sweeping across the settled long-break silk (roughly 10 s out of
+ * every `SILK.glintEvery` seconds). Used to step the calm frame rate up for the glint and drop it
+ * back down during the glacial drift in between.
+ */
+export function silkGlintActive(ageSec: number): boolean {
+  const firstGlint = 1.3 * SILK.fade + 1.7 * SILK.turn;
+  if (ageSec < firstGlint) return false;
+  const phase = (ageSec - firstGlint) % SILK.glintEvery;
+  return phase <= 10;
+}
+
+/**
+ * Target milliseconds between frames of a full break screen. Active transitions cap at ~30 fps
+ * (a clean divisor of both 60 Hz and 120 Hz displays); once settled, the slow aurora/silk drift
+ * needs far fewer frames (15 fps eye break, 10 fps long break, 20 fps during a crest glint).
+ */
+export function breakFrameIntervalMs(kind: BreakKind, ms: number, leaving: boolean, reduced: boolean): number {
+  if (reduced) {
+    return leaving || ms < TIME.reduced.textIn[1] ? 32 : 250;
+  }
+  const calmAfter = kind === "short" ? TIME.breakIn.calm : TIME.longIn.settled;
+  if (leaving || ms <= calmAfter) return 32;
+  if (kind === "short") return 66;
+  return silkGlintActive(ms / 1000) ? 50 : 100;
+}
+
+/**
+ * How long `animate` should rest before asking for the next frame, given the target `intervalMs`
+ * and how long ago the last frame was drawn. Returns `null` when it is time to draw now.
+ */
+export function restForCadence(intervalMs: number, sinceDrawMs: number): number | null {
+  if (sinceDrawMs < intervalMs - 5) {
+    return Math.max(1, intervalMs - sinceDrawMs - 4);
+  }
+  return null;
+}
+
+/** A break: the lid closes into a night sky (eye break) or an aurora turns into a sheet of dark
  * silk (`SILK`, long break), the text appears, and at the end both leave by the same verb — the
  * dark surface lets go (`clear`) while the aurora shimmers and dissolves (`dissipate`), and the
  * text eases out with a slight upward drift.

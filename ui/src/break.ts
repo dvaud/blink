@@ -17,7 +17,8 @@ import "./styles/overlay.css";
 import { chime, preloadChime } from "./effects/chime";
 import { writeCount } from "./effects/count";
 import { ROLES, TIME, applyDesign } from "./effects/design";
-import { breakFrame, breakOpenMs, nightCover } from "./effects/frames";
+import { breakFrame, breakFrameIntervalMs, breakOpenMs, nightCover, restForCadence } from "./effects/frames";
+import { BREAK_MAX_PIXELS, BREAK_RESOLUTION } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { quantize, styleWriter } from "./effects/styleWriter";
 import { Waker, animate } from "./effects/timeline";
@@ -26,24 +27,13 @@ import { api, errorMessage, formatDuration, onBlinkEvent, type BreakChime, type 
 
 /** Leave on our own if the end of the break is this late: never stay up over the desktop. */
 const END_GRACE_MS = 3000;
-/**
- * Once the lid is closed, the light only drifts slowly: draw the screen this often (every other
- * frame at 60 Hz), to spare the GPU and the windows' compositing.
- */
-const CALM_FRAME_MS = 30;
-/**
- * Between two calm draws the page sleeps this long, then asks for the frame that comes
- * `CALM_FRAME_MS` after the last draw: it isn't woken for the frames in between. The margin leaves
- * a late timer time to still catch that frame.
- */
-const CALM_REST_MS = CALM_FRAME_MS - 8;
 /** From when a break is calm: the lid is closed, or the long break's cloth has settled. */
 const CALM_AFTER_MS: Record<BreakKind, number> = { short: TIME.breakIn.calm, long: TIME.longIn.settled };
 
 const TITLES: Record<BreakKind, string> = { short: "Eye break", long: "Long break" };
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-const layer = new MaterialLayer($<HTMLCanvasElement>("#light"));
+const layer = new MaterialLayer($<HTMLCanvasElement>("#light"), BREAK_RESOLUTION, BREAK_MAX_PIXELS);
 const ui = {
   content: $("#content"),
   title: $("#title"),
@@ -143,11 +133,14 @@ async function start(next: ActiveBreak) {
       open = false;
       void api.takeSurface(info.lead).catch((err) => log.error(`taking the screen: ${errorMessage(err)}`));
     }
-    // Once the lid is closed (or the long break's cloth has settled), nothing on the screen
-    // changes between two draws of the light (the line's end moves less than a pixel), so the
-    // frames between them touch nothing, and the page sleeps through them.
-    const calm = leavingAt === null && ms > CALM_AFTER_MS[next.kind];
-    if (calm && now - drawnAt < CALM_FRAME_MS) return true;
+    const reduced = prefersReducedMotion();
+    const leaving = leavingAt !== null;
+    const calm = !leaving && ms > CALM_AFTER_MS[next.kind];
+    const intervalMs = breakFrameIntervalMs(next.kind, ms, leaving, reduced);
+    if (drawnAt > 0) {
+      const wait = restForCadence(intervalMs, now - drawnAt);
+      if (wait !== null) return wait;
+    }
     if (calm) {
       if (pace.frames === 0) pace.firstAt = now;
       else pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
@@ -158,7 +151,7 @@ async function start(next: ActiveBreak) {
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt, lead },
       next.kind,
-      prefersReducedMotion(),
+      reduced,
     );
     // A GPU context lost during the break: the plain night sky takes over.
     const drawn = layer.render(frame, ms + (lead?.ms ?? 0));
@@ -170,7 +163,7 @@ async function start(next: ActiveBreak) {
     lineStyle("transform", `scaleX(${quantize(frame.left, lineSteps)})`);
     writeCount(ui.countdown, formatDuration(next.endsAt - now));
     if (frame.done) return false;
-    return calm ? CALM_REST_MS : true;
+    return Math.max(1, intervalMs - 5);
   };
 
   draw(Date.now());
@@ -194,6 +187,7 @@ async function start(next: ActiveBreak) {
   if (my === token) {
     active = null;
     await api.hideSurface();
+    layer.sleep();
   }
 }
 

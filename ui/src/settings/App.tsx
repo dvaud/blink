@@ -238,12 +238,36 @@ export function App() {
     window.scrollTo(0, 0);
   }, [page]);
 
+  const lastOverviewJson = useRef<string | null>(null);
   useEffect(() => {
-    const refresh = () => api.getOverview().then(setOverview, () => {});
+    let active = true;
+    const livePage = page === "overview" || page === "smartPause";
+    const intervalMs = livePage ? 1000 : 5000;
+    const refresh = () => {
+      if (document.hidden) return;
+      void api.getOverview().then(
+        (next) => {
+          if (!active) return;
+          const json = JSON.stringify(next);
+          if (json === lastOverviewJson.current) return;
+          lastOverviewJson.current = json;
+          setOverview(next);
+        },
+        () => {},
+      );
+    };
+    const onVisibility = () => {
+      if (!document.hidden) refresh();
+    };
     refresh();
-    const id = window.setInterval(refresh, 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    const id = window.setInterval(refresh, intervalMs);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [page]);
 
   const act = useCallback(async (action: () => Promise<void>) => {
     try {

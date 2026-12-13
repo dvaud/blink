@@ -9,7 +9,7 @@
 import { log } from "../lib/log";
 import type { Roles } from "./design";
 import type { Frame } from "./frames";
-import { createMaterial, OFF, RESOLUTION, type Material } from "./material";
+import { createMaterial, MAX_PIXELS, OFF, RESOLUTION, type Material } from "./material";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -31,6 +31,7 @@ export class MaterialLayer {
   private material: Material | null = null;
   private failed = false;
   private readonly resolution: number;
+  private readonly maxPixels: number;
   /** The still frame that is on the canvas, if any, and when it was drawn. */
   private drawn: string | null = null;
   private drawnAt = 0;
@@ -40,11 +41,25 @@ export class MaterialLayer {
     this.drawn = null;
   };
 
-  /** `resolution`: see `createMaterial`. */
-  constructor(canvas: HTMLCanvasElement, resolution = RESOLUTION) {
+  /** `resolution`, `maxPixels`: see `createMaterial`. */
+  constructor(canvas: HTMLCanvasElement, resolution = RESOLUTION, maxPixels = MAX_PIXELS) {
     this.canvas = canvas;
     this.resolution = resolution;
+    this.maxPixels = maxPixels;
     window.addEventListener("resize", this.onResize);
+  }
+
+  /**
+   * Shrinks the drawing buffer to 1×1 while the window is hidden, releasing the full-screen GPU
+   * framebuffer without giving up the compiled shader or WebGL context. The next `prepare()`
+   * resizes it back before drawing.
+   */
+  sleep(): void {
+    if (this.canvas.width !== 1 || this.canvas.height !== 1) {
+      this.canvas.width = 1;
+      this.canvas.height = 1;
+    }
+    this.drawn = null;
   }
 
   /**
@@ -75,7 +90,7 @@ export class MaterialLayer {
       this.material.setRoles(roles);
     } else if (!this.failed) {
       try {
-        this.material = createMaterial(this.canvas, roles, this.resolution);
+        this.material = createMaterial(this.canvas, roles, this.resolution, this.maxPixels);
       } catch (err) {
         this.failed = true; // don't recompile (and log) on every reminder
         log.error(`material shader: ${err instanceof Error ? err.message : String(err)}`);

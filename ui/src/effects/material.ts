@@ -98,21 +98,26 @@ void main(){
   float dT=q.y+hs.y, dS=hs.x-abs(q.x), dB=hs.y-q.y;
   if(uEdge<=0.&&uLid<=0.&&uLower<=0.&&uLeak<=0.&&min(dT,min(dS,dB))>.11){ o=vec4(0.); return; }
 
-  // The light itself: vertical rays and slow ribbons. Every layer below is lit by this one field.
-  float wave=fbm(vec2(p.x*1.4+t*.10,t*.13));
-  float rays=smoothstep(.22,.82,fbm(vec2(p.x*8.+fbm(vec2(p.x*1.2,t*.06))*3.,uv.y*.7-t*.10)));
-  float rib=pow(.5+.5*sin((uv.y+(fbm(vec2(p.x*.8+t*.04,3.1))-.5)*.55)*8.-t*.33),3.);
+  // The light itself: vertical rays and slow ribbons. Computed only for the layers that actually
+  // read them — settled long-break silk (uSilk > 0, m >= 1, not exiting) needs none of these
+  // expensive 4-octave fbm calls, and the eye-break outro computes its own warped rays/ribbons.
+  bool exiting=uClear>0.||uDissipate>0.;
+  bool silkSettled=uSilk>0.&&!exiting&&uAge>=max(1.3*uPace.x+3.1*uPace.y,3.6*uPace.x);
+  bool needWave=uEdge>0.||uHair>0.||uLower>0.||(uLid>0.&&uSilk<=0.);
+  bool needRays=uEdge>0.||uLower>0.||uLeak>0.||(uLid>0.&&uSilk<=0.&&!exiting)||(uSilk>0.&&!silkSettled);
+  bool needRib=uLower>0.||(uLid>0.&&uSilk<=0.&&!exiting);
+  float wave=needWave ? fbm(vec2(p.x*1.4+t*.10,t*.13)) : 0.;
+  float rays=needRays ? smoothstep(.22,.82,fbm(vec2(p.x*8.+fbm(vec2(p.x*1.2,t*.06))*3.,uv.y*.7-t*.10))) : 0.;
+  float rib=needRib ? pow(.5+.5*sin((uv.y+(fbm(vec2(p.x*.8+t*.04,3.1))-.5)*.55)*8.-t*.33),3.) : 0.;
   vec3 night=uNight*mix(.45,1.15,uv.y);
-  vec3 tint=mix(uLead,uBody,smoothstep(0.,1.,uv.y*.9+(wave-.5)*.5));   // one colour rule: the leading light at the top
-
-  // Distance to the nearest screen edge. The rim follows a tightly rounded corner; the glow a softer one.
-  float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
-  float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
-  float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
+  vec3 tint=needWave ? mix(uLead,uBody,smoothstep(0.,1.,uv.y*.9+(wave-.5)*.5)) : vec3(0.);   // one colour rule: the leading light at the top
 
   // Edge light: a crisp rim on all four edges with a soft glow behind it, on a faint night backing so it
   // reads over white windows.
   if(uEdge>0.){
+    // Distance to the nearest screen edge. The rim follows a tightly rounded corner; the glow a softer one.
+    float eRim=abs(-.022*log(exp(-dT/.022)+exp(-dS/.022)+exp(-dB/.022)));
+    float e=max(0.,-.06*log(exp(-dT/.06)+exp(-dS/.06)+exp(-dB/.06)));
     float rim=exp(-eRim/.006);
     float glow=(exp(-e/.032)*.46+exp(-e/.10)*.14)*(.72+.45*rays);
     vec3 ec=tint;
@@ -152,21 +157,19 @@ void main(){
   if(uSilk>0.){
     float F=uPace.x, G=uPace.y, a=uAge, E=1.3*F+2.7*G;                  // E: when the lights have become the folds
     float am=(a+uSway)*uPace.z, tm=t*uPace.z;                           // the clocks of what moves by itself
-    float m=smoothstep(1.3*F,E,a);                                      // how far the lights have turned into folds
-    float air=1.-smoothstep(0.,E+.4*G,a);                               // how far above the screen it all still is
-    bool exiting=uClear>0.||uDissipate>0.;
+    float m=silkSettled ? 1. : smoothstep(1.3*F,E,a);                   // how far the lights have turned into folds
+    float air=silkSettled ? 0. : 1.-smoothstep(0.,E+.4*G,a);            // how far above the screen it all still is
     float airOut=exiting ? smoothstep(0.,1.,uClear)*.42 : 0.;
     float airEff=max(air,airOut);
-    float lift=airEff*.28*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7));   // the air still under it: wide, slow billows
-    vec2 s=q*(1.-.10*air-.08*airOut)+vec2(.05*air+.04*airOut,-.035*air-.03*airOut);
+    float lift=airEff>0. ? airEff*.28*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7)) : 0.;   // the air still under it: wide, slow billows
+    vec2 s=airEff>0. ? q*(1.-.10*air-.08*airOut)+vec2(.05*air+.04*airOut,-.035*air-.03*airOut) : q;
     if(exiting){ s*=1.-.06*smoothstep(0.,1.,uClear); }
     float y=s.y+.5;          // in the air it is nearer: a little larger, and not yet in its place
     float n=noise(s*.9+vec2(tm*.020,-tm*.014));                         // two slow, smooth warps: the cloth's lie
     float mm=noise(s*1.6+vec2(-tm*.016,tm*.011)+n*1.4+5.2);
     float k=noise(s*vec2(.7,2.3)+vec2(3.,tm*.012)+mm);
     float phS=(s.x*.75+s.y)*9.5+n*7.+mm*4.5+tm*.10+uBreath*1.1;         // where on a fold of the silk this point is; the breath moves the folds along
-    float phA=(s.x*.35+s.y)*13.+5.75+1.3*sin(s.x*1.9+am*.25)+.55*sin(s.x*4.7-am*.40+1.);   // and on the aurora's curtains: long, slowly swaying bends across the screen
-    float ph=mix(phA,phS,m)+lift*5.;                                    // one set of bands, bending from curtains into folds
+    float ph=silkSettled ? phS : mix((s.x*.35+s.y)*13.+5.75+1.3*sin(s.x*1.9+am*.25)+.55*sin(s.x*4.7-am*.40+1.),phS,m)+lift*5.;
     float w=(ph-1.5708)/6.2832, band=floor(w+.5), x=w-band;             // which band, and where across it: 0 on its crest, growing downwards
     float fold=.5+.5*sin(ph), fold2=.5+.5*sin((s.x*1.2-s.y*.35)*4.2+mm*6.+k*3.-tm*.06-lift*2.);   // and a second, broader set across the first
     // The glints: a small light runs along a fold's crest and leaves a thread of light behind it, which fades.
@@ -229,6 +232,16 @@ void main(){
       cover=aN;
       extra=outLight*calm;
       shade=.25*smoothstep(.3*F,2.2*F,a)*(1.-smoothstep(0.,.55,uClear));
+    } else if(silkSettled){
+      // Fast path for settled silk (the 5-minute steady state): m == 1, air == 0, cover == 1.
+      // Algebraically identical to the general branch below, skipping all curtain ray/noise work.
+      vec3 glow=base*pow(fold,2.6)*(.5+.5*fold2)*(.86+.16*uBreath)*.50;
+      vec3 light=(glow+base*.08*(.86+.16*uBreath)+mix(base,vec3(1.),.65)*spec*.30)*valley;
+      float calm=1.-.34*fall(.16,.42,d);
+      sc=(dark+light)*calm;
+      cover=1.;
+      extra=vec3(0.);
+      shade=0.;
     } else {
       // The curtains. Each has a bright lower edge, and rays standing on it: fine upright streaks, each reaching
       // its own height, the fringe light at the foot, the leading light above, the body light at the tips. A
@@ -267,6 +280,10 @@ void main(){
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
   // deep, it is the curtain that closes the screen, and uDeep turns what is behind it into night sky.
   if(uLid>0.){
+    if(silkSettled&&uDeep>=1.&&uLid>=1.4){
+      C=sc; A=1.;
+    } else {
+    float shallow=fall(uArch*1.2,uArch*3.5,uLid);                      // 1 while the lid is only a blink, 0 once it is a curtain
     vec2 n=abs(uv-.5)*2.;
     float edge=uLid*(1.+shallow*.55*(n.x*n.x-.35))+(wave-.5)*min(.34,uLid*.5);
     float feather=clamp(uLid*.9,.04,.30);
@@ -321,6 +338,7 @@ void main(){
       C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
       C+=extra*ad; A=max(A,max(C.r,max(C.g,C.b)));                      // its light, over the desktop too
     }
+    }
   }
 
   // The lower lid: in a blink, the same light rises a little from the bottom edge to meet the lid, arched
@@ -360,7 +378,14 @@ void main(){
  */
 export const RESOLUTION = 0.7;
 /** The most pixels drawn per frame, so a large screen doesn't overload a weak GPU. */
-const MAX_PIXELS = 2_600_000;
+export const MAX_PIXELS = 2_600_000;
+/**
+ * Break screens draw only soft aurora and silk folds (the text and progress line are native DOM
+ * on top at full display DPR), so a lower backing resolution looks identical while cutting GPU
+ * fragment work and framebuffer memory by ~70%.
+ */
+export const BREAK_RESOLUTION = 0.45;
+export const BREAK_MAX_PIXELS = 800_000;
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type)!;
@@ -378,7 +403,12 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
  * `resolution`: see `RESOLUTION`; a small picture of a screen (the onboarding's preview) needs
  * every pixel, or its rim and hairline blur.
  */
-export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.short, resolution = RESOLUTION): Material | null {
+export function createMaterial(
+  canvas: HTMLCanvasElement,
+  roles: Roles = ROLES.short,
+  resolution = RESOLUTION,
+  maxPixels = MAX_PIXELS,
+): Material | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!gl) return null;
 
@@ -435,7 +465,7 @@ export function createMaterial(canvas: HTMLCanvasElement, roles: Roles = ROLES.s
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2) * resolution;
-    scale = Math.min(scale, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)));
+    scale = Math.min(scale, Math.sqrt(maxPixels / Math.max(1, width * height)));
     const next = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
     // Setting the size allocates a new buffer, even when it is the same size: only when it changed.
     if (canvas.width !== next[0] || canvas.height !== next[1]) [canvas.width, canvas.height] = next;

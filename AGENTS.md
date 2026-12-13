@@ -224,8 +224,10 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   only in the settings window and the log.
 - The light overlays exist only around the reminders they draw: the ticker builds them `LIGHT_AHEAD_MS` before
   a nudge, warning or minimal break is due (`Scheduler::light_due_within`) and lets them go `LIGHT_LINGER` after
-  the last one (`surfaces::keep_light`); they stay while the settings window is open (the tour and the "Blink
-  nudge" button use them). A loaded page held about 80 MB on a Mac, two thirds of Blink's memory, for the
+  the last one (`surfaces::keep_light`, or `BREAK_LIGHT_LINGER` once a full break has taken over and no aside
+  display needs a hairline); they stay while the welcome tour is open (`tour_showing`) so its outro plays
+  without waiting, while opening Settings alone does not hold them (the "Blink nudge" button and tour intro
+  build them on demand). A loaded page held about 80 MB on a Mac, two thirds of Blink's memory, for the
   minutes between reminders. Something that needs them sooner calls `ensure_nudges`, which builds them and
   says whether they may still be loading. Nothing else draws the minimal reminders. Each page reports
   `surface_alive` when it has loaded and when pinged; `engine::watch_overlays` pings them with every reminder

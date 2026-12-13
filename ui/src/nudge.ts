@@ -20,7 +20,7 @@
 import { log } from "./lib/log";
 import "./styles/overlay.css";
 import { ROLES, TIME, applyDesign } from "./effects/design";
-import { miniBreakFrame, miniNudgeFrame, nudgeFrame, warningFrame, type Frame } from "./effects/frames";
+import { miniBreakFrame, miniNudgeFrame, nudgeFrame, restForCadence, warningFrame, type Frame } from "./effects/frames";
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { styleWriter } from "./effects/styleWriter";
@@ -47,12 +47,16 @@ const NUDGE_TOO_LATE_MS = 10_000;
 /** Fewer frames per second than this, and the log says the overlay was probably not on screen. */
 const FEW_FRAMES_PER_SEC = 10;
 /**
- * Once a minimal break has arrived, what moves in it moves slowly: draw it this often. It may run
- * for minutes over a film or a game, and should cost them next to nothing.
+ * Active light animations (nudge, warning light) cap at ~30 fps — a clean divisor of both 60 Hz
+ * and 120 Hz displays that avoids burning 120 fps on soft edge glow.
  */
-const CALM_FRAME_MS = 50;
-/** Between two calm draws the page sleeps this long: see `CALM_REST_MS` in break.ts. */
-const CALM_REST_MS = CALM_FRAME_MS - 8;
+const ACTIVE_FRAME_MS = 32;
+/**
+ * Once a minimal break has arrived, what moves in it moves slowly: draw it at ~12 fps (still
+ * above `FEW_FRAMES_PER_SEC`, and a clean divisor of 60/120 Hz). It may run for minutes over a
+ * film or a game, and should cost them next to nothing.
+ */
+const CALM_FRAME_MS = 83;
 
 const layer = new MaterialLayer(document.querySelector<HTMLCanvasElement>("#light")!);
 const tourOverlay = new TourOverlay();
@@ -232,10 +236,14 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
 }
 
 function draw(now: number, onScreen = true): boolean | number {
-  if (rest && onScreen) rest.frames += 1;
   // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
   const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
-  if (calm && onScreen && now - drawnAt < CALM_FRAME_MS) return true;
+  const intervalMs = calm ? CALM_FRAME_MS : ACTIVE_FRAME_MS;
+  if (onScreen && drawnAt > 0) {
+    const wait = restForCadence(intervalMs, now - drawnAt);
+    if (wait !== null) return wait;
+  }
+  if (rest && onScreen) rest.frames += 1;
   drawnAt = now;
   const state = frameAt(now, onScreen);
   const frame = state?.frame ?? { u: OFF, fade: 1, still: false };
@@ -247,7 +255,7 @@ function draw(now: number, onScreen = true): boolean | number {
   bodyStyle("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
   bodyStyle("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
   if (state === null) return false;
-  return calm && onScreen ? CALM_REST_MS : true;
+  return onScreen ? Math.max(1, intervalMs - 5) : true;
 }
 
 /** Sets the colours of the canvas and the text layer for what is playing, and clears the canvas. */
@@ -338,6 +346,7 @@ async function play() {
     while (nudge || warning || rest || tour) {
       if (nudge || warning || rest) {
         cancelTour();
+        drawnAt = 0;
         document.body.classList.toggle("no-webgl", !prepare());
         draw(Date.now(), false);
         await api.showSurface(false);
@@ -350,6 +359,7 @@ async function play() {
           resetReminderVisuals();
         } finally {
           await api.hideSurface();
+          layer.sleep();
         }
       } else if (tour) {
         if (!info.primary || prefersReducedMotion()) {
@@ -472,8 +482,12 @@ async function init() {
   // Loaded and listening: a nudge that waited for this window plays now.
   await api.surfaceAlive();
   // The window is built a little before the reminder it is for (`surfaces::keep_light`): get the
-  // shader ready now, so that reminder's first frames don't wait for it to compile.
-  if (!running) prepare();
+  // shader ready now, so that reminder's first frames don't wait for it to compile, then shrink
+  // the backing buffer until it actually shows.
+  if (!running) {
+    prepare();
+    layer.sleep();
+  }
 }
 
 void init();

@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
-import { BREAK_OUT_MS, LONG_OUT_MS, SHORT_OUT_MS, breakFrame, breakOpenMs, breakOutMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkLead, warningFrame, type WarningTimes } from "./frames";
+import {
+  BREAK_OUT_MS,
+  LONG_OUT_MS,
+  SHORT_OUT_MS,
+  breakFrame,
+  breakFrameIntervalMs,
+  breakOpenMs,
+  breakOutMs,
+  miniBreakFrame,
+  nightCover,
+  miniNudgeFrame,
+  nudgeFrame,
+  pillFrame,
+  restForCadence,
+  silkGlintActive,
+  silkLead,
+  warningFrame,
+  type WarningTimes,
+} from "./frames";
 import { OFF } from "./material";
 
 const N = TIME.nudge;
@@ -480,5 +498,43 @@ describe("miniBreakFrame", () => {
     }
     expect(miniBreakFrame(running(0), "short", true).fade).toBe(0);
     expect(miniBreakFrame(leaving(R.fadeOut), "short", true)).toMatchObject({ fade: 0, done: true });
+  });
+});
+
+describe("break cadence", () => {
+  it("caps active transitions at ~30 fps and slows down once settled", () => {
+    expect(breakFrameIntervalMs("short", 0, false, false)).toBe(32);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm, false, false)).toBe(32);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, false, false)).toBe(66);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, true, false)).toBe(32);
+
+    expect(breakFrameIntervalMs("long", 0, false, false)).toBe(32);
+    expect(breakFrameIntervalMs("long", TIME.longIn.settled, false, false)).toBe(32);
+    // Settled long break runs at 10 fps between glints, stepping up to 20 fps during a glint.
+    expect(breakFrameIntervalMs("long", 30_000, false, false)).toBe(100);
+    expect(breakFrameIntervalMs("long", 68_000, false, false)).toBe(50);
+    expect(breakFrameIntervalMs("long", 30_000, true, false)).toBe(32);
+  });
+
+  it("drops to 4 fps during a reduced-motion break once faded in", () => {
+    expect(breakFrameIntervalMs("long", 100, false, true)).toBe(32);
+    expect(breakFrameIntervalMs("long", 10_000, false, true)).toBe(250);
+    expect(breakFrameIntervalMs("long", 10_000, true, true)).toBe(32);
+  });
+
+  it("detects the periodic crest-glint windows in settled silk", () => {
+    const firstGlint = 1.3 * SILK.fade + 1.7 * SILK.turn;
+    expect(silkGlintActive(0)).toBe(false);
+    expect(silkGlintActive(firstGlint + 1)).toBe(true);
+    expect(silkGlintActive(firstGlint + 25)).toBe(false);
+    expect(silkGlintActive(firstGlint + SILK.glintEvery + 2)).toBe(true);
+    expect(silkGlintActive(firstGlint + SILK.glintEvery + 15)).toBe(false);
+  });
+
+  it("sleeps the remaining time when woken early and draws when close enough", () => {
+    expect(restForCadence(100, 20)).toBe(76);
+    expect(restForCadence(100, 94)).toBe(2);
+    expect(restForCadence(100, 95)).toBeNull();
+    expect(restForCadence(100, 110)).toBeNull();
   });
 });

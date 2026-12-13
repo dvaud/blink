@@ -415,8 +415,13 @@ pub fn light_used(app: &AppHandle) {
 pub const LIGHT_AHEAD_MS: u64 = 15_000;
 
 /// How long the nudge overlays stay once nothing wants them: what they were playing has ended by
-/// then (a nudge, the warning's light fading under a closing lid, a minimal break's way out).
+/// then (a nudge, a minimal break's way out, or a tour effect).
 const LIGHT_LINGER: Duration = Duration::from_secs(15);
+
+/// How long the nudge overlays stay once a full break has taken over the screen (and no aside
+/// display needs a minimal line): the warning light handover finishes within ~1.05 s, so letting
+/// them go after 2 s avoids holding both full-screen WebGL2 overlays in memory during the break.
+const BREAK_LIGHT_LINGER: Duration = Duration::from_secs(2);
 
 /// How long the ticker waits before it builds the nudge overlays again when they could not be.
 const LIGHT_RETRY: Duration = Duration::from_secs(10);
@@ -427,13 +432,14 @@ const LIGHT_RETRY: Duration = Duration::from_secs(10);
 /// `light_due_within(LIGHT_AHEAD_MS)`. `full_break`: a break that closes the screen is on, which
 /// the overlays draw only as its line beside a fullscreen app on another display.
 ///
-/// While the settings window is open they stay: its tour plays its lids on them, and its "Blink
-/// nudge" button should play at once. A reminder that comes sooner than foreseen (a call ends
-/// with a nudge overdue) builds them itself and plays once they have loaded (`watch_overlays`).
+/// While the welcome tour is open they stay so its outro plays without waiting; opening Settings
+/// alone does not hold them (the "Blink nudge" button and tour intro build them on demand via
+/// `ensure_nudges`). A reminder that comes sooner than foreseen (a call ends with a nudge
+/// overdue) builds them itself and plays once they have loaded (`watch_overlays`).
 pub fn keep_light(app: &AppHandle, due: bool, full_break: bool) {
     let surfaces = app.state::<Surfaces>();
     let wanted = due
-        || app.get_webview_window(SETTINGS).is_some()
+        || tour_showing(app)
         || (full_break && surfaces.plan().aside_form() == Some(Form::Minimal));
     let built = !windows_with(app, NUDGE).is_empty();
     if wanted {
@@ -451,8 +457,13 @@ pub fn keep_light(app: &AppHandle, due: bool, full_break: bool) {
     if !built {
         return;
     }
+    let linger = if full_break {
+        BREAK_LIGHT_LINGER
+    } else {
+        LIGHT_LINGER
+    };
     let mut last = surfaces.light();
-    if last.is_some_and(|at| at.elapsed() < LIGHT_LINGER) {
+    if last.is_some_and(|at| at.elapsed() < linger) {
         return;
     }
     // A check of the overlays is under way (`engine::watch_overlays`): they stay until it is done.
