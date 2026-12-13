@@ -222,8 +222,12 @@ const TIME = {
   // the long break arrives by itself (SILK): until `text` begins the screen is still the user's, and keys and
   // clicks reach their work; then the count comes in and the break has the screen. `settled`: the cloth is at rest
   longIn: { text: [2300 * SILK.fade, 3100 * SILK.fade], settled: 1000 * (1.3 * SILK.fade + 3.1 * SILK.turn) },
-  // the end of a break: the sky brightens, then the lid lifts
+  // the end of a minimal break: the hairline brightens, then fades out
   breakOut: { brighten: 350, lift: 750, textOut: 330, dimFrom: 660 },
+  // the eye break's outro ("organic shimmer"): the night releases from the bottom up while the aurora shimmers out upward
+  shortOut: { night: [40, 1050], lights: [80, 1550], textOut: 360 },
+  // the long break's outro ("aurora exhale"): the dark silk exhales from the centre outward while each fold blooms into aurora rays
+  longOut: { night: [40, 1250], lights: [100, 1950], textOut: 380 },
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
   // the minimal reminders arrive and leave more slowly than the full ones: they must never catch the eye
@@ -248,7 +252,7 @@ const DEMO = { loop: 20, nudgeAt: [1.0, 6.3, 11.6, 16.9], warningAt: 0.8, warnin
 const FRAG = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
-uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uSilk, uAge, uPre, uSway, uBreath, uLift, uHair, uSquint, uSpent, uArch, uColumn;
+uniform float uT, uEdge, uLid, uLower, uDeep, uLeak, uSilk, uAge, uPre, uSway, uBreath, uLift, uClear, uDissipate, uHair, uSquint, uSpent, uArch, uColumn;
 uniform vec2 uMini;
 uniform vec4 uPace;
 uniform vec3 uLead, uBody, uFringe, uNight;
@@ -325,8 +329,13 @@ void main(){
     float am=(a+uSway)*uPace.z, tm=t*uPace.z;                           // the clocks of what moves by itself
     float m=smoothstep(1.3*F,E,a);                                      // how far the lights have turned into folds
     float air=1.-smoothstep(0.,E+.4*G,a);                               // how far above the screen it all still is
-    float lift=air*.30*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7));   // the air still under it: wide, slow billows
-    vec2 s=q*(1.-.10*air)+vec2(.05,-.035)*air; float y=s.y+.5;          // in the air it is nearer: a little larger, and not yet in its place
+    bool exiting=uClear>0.||uDissipate>0.;
+    float airOut=exiting ? smoothstep(0.,1.,uClear)*.42 : 0.;
+    float airEff=max(air,airOut);
+    float lift=airEff*.28*(.6*sin(q.x*2.1+q.y*1.3-am*.9)+.4*sin(q.x*1.2-q.y*2.4+am*.7+1.7));   // the air still under it: wide, slow billows
+    vec2 s=q*(1.-.10*air-.08*airOut)+vec2(.05*air+.04*airOut,-.035*air-.03*airOut);
+    if(exiting){ s*=1.-.06*smoothstep(0.,1.,uClear); }
+    float y=s.y+.5;          // in the air it is nearer: a little larger, and not yet in its place
     float n=noise(s*.9+vec2(tm*.020,-tm*.014));                         // two slow, smooth warps: the cloth's lie
     float mm=noise(s*1.6+vec2(-tm*.016,tm*.011)+n*1.4+5.2);
     float k=noise(s*vec2(.7,2.3)+vec2(3.,tm*.012)+mm);
@@ -347,39 +356,84 @@ void main(){
     vec3 base=mix(uLead,uBody,smoothstep(.2,.8,mm*.55+y*.5+.02));       // the silk's colour
     base=mix(base,uFringe,smoothstep(.55,.9,k)*.6);
     float valley=1.-.40*pow(1.-fold,3.)*m;                              // the shade in a fold's valley
-    // The curtains. Each has a bright lower edge, and rays standing on it: fine upright streaks, each reaching
-    // its own height, the fringe light at the foot, the leading light above, the body light at the tips. A
-    // curtain is taller than the gap to the next, so the one below shows through this one's foot: two are
-    // drawn here, this band's and the one below's. Turning into silk, the rays shorten into the band, the
-    // streaks smooth out, and what is left is the fold's sheen.
-    vec3 glow=vec3(0.); float claim=0.;
-    for(int j=0;j<2;j++){
-      if(j==1&&m>=1.) break;                                             // at rest a fold is only its own
-      float bj=band+float(j), xj=x-float(j)-.10*(1.-m), up=max(-xj,0.);  // across this curtain: 0 on its lower edge, up above it
-      float r1=noise(vec2(s.x*6.+bj*17.,am*.10+bj));                     // how high the curtain reaches here
-      float r2=noise(vec2(s.x*27.+bj*31.+r1*3.,am*.16+bj));              // its fine streaks
-      float H=mix(.20+.52*r1,.197,m);
-      float pj=xj>0.?exp(-pow(xj/mix(.014,.197,m),mix(1.,2.,m))):exp(-pow(up/H,mix(1.25,2.,m)));
-      pj*=1.-smoothstep(1.,1.45,up);
-      float core=exp(-abs(xj)/.022)*(1.-m);                              // the edge itself, the brightest thing in it
-      float streak=mix(1.,.48+.95*r2,smoothstep(.02,.30,up));            // the foot is one line of light; the streaks show above it
-      float herej=mix((uPre+(1.-uPre)*smoothstep(0.,1.3*F,a-hash(vec2(bj,3.))*.9*F))*(.55+.45*noise(vec2(s.x*1.4+bj*7.,am*.22))),1.,m);   // each glows up in its own time, unevenly along its length, from what the warning already showed of it
-      vec3 ca=mix(uFringe,uLead,smoothstep(.03,.24,up)); ca=mix(ca,uBody,smoothstep(.26,.66,up));
-      ca=mix(ca,vec3(1.),.30*core);
-      float sh=j==0?mix(pj,pow(fold,2.6),smoothstep(.7,1.,m)):pj;        // this band's light ends as the fold's sheen
-      float tex=mix((.72+.42*rays)*streak*1.35*(1.+.5*core),(.86+.16*uBreath)*.50,m);
-      glow+=mix(ca,base,m)*sh*mix(.9,.5+.5*fold2,m)*tex*herej;
-      claim+=pj*herej;
-    }
-    vec3 light=(glow+base*.08*(.86+.16*uBreath)*m+mix(base,vec3(1.),.65)*spec*.30)*valley*(1.+.6*lift);
     vec3 dark=uNight*mix(.45,1.15,clamp(y,0.,1.))*.55*valley;
-    float body=smoothstep(.9*F,3.6*F,a);
-    cover=clamp(max(body+(fold-.6)*.6*sin(3.14159*body),.34*min(claim*1.4,1.)*(1.-m)),0.,1.);   // a faint night behind the light, then the cloth, thin between its folds
     float d=length(vec2(q.x,uv.y-uColumn))/min(1.,asp/1.6);             // from the middle of the text column
-    float calm=1.-.34*fall(.16,.42,d)*seg(a,2.2*F,3.5*F);               // a little darker there, so the count stays readable
-    sc=(dark+light)*calm;
-    extra=light*calm*(1.-cover);                                        // the light is whole from the start, wherever the cloth has not come yet
-    shade=.25*smoothstep(.3*F,2.2*F,a);                                 // the desktop dims under it as it comes
+    if(exiting){
+      float rad=length(vec2(q.x*.78,q.y*1.05));
+      float warpField=rad*.68+fold*.20+mm*.12;
+      float arriveBody=smoothstep(.9*F,3.6*F,a);
+      float arriveLight=max(uPre,smoothstep(0.,1.3*F,a));
+      float aBody=(1.-smoothstep(warpField*.52-.12,warpField*.52+.36,uClear))*arriveBody;
+      float lightGo=clamp((uDissipate-warpField*.42)/.58,0.,1.);
+      float lEnv=sin(3.14159*lightGo);
+      float lHere=1.-smoothstep(.46,1.,lightGo);
+      float bloom=smoothstep(.04,.52,lightGo);
+      float rise=.08*uDissipate;
+      vec3 aurGlow=vec3(0.);
+      for(int j=0;j<2;j++){
+        if(j==1&&bloom<=.001) break;
+        float bj=band+float(j), xj=x-float(j)+rise*bloom, up=max(-xj,0.);
+        float r1=noise(vec2(s.x*6.+bj*17.,am*.10+bj));
+        float r2=noise(vec2(s.x*26.+bj*31.+r1*3.,am*.16+bj-t*.35));
+        float H=mix(.197,.24+.50*r1,bloom);
+        float lowerW=mix(.197,.085,bloom);
+        float pj=xj>0.?exp(-pow(xj/lowerW,mix(2.,1.35,bloom))):exp(-pow(up/H,mix(2.,1.3,bloom)));
+        pj*=1.-smoothstep(1.,1.45,up);
+        float streak=mix(1.,.46+.95*r2,smoothstep(.02,.28,up)*bloom);
+        float shWave=.5+.5*sin(up*16.+t*6.4+r1*4.5+bj*2.3);
+        float shimmer=mix(1.,.62+1.15*pow(shWave,1.7),lEnv*bloom);
+        vec3 ca=mix(uFringe,uLead,smoothstep(.02,.26,up));
+        ca=mix(ca,uBody,smoothstep(.28,.68,up));
+        float core=exp(-abs(xj)/.055)*bloom*.16;
+        ca=mix(ca,vec3(1.),core*.55);
+        float sh=j==0?mix(pow(fold,2.6),pj,smoothstep(0.,.65,bloom)):pj*smoothstep(.12,.65,bloom);
+        vec3 col=mix(base,ca,bloom*.78);
+        float tex=mix((.86+.16*uBreath)*.50,(.68+.38*rays)*streak*.80*(1.+core),bloom);
+        float crossMod=mix(.5+.5*fold2,.72+.28*fold2,bloom);
+        aurGlow+=col*sh*crossMod*tex*shimmer;
+      }
+      float ring=exp(-pow((uClear*1.12-warpField*.62)/.20,2.))*sin(3.14159*uClear);
+      vec3 outLight=(aurGlow*(1.+.38*ring)*lHere+base*.08*(.86+.16*uBreath)*aBody+mix(base,vec3(1.),.65)*spec*.30*aBody)*mix(valley,1.,smoothstep(0.,.65,uClear))*arriveLight;
+      float lum=max(outLight.r,max(outLight.g,outLight.b));
+      float aN=max(aBody,clamp(lum*.98,0.,.40)*(1.-.42*uDissipate));
+      float calm=1.-.34*fall(.16,.42,d)*seg(a,2.2*F,3.5*F)*(1.-smoothstep(0.,.35,uClear));
+      sc=dark*calm;
+      cover=aN;
+      extra=outLight*calm;
+      shade=.25*smoothstep(.3*F,2.2*F,a)*(1.-smoothstep(0.,.55,uClear));
+    } else {
+      // The curtains. Each has a bright lower edge, and rays standing on it: fine upright streaks, each reaching
+      // its own height, the fringe light at the foot, the leading light above, the body light at the tips. A
+      // curtain is taller than the gap to the next, so the one below shows through this one's foot: two are
+      // drawn here, this band's and the one below's. Turning into silk, the rays shorten into the band, the
+      // streaks smooth out, and what is left is the fold's sheen.
+      vec3 glow=vec3(0.); float claim=0.;
+      for(int j=0;j<2;j++){
+        if(j==1&&m>=1.) break;                                             // at rest a fold is only its own
+        float bj=band+float(j), xj=x-float(j)-.10*(1.-m), up=max(-xj,0.);  // across this curtain: 0 on its lower edge, up above it
+        float r1=noise(vec2(s.x*6.+bj*17.,am*.10+bj));                     // how high the curtain reaches here
+        float r2=noise(vec2(s.x*27.+bj*31.+r1*3.,am*.16+bj));              // its fine streaks
+        float H=mix(.20+.52*r1,.197,m);
+        float pj=xj>0.?exp(-pow(xj/mix(.014,.197,m),mix(1.,2.,m))):exp(-pow(up/H,mix(1.25,2.,m)));
+        pj*=1.-smoothstep(1.,1.45,up);
+        float core=exp(-abs(xj)/.022)*(1.-m);                              // the edge itself, the brightest thing in it
+        float streak=mix(1.,.48+.95*r2,smoothstep(.02,.30,up));            // the foot is one line of light; the streaks show above it
+        float herej=mix((uPre+(1.-uPre)*smoothstep(0.,1.3*F,a-hash(vec2(bj,3.))*.9*F))*(.55+.45*noise(vec2(s.x*1.4+bj*7.,am*.22))),1.,m);   // each glows up in its own time, unevenly along its length, from what the warning already showed of it
+        vec3 ca=mix(uFringe,uLead,smoothstep(.03,.24,up)); ca=mix(ca,uBody,smoothstep(.26,.66,up));
+        ca=mix(ca,vec3(1.),.30*core);
+        float sh=j==0?mix(pj,pow(fold,2.6),smoothstep(.7,1.,m)):pj;        // this band's light ends as the fold's sheen
+        float tex=mix((.72+.42*rays)*streak*1.35*(1.+.5*core),(.86+.16*uBreath)*.50,m);
+        glow+=mix(ca,base,m)*sh*mix(.9,.5+.5*fold2,m)*tex*herej;
+        claim+=pj*herej;
+      }
+      vec3 light=(glow+base*.08*(.86+.16*uBreath)*m+mix(base,vec3(1.),.65)*spec*.30)*valley*(1.+.6*lift);
+      float body=smoothstep(.9*F,3.6*F,a);
+      cover=clamp(max(body+(fold-.6)*.6*sin(3.14159*body),.34*min(claim*1.4,1.)*(1.-m)),0.,1.);   // a faint night behind the light, then the cloth, thin between its folds
+      float calm=1.-.34*fall(.16,.42,d)*seg(a,2.2*F,3.5*F);               // a little darker there, so the count stays readable
+      sc=(dark+light)*calm;
+      extra=light*calm*(1.-cover);                                        // the light is whole from the start, wherever the cloth has not come yet
+      shade=.25*smoothstep(.3*F,2.2*F,a);                                 // the desktop dims under it as it comes
+    }
   }
 
   // The lid: light coming down from the top edge. Shallow, it is arched like an eyelid and translucent;
@@ -397,12 +451,47 @@ void main(){
     float ba=inside*.30*quiet;
     vec3 Ct=col*a+night*ba*(1.-a); float At=a+ba*(1.-a);                  // translucent: a blink
     float ad=max(inside,fr*.6);                                       // deep: a break
-    vec3 dc=(uSilk>0. ? sc : night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60)+uFringe*fr*.45;
-    vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
-    Cl*=cover; Al*=cover;                                             // the cloth takes the screen bit by bit
-    C*=1.-shade; A=shade+A*(1.-shade);                                // and what is under it dims
-    C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
-    C+=extra*ad; A=max(A,max(C.r,max(C.g,C.b)));                      // its light, over the desktop too
+    if(uSilk<=0.&&(uClear>0.||uDissipate>0.)){
+      // The eye break's outro ("organic shimmer"): open night releases from the bottom up while the aurora's
+      // warped rays shimmer upward and dissolve into finer filaments, catching violet and pink on the crests.
+      float rise=.10*uDissipate;
+      vec2 lp=vec2(p.x,uv.y+rise);
+      float warp=fbm(vec2(lp.x*1.2,t*.06));
+      float rz=smoothstep(.22,.82,fbm(vec2(lp.x*8.+warp*3.,lp.y*.7-t*.10)));
+      float rb=pow(.5+.5*sin((lp.y+(fbm(vec2(lp.x*.8+t*.04,3.1))-.5)*.55)*8.-t*.33),3.);
+      float fine=smoothstep(.28,.80,fbm(vec2(lp.x*16.+warp*4.8,lp.y*1.05-t*.16)));
+      float lateral=fbm(vec2(lp.x*2.8+warp*1.1,4.3));
+      float field=rz*.52+lateral*.33+fine*.15;
+      float order=clamp(field*.78+(1.-uv.y)*.22,0.,1.);
+      float go=clamp((uDissipate-order*.48)/.52,0.,1.);
+      float env=sin(3.14159*go);
+      float w1=.5+.5*sin(uv.y*10.+t*5.4+warp*4.5+lateral*6.);
+      float w2=.5+.5*sin(uv.y*16.+t*8.4-warp*3.2+fine*3.5);
+      float shimmer=pow(w1*.58+w2*.42,1.8);
+      float reach=fall(.02,mix(.72,.48,uDissipate),lp.y);
+      float tex=mix(rz*.55+rb*.45,(rz*.48+fine*.52)*(.82+.42*rb),smoothstep(0.,.6,go));
+      float here=1.-smoothstep(.48,1.,go);
+      float shine=mix(1.,.50+1.95*shimmer,env);
+      vec3 lc=mix(tint,uFringe,rb*.22)+uLead*rz*.16;
+      vec3 shift=mix(uBody,uFringe,smoothstep(.25,.80,shimmer)*.58+uv.y*.25)*1.18;
+      lc=mix(lc,shift,env*.52);
+      vec3 crest=uFringe*pow(shimmer,2.6)*env*.32;
+      vec3 L=(lc*shine+crest)*reach*tex*.60*here*ad;
+      float lf=clamp(uClear*1.32-(1.-uv.y)*.32,0.,1.);
+      float aOpen=1.-lf*lf*(3.-2.*lf);
+      float lum=max(L.r,max(L.g,L.b));
+      float aLight=clamp(lum*1.15,0.,.52)*(1.-.28*uDissipate);
+      float aN=max(aOpen,aLight)*ad;
+      C=night*aN+C*(1.-aN); A=aN+A*(1.-aN);
+      C+=L; A=max(A,max(C.r,max(C.g,C.b)));
+    } else {
+      vec3 dc=(uSilk>0. ? sc : night+col*fall(.02,.72,uv.y)*(rays*.55+rib*.45)*.60)+uFringe*fr*.45;
+      vec3 Cl=mix(Ct,dc*ad,uDeep); float Al=mix(At,ad,uDeep);
+      Cl*=cover; Al*=cover;                                             // the cloth takes the screen bit by bit
+      C*=1.-shade; A=shade+A*(1.-shade);                                // and what is under it dims
+      C=Cl+C*(1.-Al); A=Al+A*(1.-Al);
+      C+=extra*ad; A=max(A,max(C.r,max(C.g,C.b)));                      // its light, over the desktop too
+    }
   }
 
   // The lower lid: in a blink, the same light rises a little from the bottom edge to meet the lid, arched
@@ -444,10 +533,12 @@ const eio = (t) => { const x = clamp(t); return x < .5 ? 4 * x ** 3 : 1 - (-2 * 
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
-const OFF = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, age: 0, pre: 0, sway: 0, breath: 0, lift: 0, hair: 0, squint: 0, spent: 0 };
+const OFF = { edge: 0, lid: 0, lower: 0, deep: 0, leak: 0, silk: 0, age: 0, pre: 0, sway: 0, breath: 0, lift: 0, clear: 0, dissipate: 0, hair: 0, squint: 0, spent: 0 };
 const span = (ms, [from, to]) => seg(ms, from, to);
 const BREAK_AT = DEMO.warningAt + DEMO.warning, BREAK_END = BREAK_AT + DEMO.break;
 const OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
+const SHORT_OUT_MS = Math.max(TIME.shortOut.night[1], TIME.shortOut.lights[1]);
+const LONG_OUT_MS = Math.max(TIME.longOut.night[1], TIME.longOut.lights[1]);
 
 /** The blink nudge, `ms` after it starts. */
 function nudgeFrame(ms, reduced) {
@@ -485,10 +576,19 @@ function breakFrame(t, kind, reduced) {
     const aurora = pre > 0 ? { lid: LID.closed, deep: 1, silk: 1, pre, sway: (ms - length) / 1000 } : null;
     return { ...text, u: { ...OFF, leak: (.22 + .78 * w) * pillIn, edge: .9 * eio(swell), ...aurora } };
   }
-  if (t >= BREAK_AT && t < BREAK_END + (reduced ? R.fadeOut : OUT_MS) / 1000) {
+  const endOut = reduced ? R.fadeOut : (kind === "short" ? SHORT_OUT_MS : LONG_OUT_MS);
+  if (t >= BREAK_AT && t < BREAK_END + endOut / 1000) {
     const ms = (t - BREAK_AT) * 1000, out = Math.max(0, (t - BREAK_END) * 1000);   // ms into the break, and into its end
     const long = kind === "long";
     const { breath } = breathAt(ms);
+    if (!reduced && out > 0) {
+      const S = long ? TIME.longOut : TIME.shortOut, tOut = eo(seg(out, 0, S.textOut));
+      return { phase: "ending", pill: 0, pillIn: 1, remaining: 0, secs: 1,
+        brk: span(ms, long ? TIME.longIn.text : I.text) * (1 - tOut), drift: tOut, left: 0, count: 0, breath,
+        u: { ...OFF, lid: LID.closed * (long ? 1 : eio(seg(ms, 0, I.lid))), deep: long ? 1 : span(ms, I.sky),
+          silk: long ? 1 : 0, age: long ? ms / 1000 : 0, pre: long ? silkLead(DEMO.warning * 1000, DEMO.warning * 1000) : 0,
+          breath: long ? breath : 0, clear: eios(span(out, S.night)), dissipate: eios(span(out, S.lights)) } };
+    }
     const text = { phase: out > 0 ? "ending" : "break", pill: 1 - seg(ms, 0, W.pillOut), pillIn: 1, remaining: 0, secs: 1,   // the pill keeps its last count as it fades
       brk: span(ms, long ? TIME.longIn.text : I.text) * (1 - seg(out, 0, O.textOut)), left: 1 - clamp(ms / (DEMO.break * 1000)), count: Math.max(0, Math.ceil(BREAK_END - t)) };
     if (reduced) return { ...text, pill: 0, brk: span(ms, R.textIn) * (1 - seg(out, 0, R.fadeOut)), breath: .5, still: true,
@@ -671,6 +771,7 @@ function draw() {
       st.hl.style.strokeDashoffset = String(100 - 100 * (f.remaining ?? 1));
       if (f.secs !== undefined) st.secs.textContent = f.secs;
       st.brk.style.opacity = f.brk ?? 0;
+      st.brk.style.transform = f.drift ? `translateY(${(-f.drift * 1.4).toFixed(2)}cqw)` : "";
       if (f.count !== undefined && f.brk !== undefined) {
         const count = clock(f.count);
         if (st.num.dataset.count !== count) {    // numeral by numeral, each in its cell

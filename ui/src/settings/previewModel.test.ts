@@ -20,9 +20,13 @@ const LENGTH: Record<PreviewKind, number> = { nudge: 0, short: 20_000, long: 300
 
 /**
  * How much of the screen a lid has taken. The long break's cloth has its lid closed from the first
- * frame and comes up by itself with its age: about three seconds until it is plainly there.
+ * frame and comes up by itself with its age: about three seconds until it is plainly there. The
+ * eye break's shimmer outro keeps its lid closed while the night clears and the aurora dissipates.
  */
-const lidOf = (u: MaterialInputs) => (u.silk > 0 ? u.lid * Math.min(1, u.age / 3) : u.lid);
+const lidOf = (u: MaterialInputs) => {
+  const active = 1 - Math.min(u.clear, u.dissipate);
+  return (u.silk > 0 ? u.lid * Math.min(1, u.age / 3) : u.lid) * active;
+};
 
 /** How much light a moment puts on the screen: 0 when the desktop is alone. */
 const light = (kind: PreviewKind, style: PreviewStyle, ms: number, reduced = false) => {
@@ -117,7 +121,7 @@ describe("one pass of a reminder in the onboarding's preview", () => {
     for (const kind of ["short", "long"] as const) {
       for (const reduced of [false, true]) {
         const column = previewAt(kind, "full", 6000, LENGTH[kind], reduced).column;
-        expect(Object.keys(column!).sort(), `${kind} ${reduced}`).toEqual(["count", "left", "opacity"]);
+        expect(Object.keys(column!).sort(), `${kind} ${reduced}`).toEqual(["count", "drift", "left", "opacity"]);
       }
     }
   });

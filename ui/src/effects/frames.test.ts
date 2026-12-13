@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
-import { BREAK_OUT_MS, breakFrame, breakOpenMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkAtRest, silkLead, warningFrame, type WarningTimes } from "./frames";
+import { BREAK_OUT_MS, LONG_OUT_MS, SHORT_OUT_MS, breakFrame, breakOpenMs, breakOutMs, miniBreakFrame, nightCover, miniNudgeFrame, nudgeFrame, pillFrame, silkLead, warningFrame, type WarningTimes } from "./frames";
 import { OFF } from "./material";
 
 const N = TIME.nudge;
@@ -262,20 +262,6 @@ describe("breakFrame", () => {
     expect(breakOpenMs("short", false)).toBe(0);
   });
 
-  it("the cloth is at rest once it has settled, but for the glints that come back", () => {
-    const L = TIME.longIn;
-    const pass = SILK.glintLasts * 1000;
-    const every = SILK.glintEvery * 1000;
-    expect(silkAtRest(L.settled - 1)).toBe(false);
-    expect(silkAtRest(L.settled)).toBe(false); // the first glints are still running
-    expect(silkAtRest(L.glints + pass - 1)).toBe(false);
-    expect(silkAtRest(L.glints + pass)).toBe(true);
-    expect(silkAtRest(L.glints + every - 1)).toBe(true);
-    expect(silkAtRest(L.glints + every)).toBe(false); // they are back
-    expect(silkAtRest(L.glints + every + pass)).toBe(true);
-    expect(pass).toBeLessThan(every);
-  });
-
   it("without the light, the night comes as the lid closes, and with the long break's cloth", () => {
     expect(nightCover(breakFrame(running(I.lid / 2), "short", false).u)).toBeCloseTo(LID.closed / 2);
     expect(nightCover(breakFrame(running(I.lid), "short", false).u)).toBe(1);
@@ -284,8 +270,9 @@ describe("breakFrame", () => {
     expect(cloth(TIME.longIn.text[0])).toBeGreaterThan(0.3);
     expect(cloth(TIME.longIn.text[0])).toBeLessThan(0.8);
     expect(cloth(TIME.longIn.settled)).toBe(1);
-    // It leaves with the lid.
-    expect(nightCover(breakFrame({ ms: 60_000, lengthMs: 60_000, leavingMs: BREAK_OUT_MS }, "long", false).u)).toBe(0);
+    // Both full breaks leave with `clear` (the dark surface releases ahead of the aurora).
+    expect(nightCover(breakFrame({ ms: 60_000, lengthMs: 60_000, leavingMs: TIME.longOut.night[1] }, "long", false).u)).toBe(0);
+    expect(nightCover(breakFrame({ ms: 20_000, lengthMs: 20_000, leavingMs: TIME.shortOut.night[1] }, "short", false).u)).toBe(0);
   });
 
   it("the breath swells for 4 s and settles for 6 s", () => {
@@ -297,13 +284,40 @@ describe("breakFrame", () => {
     expect(breath(10_000)).toBeCloseTo(0);
   });
 
-  it("at the end the sky brightens for a beat, then the lid lifts", () => {
-    const O = TIME.breakOut;
-    const leaving = (out: number) => breakFrame({ ms: 20_000 + out, lengthMs: 20_000, leavingMs: out }, "long", false);
-    expect(leaving(O.brighten).u).toMatchObject({ lid: LID.closed, lift: 1, silk: 1 });
-    expect(leaving(O.textOut).text).toBe(0);
-    expect(leaving(BREAK_OUT_MS - 1).done).toBe(false);
-    expect(leaving(BREAK_OUT_MS)).toMatchObject({ u: { lid: 0, lift: 0 }, done: true });
+  it("at the end of a long break the silk exhales while its aurora shimmers out", () => {
+    const L = TIME.longOut;
+    const leaving = (out: number) => breakFrame({ ms: 60_000 + out, lengthMs: 60_000, leavingMs: out }, "long", false);
+    // At leavingMs 0 it matches the settled cloth seamlessly.
+    expect(leaving(0)).toMatchObject({ u: { lid: LID.closed, deep: 1, silk: 1, clear: 0, dissipate: 0, lift: 0 }, text: 1, textDrift: 0, done: false });
+    // The text eases out and drifts up; the cloth clears ahead of the aurora.
+    expect(leaving(L.textOut)).toMatchObject({ text: 0, textDrift: 1 });
+    const mid = leaving(700);
+    expect(mid.u.clear).toBeGreaterThan(mid.u.dissipate);
+    expect(mid.u.dissipate).toBeGreaterThan(0);
+    expect(leaving(L.night[1]).u.clear).toBe(1);
+    expect(leaving(L.night[1]).u.dissipate).toBeLessThan(1);
+    expect(leaving(LONG_OUT_MS - 1).done).toBe(false);
+    // Once finished, hands back OFF so the canvas clears cleanly.
+    expect(leaving(LONG_OUT_MS)).toMatchObject({ u: OFF, text: 0, done: true });
+    expect(breakOutMs("long")).toBe(LONG_OUT_MS);
+  });
+
+  it("at the end of an eye break the night clears while the aurora shimmers out upward", () => {
+    const S = TIME.shortOut;
+    const leaving = (out: number) => breakFrame({ ms: 20_000 + out, lengthMs: 20_000, leavingMs: out }, "short", false);
+    // At leavingMs 0 it matches the closed break seamlessly.
+    expect(leaving(0)).toMatchObject({ u: { lid: LID.closed, deep: 1, clear: 0, dissipate: 0, lift: 0 }, text: 1, textDrift: 0, done: false });
+    // The text eases out and drifts up; the night clears ahead of the aurora.
+    expect(leaving(S.textOut)).toMatchObject({ text: 0, textDrift: 1 });
+    const mid = leaving(600);
+    expect(mid.u.clear).toBeGreaterThan(mid.u.dissipate);
+    expect(mid.u.dissipate).toBeGreaterThan(0);
+    expect(leaving(S.night[1]).u.clear).toBe(1);
+    expect(leaving(S.night[1]).u.dissipate).toBeLessThan(1);
+    expect(leaving(SHORT_OUT_MS - 1).done).toBe(false);
+    // Once finished, hands back OFF so the canvas clears cleanly.
+    expect(leaving(SHORT_OUT_MS)).toMatchObject({ u: OFF, text: 0, done: true });
+    expect(breakOutMs("short")).toBe(SHORT_OUT_MS);
   });
 
   it("left during its start, it lifts from where the lid was", () => {

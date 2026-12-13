@@ -170,6 +170,8 @@ export interface BreakTimes {
 export interface BreakFrame extends Frame {
   /** Opacity of the text column. */
   text: number;
+  /** How far the text column has drifted upward as it leaves (0..1; 0 under reduced motion). */
+  textDrift: number;
   /** The share of the break that is left: the length of the line of light. */
   left: number;
   /** The break has left the screen. */
@@ -185,8 +187,17 @@ function breathAt(ms: number): number {
     : 0.5 + 0.5 * Math.cos((Math.PI * (beat - B.in)) / B.out);
 }
 
-/** How long a break takes to leave the screen: the sky brightens, then the lid lifts. */
+/** How long a minimal break takes to leave the screen: the hairline brightens, then fades out. */
 export const BREAK_OUT_MS = TIME.breakOut.brighten + TIME.breakOut.lift;
+/** How long the eye break's shimmer outro takes to leave the screen. */
+export const SHORT_OUT_MS = Math.max(TIME.shortOut.night[1], TIME.shortOut.lights[1]);
+/** How long the long break's aurora-exhale outro takes to leave the screen. */
+export const LONG_OUT_MS = Math.max(TIME.longOut.night[1], TIME.longOut.lights[1]);
+
+/** How long a full break of `kind` takes to leave the screen. */
+export function breakOutMs(kind: BreakKind): number {
+  return kind === "short" ? SHORT_OUT_MS : LONG_OUT_MS;
+}
 
 /** With reduced motion the long break's cloth is a still picture: the cloth this many seconds in, long settled. */
 const STILL_SILK_AGE = 40;
@@ -207,28 +218,18 @@ export function breakOpenMs(kind: BreakKind, reduced: boolean): number {
  */
 export function nightCover(u: MaterialInputs): number {
   const lid = Math.min(1, u.lid);
-  return u.silk > 0 ? lid * easeInOutSine(segment(u.age * 1000, 900 * SILK.fade, 3600 * SILK.fade)) : lid;
+  if (u.silk > 0) return lid * easeInOutSine(segment(u.age * 1000, 900 * SILK.fade, 3600 * SILK.fade)) * (1 - u.clear);
+  return lid * (1 - u.clear);
 }
 
 /**
- * When a long break's cloth is at rest `ms` into the break: it has settled, and no glint is
- * running along its folds. Nothing in it moves faster than the breath then, so it can be drawn
- * far less often.
- */
-export function silkAtRest(ms: number): boolean {
-  const since = ms - TIME.longIn.glints;
-  return ms >= TIME.longIn.settled && since >= 0 && since % (SILK.glintEvery * 1000) >= SILK.glintLasts * 1000;
-}
-
-/**
- * A break: the lid closes into a night sky, the text appears, and at the end the sky brightens
- * for a beat and the lid lifts. The long break has no lid coming down: an aurora comes up over
- * the desktop and turns into a sheet of silk (`SILK`), whose folds move a little with a slow
- * breath. Nothing on the screen says to breathe with it: it is light, not an exercise.
+ * A break: the lid closes into a night sky (eye break) or an aurora turns into a sheet of dark
+ * silk (`SILK`, long break), the text appears, and at the end both leave by the same verb — the
+ * dark surface lets go (`clear`) while the aurora shimmers and dissolves (`dissipate`), and the
+ * text eases out with a slight upward drift.
  */
 export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): BreakFrame {
   const I = TIME.breakIn;
-  const O = TIME.breakOut;
   const R = TIME.reduced;
   const ms = Math.max(0, b.ms);
   const out = Math.max(0, b.leavingMs ?? 0);
@@ -243,36 +244,67 @@ export function breakFrame(b: BreakTimes, kind: BreakKind, reduced: boolean): Br
       fade: segment(ms, 0, R.fadeIn) * gone,
       still: true,
       text: segment(ms, R.textIn[0], R.textIn[1]) * gone,
+      textDrift: 0,
       left,
       done: leaving && out >= R.fadeOut,
     };
   }
-  const breath = breathAt(ms);
-  const lifted = 1 - easeInOutCubic(segment(out, O.brighten, BREAK_OUT_MS));
   const text = long ? TIME.longIn.text : I.text;
+  const breath = breathAt(ms);
   // What the warning showed of the aurora comes over from its window as that lets it go.
   const lead = long && b.lead ? b.lead : null;
   const pre = lead ? silkLead(lead.ms, lead.lengthMs) * segment(ms, 0, TIME.longIn.handover) : 0;
+  // The curtains sway on the warning's clock, as its window drew them: counted from the moment
+  // the break was due, which is now unless it was started early.
+  const sway = lead ? (lead.ms - lead.lengthMs) / 1000 : 0;
+  if (leaving) {
+    const O = long ? TIME.longOut : TIME.shortOut;
+    const total = long ? LONG_OUT_MS : SHORT_OUT_MS;
+    const done = out >= total;
+    const textOut = easeOutCubic(segment(out, 0, O.textOut));
+    // Once the outro has finished, hand back an empty frame so the canvas clears cleanly.
+    const u = done
+      ? OFF
+      : {
+          ...OFF,
+          lid: LID.closed * (long ? 1 : easeInOutCubic(segment(ms, 0, I.lid))),
+          deep: long ? 1 : segment(ms, I.sky[0], I.sky[1]),
+          silk: long ? 1 : 0,
+          age: long ? ms / 1000 : 0,
+          pre,
+          sway,
+          breath: long ? breath : 0,
+          clear: easeInOutSine(segment(out, O.night[0], O.night[1])),
+          dissipate: easeInOutSine(segment(out, O.lights[0], O.lights[1])),
+        };
+    return {
+      u,
+      fade: 1,
+      still: false,
+      text: segment(ms, text[0], text[1]) * (1 - textOut),
+      textDrift: textOut,
+      left,
+      done,
+    };
+  }
   return {
     u: {
       ...OFF,
       // The long break's cloth arrives by itself: its lid is closed from the first frame.
-      lid: LID.closed * (long ? 1 : easeInOutCubic(segment(ms, 0, I.lid))) * lifted,
+      lid: LID.closed * (long ? 1 : easeInOutCubic(segment(ms, 0, I.lid))),
       deep: long ? 1 : segment(ms, I.sky[0], I.sky[1]),
       silk: long ? 1 : 0,
       age: long ? ms / 1000 : 0,
       pre,
-      // The curtains sway on the warning's clock, as its window drew them: counted from the moment
-      // the break was due, which is now unless it was started early.
-      sway: lead ? (lead.ms - lead.lengthMs) / 1000 : 0,
+      sway,
       breath,
-      lift: segment(out, 0, O.brighten) * (1 - segment(out, O.dimFrom, BREAK_OUT_MS)),
     },
     fade: 1,
     still: false,
-    text: segment(ms, text[0], text[1]) * (1 - segment(out, 0, O.textOut)),
+    text: segment(ms, text[0], text[1]),
+    textDrift: 0,
     left,
-    done: leaving && out >= BREAK_OUT_MS,
+    done: false,
   };
 }
 

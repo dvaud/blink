@@ -708,7 +708,6 @@ function Act2Light(props: {
   // Where the preview starts playing: the nudge on arrival, then whatever is picked.
   const [start, setStart] = useState<{ kind: DemoKind; at: number }>({ kind: "nudge", at: 0 });
   const style = draft.style === "minimal" ? "minimal" : "full";
-  const stageWrapRef = useRef<HTMLDivElement>(null);
 
   const play = (kind: DemoKind) => setStart({ kind, at: performance.now() });
 
@@ -719,25 +718,6 @@ function Act2Light(props: {
     void change((s) => ({ ...s, style: nextStyle }));
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (prefersReducedMotion() || !stageWrapRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2));
-    const py = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2));
-    stageWrapRef.current.style.setProperty("--tilt-x", `${(-py * 4.2).toFixed(2)}deg`);
-    stageWrapRef.current.style.setProperty("--tilt-y", `${(px * 4.2).toFixed(2)}deg`);
-    stageWrapRef.current.style.setProperty("--sheen-x", `${(px * 42).toFixed(1)}%`);
-    stageWrapRef.current.style.setProperty("--sheen-a", "0.22");
-  };
-
-  const handlePointerLeave = () => {
-    if (!stageWrapRef.current) return;
-    stageWrapRef.current.style.setProperty("--tilt-x", "0deg");
-    stageWrapRef.current.style.setProperty("--tilt-y", "0deg");
-    stageWrapRef.current.style.setProperty("--sheen-x", "0%");
-    stageWrapRef.current.style.setProperty("--sheen-a", "0");
-  };
-
   return (
     <div className="ob-act ob-act2">
       <header className="ob-act-head">
@@ -746,8 +726,8 @@ function Act2Light(props: {
         </h1>
       </header>
 
-      <div ref={stageWrapRef} className="ob-stage-wrap">
-        <div className="ob-stage-deck" onPointerMove={handlePointerMove} onPointerLeave={handlePointerLeave}>
+      <div className="ob-stage-wrap">
+        <div className="ob-stage-deck">
           <div className="ob-stage-floor" aria-hidden="true" />
           <div className="ob-stage-tilt">
             <ReminderPreview

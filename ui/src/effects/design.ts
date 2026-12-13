@@ -37,12 +37,11 @@ export const ROLES: Record<BreakKind, Roles> = {
  * `fade`: how slowly the lights glow up and the night covers the desktop (1: lit after 1.3 s,
  * covered after 3.6 s). `turn`: how slowly the curtains then become folds (1: 2.7 s). `drift`: how
  * fast everything moves by itself. `glintEvery`: every so many seconds a small light runs along
- * each fold's crest, the first time as the folds settle; `glintLasts`: for how long one such pass
- * is on the screen. `lead`: the share of the curtains' light that is there already when the
- * break starts, brought up through the warning's countdown so the aurora doesn't come from
- * nothing (the user picked it from design/long-break-lead-in.html).
+ * each fold's crest, the first time as the folds settle. `lead`: the share of the curtains' light
+ * that is there already when the break starts, brought up through the warning's countdown so the
+ * aurora doesn't come from nothing (the user picked it from design/long-break-lead-in.html).
  */
-export const SILK = { fade: 2.2, turn: 1.7, drift: 1, glintEvery: 60, glintLasts: 13, lead: 0.16 } as const;
+export const SILK = { fade: 2.2, turn: 1.7, drift: 1, glintEvery: 60, lead: 0.16 } as const;
 
 /** Motion timings in milliseconds; a pair is `[from, to]`. */
 export const TIME = {
@@ -70,11 +69,21 @@ export const TIME = {
     handover: 600,
     text: [Math.round(2300 * SILK.fade), Math.round(3100 * SILK.fade)],
     settled: Math.round(1000 * (1.3 * SILK.fade + 3.1 * SILK.turn)),
-    /** When the first glints set off: a little before the folds have settled. */
-    glints: Math.round(1000 * (1.3 * SILK.fade + 1.7 * SILK.turn)),
   },
-  /** The end of a break: the sky brightens, then the lid lifts. */
+  /** The end of a minimal break: the hairline brightens, then fades out. */
   breakOut: { brighten: 350, lift: 750, textOut: 330, dimFrom: 660 },
+  /**
+   * The eye break's outro ("organic shimmer", chosen from design/eye-break-outro.html): the open
+   * night releases gently from the bottom up while the aurora's own warped rays shimmer and
+   * dissolve upward into finer filaments.
+   */
+  shortOut: { night: [40, 1050] as const, lights: [80, 1550] as const, textOut: 360 },
+  /**
+   * The long break's outro ("aurora exhale", chosen from design/long-break-outro.html): the same
+   * exit verb as the eye break — the dark silk cloth exhales softly from the centre outward while
+   * each fold's sheen blooms upward in place into shimmering aurora rays and dissolves.
+   */
+  longOut: { night: [40, 1250] as const, lights: [100, 1950] as const, textOut: 380 },
   breath: { in: 4000, out: 6000 },
   reduced: { fadeIn: 500, fadeOut: 600, textIn: [200, 800] },
   /**

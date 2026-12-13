@@ -123,6 +123,7 @@ export function ReminderPreview(props: {
       }
       if (column.current) {
         column.current.style.opacity = String(moment.column?.opacity ?? 0);
+        column.current.style.transform = moment.column?.drift ? `translateY(calc(var(--u) * ${(-moment.column.drift * 1.4).toFixed(3)}))` : "";
         if (moment.column) {
           if (line.current) line.current.style.transform = `scaleX(${moment.column.left})`;
           if (count.current) writeCount(count.current, moment.column.count);

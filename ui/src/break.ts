@@ -17,7 +17,7 @@ import "./styles/overlay.css";
 import { chime, preloadChime } from "./effects/chime";
 import { writeCount } from "./effects/count";
 import { ROLES, TIME, applyDesign } from "./effects/design";
-import { breakFrame, breakOpenMs, nightCover, silkAtRest } from "./effects/frames";
+import { breakFrame, breakOpenMs, nightCover } from "./effects/frames";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { quantize, styleWriter } from "./effects/styleWriter";
 import { Waker, animate } from "./effects/timeline";
@@ -39,14 +39,6 @@ const CALM_FRAME_MS = 30;
 const CALM_REST_MS = CALM_FRAME_MS - 8;
 /** From when a break is calm: the lid is closed, or the long break's cloth has settled. */
 const CALM_AFTER_MS: Record<BreakKind, number> = { short: TIME.breakIn.calm, long: TIME.longIn.settled };
-/**
- * The long break's cloth at rest moves only with the breath and its own slow drift, both far too
- * slow to need the calm pace: it is drawn this often (8 times a second), and at the calm pace
- * again while glints run along its folds (`silkAtRest`). The break is five minutes of this, and
- * each draw of a full screen costs the page, the GPU process and the app's compositor: at the
- * calm pace it was most of what Blink used in an hour (measured on an M4, 2026-12-10).
- */
-const REST_FRAME_MS = 125;
 
 const TITLES: Record<BreakKind, string> = { short: "Eye break", long: "Long break" };
 
@@ -126,10 +118,8 @@ async function start(next: ActiveBreak) {
   const lineStyle = styleWriter(ui.line);
   // The line in quarter device pixels: it moves when its end has, and not on the frames between.
   const lineSteps = (ui.line.parentElement?.getBoundingClientRect().width ?? 0) * window.devicePixelRatio * 4;
-  // How the calm frames came, for the log: their pace is the light's smoothness. `resting`: the
-  // draws of a long break's cloth at rest, which are meant to be far apart.
-  const pace = { frames: 0, firstAt: 0, lastAt: 0, longestGapMs: 0, resting: 0 };
-  let wasResting = true;
+  // How the calm frames came, for the log: their pace is the light's smoothness.
+  const pace = { frames: 0, firstAt: 0, lastAt: 0, longestGapMs: 0 };
   // The warning this break came out of. Its window drew the long break's aurora on the warning's
   // clock, and this one draws it on the same: the light drifts from the warning's start.
   const lead =
@@ -153,26 +143,17 @@ async function start(next: ActiveBreak) {
       open = false;
       void api.takeSurface(info.lead).catch((err) => log.error(`taking the screen: ${errorMessage(err)}`));
     }
-    // Once the lid is closed, nothing on the screen changes between two draws of the light (the
-    // line's end moves less than a pixel), so the frames between them touch nothing, and the page
-    // sleeps through them. A long break's cloth at rest is drawn less often still; between two of
-    // its draws only the count changes, and the page wakes for that.
+    // Once the lid is closed (or the long break's cloth has settled), nothing on the screen
+    // changes between two draws of the light (the line's end moves less than a pixel), so the
+    // frames between them touch nothing, and the page sleeps through them.
     const calm = leavingAt === null && ms > CALM_AFTER_MS[next.kind];
-    const resting = calm && next.kind === "long" && silkAtRest(ms);
-    const untilCount = ((next.endsAt - now) % 1000 + 1000) % 1000 + 1;
-    if (resting && now - drawnAt < REST_FRAME_MS) {
-      writeCount(ui.countdown, formatDuration(next.endsAt - now));
-      return Math.min(drawnAt + REST_FRAME_MS - now, untilCount);
-    }
     if (calm && now - drawnAt < CALM_FRAME_MS) return true;
-    if (resting) pace.resting += 1;
-    else if (calm) {
+    if (calm) {
       if (pace.frames === 0) pace.firstAt = now;
-      else if (!wasResting) pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
+      else pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
       pace.frames += 1;
       pace.lastAt = now;
     }
-    wasResting = resting;
     drawnAt = now;
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt, lead },
@@ -185,10 +166,10 @@ async function start(next: ActiveBreak) {
     // Without WebGL2: a plain night sky that fades like the lid closes.
     bodyStyle("--light", String(nightCover(frame.u) * frame.fade));
     contentStyle("opacity", String(frame.text));
+    contentStyle("transform", frame.textDrift > 0 ? `translateY(calc(var(--u) * ${(-frame.textDrift * 1.4).toFixed(3)}))` : "none");
     lineStyle("transform", `scaleX(${quantize(frame.left, lineSteps)})`);
     writeCount(ui.countdown, formatDuration(next.endsAt - now));
     if (frame.done) return false;
-    if (resting) return Math.min(REST_FRAME_MS, untilCount);
     return calm ? CALM_REST_MS : true;
   };
 
@@ -206,10 +187,8 @@ async function start(next: ActiveBreak) {
     log.error(`drawing the break failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (pace.frames > 1) {
-    // A long break's calm frames come in runs, with the resting cloth between them: no average.
-    const apart = pace.resting > 0 ? "" : `, ${Math.round((pace.lastAt - pace.firstAt) / (pace.frames - 1))} ms apart`;
-    const resting = pace.resting > 0 ? `, and its resting cloth ${pace.resting} times` : "";
-    log.info(`break drew ${pace.frames} calm frames${apart}, longest gap ${pace.longestGapMs} ms${resting}`);
+    const apart = Math.round((pace.lastAt - pace.firstAt) / (pace.frames - 1));
+    log.info(`break drew ${pace.frames} calm frames, ${apart} ms apart, longest gap ${pace.longestGapMs} ms`);
   }
 
   if (my === token) {

@@ -16,6 +16,7 @@ import { TIME } from "../effects/design";
 import {
   BREAK_OUT_MS,
   breakFrame,
+  breakOutMs,
   miniBreakFrame,
   miniNudgeFrame,
   nudgeFrame,
@@ -33,6 +34,8 @@ export type PreviewStyle = "full" | "minimal";
 /** The break screen's text column. */
 export interface PreviewColumn {
   opacity: number;
+  /** How far the column has drifted upward as it leaves (0..1; 0 under reduced motion). */
+  drift: number;
   /** The countdown, as the break screen writes it. */
   count: string;
   /** The share of the break that is left: the length of the line of light. */
@@ -89,7 +92,7 @@ export function previewPassMs(kind: PreviewKind, style: PreviewStyle, lengthMs: 
   let reminder: number;
   if (kind === "nudge") reminder = TIME.nudge.total;
   else if (style === "minimal") reminder = kind === "short" ? MINI_LINE_MS : shown(kind, lengthMs) + BREAK_OUT_MS;
-  else reminder = WARNING_MS + shown(kind, lengthMs) + BREAK_OUT_MS;
+  else reminder = WARNING_MS + shown(kind, lengthMs) + breakOutMs(kind);
   return BEFORE_MS + reminder + AFTER_MS;
 }
 
@@ -150,7 +153,7 @@ export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, le
     const times = { ms: STILL_MS, lengthMs, leavingMs: null };
     if (minimal) return { ...EMPTY, frame: miniBreakFrame(times, kind, true) };
     const frame = breakFrame(times, kind, true);
-    return { frame, pill: null, column: { opacity: frame.text, count: formatDuration(lengthMs), left: 1 } };
+    return { frame, pill: null, column: { opacity: frame.text, drift: 0, count: formatDuration(lengthMs), left: 1 } };
   }
 
   const t = ms - BEFORE_MS;
@@ -176,6 +179,6 @@ export function previewAt(kind: PreviewKind, style: PreviewStyle, ms: number, le
     // The two windows' shares of the long break's early aurora add up, as their pictures do.
     frame: { ...frame, u: { ...frame.u, edge: light.u.edge, leak: light.u.leak, pre: frame.u.pre + light.u.pre } },
     pill: pill.done ? null : pill,
-    column: { opacity: frame.text, count: formatDuration(lengthMs - b), left: frame.left },
+    column: { opacity: frame.text, drift: frame.textDrift, count: formatDuration(lengthMs - b), left: frame.left },
   };
 }

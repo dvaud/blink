@@ -280,6 +280,7 @@ body.nudge.no-webgl::after {
   gap: calc(var(--u) * 1.5);
   text-align: center;
   opacity: 0;
+  will-change: opacity, transform;
 }
 
 .break .title {

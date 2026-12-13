@@ -795,17 +795,13 @@ async function checkOnboardingDemo(page) {
   if (shape !== JSON.stringify([["Blink nudge", "Eye break", "Long break"], ["Full", "Minimised"]])) failures.push(`Act II's controls are ${shape}`);
   if (segs.some((s) => s.tall)) failures.push("a control under the screen takes more than one line");
 
-  // The pointer tilts the deck and sweeps the sheen; leaving levels it.
+  // The deck stays flat when the pointer moves over it (no interactive 3D cursor tilt).
   const deck = await page.locator(".ob-stage-deck").boundingBox();
   await page.mouse.move(deck.x + deck.width * 0.9, deck.y + deck.height * 0.15);
   await page.waitForTimeout(80);
-  const tilt = () => page.evaluate(() => ["--tilt-x", "--tilt-y", "--sheen-x", "--sheen-a"].map((v) => document.querySelector(".ob-stage-wrap").style.getPropertyValue(v)));
-  const tilted = await tilt();
-  if (!(parseFloat(tilted[0]) > 0 && parseFloat(tilted[1]) > 0 && parseFloat(tilted[2]) > 0 && tilted[3] === "0.22")) failures.push(`the deck did not tilt toward the pointer (${tilted.join(", ")})`);
-  if (Math.abs(parseFloat(tilted[1])) > 4.2 || Math.abs(parseFloat(tilted[0])) > 4.2) failures.push(`the deck tilts more than 4.2° (${tilted.join(", ")})`);
+  const tiltTransform = await page.evaluate(() => getComputedStyle(document.querySelector(".ob-stage-tilt")).transform);
+  if (tiltTransform !== "none") failures.push(`the deck tilted under the pointer (${tiltTransform})`);
   await page.mouse.move(2, 2);
-  await page.waitForTimeout(80);
-  if ((await tilt()).join(",") !== "0deg,0deg,0%,0") failures.push("the deck did not level when the pointer left");
 
   // It plays the reminders one after another by itself: the nudge, then the eye break.
   const tabs = page.getByRole("group", { name: "Reminder to watch" });

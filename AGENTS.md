@@ -72,8 +72,8 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   is written with `writeCount` (`effects/count.ts`) into cells of one width, or it shifts with every
   second. Do both for new text. Its weights stop at 700. The settings window keeps the system font.
 - The onboarding's second page plays the reminders one after another on a small screen
-  (`ui/src/settings/ReminderPreview.tsx`) in the tilting deck (`.ob-stage-*`: bezel, floor glow, sheen,
-  tilted by the pointer): the nudge, the eye break, the long break, and around again (a tab jumps to one;
+  (`ui/src/settings/ReminderPreview.tsx`) in the stage deck (`.ob-stage-*`: bezel, floor glow, entry sheen;
+  sits flat at rest — the user removed interactive 3D pointer tilting): the nudge, the eye break, the long break, and around again (a tab jumps to one;
   nothing plays by itself under reduced motion). Under it are only two single-line controls, the reminder
   and "Full / Minimised", which is the real `Settings::style` (the user removed a "Try a nudge" button and
   two-line tabs; don't bring them back). Page 3's presets ("20-20-20", "Relaxed") set intervals only and
@@ -142,10 +142,6 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   the count comes in (`surface_take`). Not under reduced motion, and not for the eye break. The desktop
   only dims in those seconds; blurring it (what the mock-up shows) needs the OS's window blur and is not
   built.
-- The settled long break draws at 8 frames a second (`REST_FRAME_MS`, `silkAtRest` in `frames.ts`), and at
-  the calm rate only while the glints run. The glints pass as one group every `SILK.glintEvery` seconds so
-  that the page knows when the cloth is at rest: a change to their timing in the shader must keep
-  `silkAtRest` true to it.
 - The light overlays (`nudge.ts`, click-through, one per monitor) also draw the warning's light, under the
   pill's own small window (`toast.ts`) and under the break screens. `surfaces::show` keeps the pill in front.
 - Reminders must never go missing without the app saying why. Whatever holds them back is in
