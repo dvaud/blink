@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { LID, MINI, NUDGE_STRENGTH, SILK, TIME } from "./design";
 import {
   BREAK_OUT_MS,
+  CALM_BREAK_FRAME_MS,
+  SAVING_FRAME_MS,
   LONG_OUT_MS,
   SHORT_OUT_MS,
   breakFrame,
@@ -502,27 +504,43 @@ describe("miniBreakFrame", () => {
 });
 
 describe("break cadence", () => {
-  it("caps active transitions at ~30 fps and slows down once settled", () => {
-    expect(breakFrameIntervalMs("short", 0, false, false)).toBe(32);
-    expect(breakFrameIntervalMs("short", TIME.breakIn.calm, false, false)).toBe(32);
-    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, false, false)).toBe(66);
-    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, true, false)).toBe(32);
+  const at = (leaving = false, reduced = false, saving = false) => ({ leaving, reduced, saving });
 
-    expect(breakFrameIntervalMs("long", 0, false, false)).toBe(32);
-    expect(breakFrameIntervalMs("long", TIME.longIn.settled, false, false)).toBe(32);
-    // Settled long break runs at 10 fps between glints, stepping up to 20 fps during a glint.
-    expect(breakFrameIntervalMs("long", 30_000, false, false)).toBe(100);
-    expect(breakFrameIntervalMs("long", 68_000, false, false)).toBe(50);
-    expect(breakFrameIntervalMs("long", 30_000, true, false)).toBe(32);
+  it("draws every frame while something moves, and every other one once calm", () => {
+    expect(breakFrameIntervalMs("short", 0, at())).toBe(0);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm, at())).toBe(0);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, at())).toBe(CALM_BREAK_FRAME_MS);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, at(true))).toBe(0);
+
+    expect(breakFrameIntervalMs("long", 0, at())).toBe(0);
+    expect(breakFrameIntervalMs("long", TIME.longIn.settled, at())).toBe(0);
+    expect(breakFrameIntervalMs("long", 30_000, at())).toBe(CALM_BREAK_FRAME_MS);
+    expect(breakFrameIntervalMs("long", 68_000, at())).toBe(CALM_BREAK_FRAME_MS);
+    expect(breakFrameIntervalMs("long", 30_000, at(true))).toBe(0);
+    // Smooth: no calm frame is further apart than every other frame at 60 Hz.
+    expect(CALM_BREAK_FRAME_MS).toBeLessThanOrEqual(34);
   });
 
-  it("drops to 4 fps during a reduced-motion break once faded in", () => {
-    expect(breakFrameIntervalMs("long", 100, false, true)).toBe(32);
-    expect(breakFrameIntervalMs("long", 10_000, false, true)).toBe(250);
-    expect(breakFrameIntervalMs("long", 10_000, true, true)).toBe(32);
+  it("caps movement at ~30 fps and slows down once calm when saving power", () => {
+    const saving = at(false, false, true);
+    expect(breakFrameIntervalMs("short", 0, saving)).toBe(SAVING_FRAME_MS);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, saving)).toBe(66);
+    expect(breakFrameIntervalMs("short", TIME.breakIn.calm + 100, at(true, false, true))).toBe(SAVING_FRAME_MS);
+
+    expect(breakFrameIntervalMs("long", TIME.longIn.settled, saving)).toBe(SAVING_FRAME_MS);
+    // Settled silk: 10 fps between glints, 20 fps during one.
+    expect(breakFrameIntervalMs("long", 30_000, saving)).toBe(100);
+    expect(breakFrameIntervalMs("long", 68_000, saving)).toBe(50);
   });
 
-  it("detects the periodic crest-glint windows in settled silk", () => {
+  it("drops to 4 fps during a reduced-motion break once the text is in", () => {
+    expect(breakFrameIntervalMs("long", 100, at(false, true))).toBe(0);
+    expect(breakFrameIntervalMs("long", 10_000, at(false, true))).toBe(250);
+    expect(breakFrameIntervalMs("long", 10_000, at(true, true))).toBe(0);
+    expect(breakFrameIntervalMs("long", 10_000, at(false, true, true))).toBe(250);
+  });
+
+  it("detects the glints running along the settled silk", () => {
     const firstGlint = 1.3 * SILK.fade + 1.7 * SILK.turn;
     expect(silkGlintActive(0)).toBe(false);
     expect(silkGlintActive(firstGlint + 1)).toBe(true);
@@ -536,5 +554,6 @@ describe("break cadence", () => {
     expect(restForCadence(100, 94)).toBe(2);
     expect(restForCadence(100, 95)).toBeNull();
     expect(restForCadence(100, 110)).toBeNull();
+    expect(restForCadence(0, 0)).toBeNull();
   });
 });

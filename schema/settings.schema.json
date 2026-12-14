@@ -63,6 +63,11 @@
       "type": "boolean",
       "default": true
     },
+    "powerSaving": {
+      "description": "Draw the reminders' light at fewer frames per second, for less CPU, GPU and battery:\nabout 30 fps while it moves, and 10 to 15 fps once a break is calm. Off by default:\nevery movement is then drawn on every frame of the display.",
+      "type": "boolean",
+      "default": false
+    },
     "preBreakWarningSecs": {
       "description": "Seconds of warning before a break starts (0 starts breaks without warning).",
       "type": "integer",

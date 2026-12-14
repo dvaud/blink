@@ -20,7 +20,7 @@
 import { log } from "./lib/log";
 import "./styles/overlay.css";
 import { ROLES, TIME, applyDesign } from "./effects/design";
-import { miniBreakFrame, miniNudgeFrame, nudgeFrame, restForCadence, warningFrame, type Frame } from "./effects/frames";
+import { SAVING_FRAME_MS, miniBreakFrame, miniNudgeFrame, nudgeFrame, restForCadence, warningFrame, type Frame } from "./effects/frames";
 import { OFF } from "./effects/material";
 import { MaterialLayer, prefersReducedMotion } from "./effects/materialLayer";
 import { styleWriter } from "./effects/styleWriter";
@@ -28,6 +28,7 @@ import { Waker, animate } from "./effects/timeline";
 import { TOUR_LID, TourOverlay, tourEffectFrame } from "./effects/tourOverlay";
 import {
   api,
+  errorMessage,
   onBlinkEvent,
   onPing,
   onTourEffect,
@@ -46,11 +47,6 @@ const END_GRACE_MS = 3000;
 const NUDGE_TOO_LATE_MS = 10_000;
 /** Fewer frames per second than this, and the log says the overlay was probably not on screen. */
 const FEW_FRAMES_PER_SEC = 10;
-/**
- * Active light animations (nudge, warning light) cap at ~30 fps — a clean divisor of both 60 Hz
- * and 120 Hz displays that avoids burning 120 fps on soft edge glow.
- */
-const ACTIVE_FRAME_MS = 32;
 /**
  * Once a minimal break has arrived, what moves in it moves slowly: draw it at ~12 fps (still
  * above `FEW_FRAMES_PER_SEC`, and a clean divisor of 60/120 Hz). It may run for minutes over a
@@ -116,6 +112,8 @@ let tour: TourPlay | null = null;
 let info: SurfaceInfo | null = null;
 let running = false;
 let drawnAt = 0;
+/** `Settings::powerSaving`, read again whenever something starts playing. */
+let powerSaving = false;
 
 /** Whose colours are on screen: a break's or a warning's own, otherwise the eye break's. */
 const roles = () => ROLES[rest?.kind ?? warning?.kind ?? "short"];
@@ -236,10 +234,12 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
 }
 
 function draw(now: number, onScreen = true): boolean | number {
-  // A minimal break that has arrived and isn't leaving: nothing in it needs every frame.
+  // A minimal break that has arrived and isn't leaving: nothing in it needs every frame. Everything
+  // else (the nudge, the warning's light, a break's hairline coming and going) moves quickly and is
+  // drawn on every frame: capped at 30 fps, it visibly stepped. Power saving caps it so.
   const calm = rest !== null && rest.leavingAt === null && now - rest.startedAt > TIME.mini.in;
-  const intervalMs = calm ? CALM_FRAME_MS : ACTIVE_FRAME_MS;
-  if (onScreen && drawnAt > 0) {
+  const intervalMs = calm ? CALM_FRAME_MS : powerSaving ? SAVING_FRAME_MS : 0;
+  if (intervalMs > 0 && onScreen && drawnAt > 0) {
     const wait = restForCadence(intervalMs, now - drawnAt);
     if (wait !== null) return wait;
   }
@@ -255,7 +255,7 @@ function draw(now: number, onScreen = true): boolean | number {
   bodyStyle("--light", String(Math.max(frame.u.edge, frame.u.leak) * frame.fade));
   bodyStyle("--hair", String(frame.u.hair * (1 - frame.u.spent) * frame.fade));
   if (state === null) return false;
-  return onScreen ? Math.max(1, intervalMs - 5) : true;
+  return intervalMs > 0 && onScreen ? intervalMs - 5 : true;
 }
 
 /** Sets the colours of the canvas and the text layer for what is playing, and clears the canvas. */
@@ -343,6 +343,11 @@ async function play() {
       cancelTour();
       return;
     }
+    // Not awaited: a nudge plays from its first frames. Until it is read, the last choice holds.
+    void api
+      .getSettings()
+      .then((settings) => (powerSaving = settings.powerSaving))
+      .catch((err) => log.warn(`settings for the light: ${errorMessage(err)}`));
     while (nudge || warning || rest || tour) {
       if (nudge || warning || rest) {
         cancelTour();

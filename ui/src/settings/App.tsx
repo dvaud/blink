@@ -104,7 +104,7 @@ const OUTLASTED_REASON: Partial<Record<Hold, Note>> = {
 const OWN_CHOICE: Hold[] = ["offHours", "excludedApp"];
 
 /** The settings kept under "Advanced" are away from their defaults. */
-const advancedInUse = (s: Settings) => s.style === "minimal" || s.strictMode;
+const advancedInUse = (s: Settings) => s.style === "minimal" || s.strictMode || s.powerSaving;
 
 /** "Eye break interval must be between 30 s and 24 h." */
 function describeProblems(fields: SettingsError[]): string {
@@ -684,6 +684,12 @@ function Controls(props: {
               onChange={(on) => change((s) => ({ ...s, style: on ? "minimal" : "full" }))}
             />
             <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
+            <Toggle
+              label="Power saving"
+              hint="Reminders are drawn at fewer frames per second: they use less CPU and battery, and move less smoothly."
+              checked={draft.powerSaving}
+              onChange={(powerSaving) => change((s) => ({ ...s, powerSaving }))}
+            />
           </Group>
           <Detection signals={overview.signals} excludedApp={overview.excludedApp} fullscreenElsewhere={overview.fullscreenElsewhere} />
         </>

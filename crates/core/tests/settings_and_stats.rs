@@ -189,6 +189,24 @@ fn break_end_chime_defaults_to_kalimba_and_loads_leniently() {
 }
 
 #[test]
+fn power_saving_is_off_unless_turned_on() {
+    assert!(!Settings::default().power_saving);
+    // Files from before the setting existed keep every frame.
+    assert!(
+        !Settings::from_json(r#"{"strictMode": true}"#)
+            .unwrap()
+            .power_saving
+    );
+    let s = Settings {
+        power_saving: true,
+        ..Settings::default()
+    };
+    let json = s.to_json();
+    assert!(json.contains("\"powerSaving\": true"));
+    assert_eq!(Settings::from_json(&json).unwrap(), s);
+}
+
+#[test]
 fn the_menu_bar_timer_is_on_unless_turned_off() {
     assert!(Settings::default().menu_bar_timer);
     // Files from before the setting existed show the timer, as Blink always did.

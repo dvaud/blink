@@ -38,6 +38,10 @@ pub struct Settings {
     pub strict_mode: bool,
     /// Play a soft chime when a break has run its full length: eyes are off the screen then.
     pub break_end_sound: bool,
+    /// Draw the reminders' light at fewer frames per second, for less CPU, GPU and battery:
+    /// about 30 fps while it moves, and 10 to 15 fps once a break is calm. Off by default:
+    /// every movement is then drawn on every frame of the display.
+    pub power_saving: bool,
     /// Which sound plays when a break ends.
     pub break_end_chime: BreakChime,
     pub smart_pause: SmartPause,
@@ -171,6 +175,7 @@ impl Default for Settings {
             minimise_on_second_snooze: true,
             strict_mode: false,
             break_end_sound: true,
+            power_saving: false,
             break_end_chime: BreakChime::default(),
             smart_pause: SmartPause::default(),
             excluded_apps: Vec::new(),

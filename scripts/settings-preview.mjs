@@ -54,6 +54,7 @@ const settings = {
   minimiseOnSecondSnooze: true,
   strictMode: false,
   breakEndSound: true,
+  powerSaving: false,
   breakEndChime: "kalimba",
   smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
   excludedApps: [],

@@ -54,6 +54,10 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   the break's CPU (profiled on an M4, 2026-12-10). Once a break's lid is closed, the page sleeps between two
   draws of the light: its frame function returns how long to rest (`animate` in `effects/timeline.ts`), so no
   animation frame wakes it in between, and anything that changes the picture meanwhile calls `waker.wake()`.
+  How often is `breakFrameIntervalMs` (`effects/frames.ts`): whatever moves by itself is drawn on every frame
+  and a calm break every other frame at 60 Hz. The user found 1.4.1's 30 fps cap on the eye break's fade-in
+  and 10 fps silk stuttery and wants smooth by default; the fewer frames are only for
+  `Settings::power_saving` (the "Power saving" switch on "Advanced", off by default).
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different

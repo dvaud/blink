@@ -43,6 +43,12 @@ strictMode: boolean,
  */
 breakEndSound: boolean, 
 /**
+ * Draw the reminders' light at fewer frames per second, for less CPU, GPU and battery:
+ * about 30 fps while it moves, and 10 to 15 fps once a break is calm. Off by default:
+ * every movement is then drawn on every frame of the display.
+ */
+powerSaving: boolean, 
+/**
  * Which sound plays when a break ends.
  */
 breakEndChime: BreakChime, smartPause: SmartPause, 

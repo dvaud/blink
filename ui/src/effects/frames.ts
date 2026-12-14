@@ -223,35 +223,63 @@ export function nightCover(u: MaterialInputs): number {
 }
 
 /**
- * True while a crest glint is sweeping across the settled long-break silk (roughly 10 s out of
- * every `SILK.glintEvery` seconds). Used to step the calm frame rate up for the glint and drop it
- * back down during the glacial drift in between.
+ * Once a full break screen is calm (the eye break's lid has closed, the long break's silk has
+ * settled), its light only drifts: it is drawn this often, every other frame at 60 Hz. This is
+ * the slowest pace at which the drift, the glints and the line still move smoothly; the user saw
+ * 15 and 10 fps there as stutter (1.4.1).
+ */
+export const CALM_BREAK_FRAME_MS = 30;
+
+/**
+ * With `Settings::powerSaving`, the light is drawn at most this often while it moves: about
+ * 30 fps, which divides both 60 Hz and 120 Hz evenly.
+ */
+export const SAVING_FRAME_MS = 32;
+
+/**
+ * True while a glint runs along the settled silk's crests (about 10 s of every
+ * `SILK.glintEvery`): with power saving, the calm long break is drawn more often then.
  */
 export function silkGlintActive(ageSec: number): boolean {
   const firstGlint = 1.3 * SILK.fade + 1.7 * SILK.turn;
   if (ageSec < firstGlint) return false;
-  const phase = (ageSec - firstGlint) % SILK.glintEvery;
-  return phase <= 10;
+  return (ageSec - firstGlint) % SILK.glintEvery <= 10;
+}
+
+/** What decides how often a break screen is drawn, besides its kind and age. */
+export interface BreakCadence {
+  /** The break is leaving (its outro plays). */
+  leaving: boolean;
+  /** `prefers-reduced-motion`. */
+  reduced: boolean;
+  /** `Settings::powerSaving`. */
+  saving: boolean;
 }
 
 /**
- * Target milliseconds between frames of a full break screen. Active transitions cap at ~30 fps
- * (a clean divisor of both 60 Hz and 120 Hz displays); once settled, the slow aurora/silk drift
- * needs far fewer frames (15 fps eye break, 10 fps long break, 20 fps during a crest glint).
+ * How far apart a full break screen's frames are drawn, in ms; 0 is every display frame.
+ * Whatever moves by itself — the lid closing, the aurora turning into silk, the text coming in,
+ * the outro — is drawn on every frame: capped at 30 fps, the eye break's fade-in visibly
+ * stepped. Calm, `CALM_BREAK_FRAME_MS`. Power saving trades that smoothness for less work:
+ * `SAVING_FRAME_MS` while it moves, then 15 fps for the eye break and 10 fps for the long break
+ * (20 fps during a glint). Under reduced motion only the count and the line change once the
+ * text is in, and a few frames a second do.
  */
-export function breakFrameIntervalMs(kind: BreakKind, ms: number, leaving: boolean, reduced: boolean): number {
-  if (reduced) {
-    return leaving || ms < TIME.reduced.textIn[1] ? 32 : 250;
-  }
+export function breakFrameIntervalMs(kind: BreakKind, ms: number, { leaving, reduced, saving }: BreakCadence): number {
+  const moving = saving ? SAVING_FRAME_MS : 0;
+  if (leaving) return moving;
+  if (reduced) return ms < TIME.reduced.textIn[1] ? moving : 250;
   const calmAfter = kind === "short" ? TIME.breakIn.calm : TIME.longIn.settled;
-  if (leaving || ms <= calmAfter) return 32;
+  if (ms <= calmAfter) return moving;
+  if (!saving) return CALM_BREAK_FRAME_MS;
   if (kind === "short") return 66;
   return silkGlintActive(ms / 1000) ? 50 : 100;
 }
 
 /**
  * How long `animate` should rest before asking for the next frame, given the target `intervalMs`
- * and how long ago the last frame was drawn. Returns `null` when it is time to draw now.
+ * (0: every frame) and how long ago the last frame was drawn. Returns `null` when it is time to
+ * draw now.
  */
 export function restForCadence(intervalMs: number, sinceDrawMs: number): number | null {
   if (sinceDrawMs < intervalMs - 5) {

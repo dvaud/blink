@@ -61,6 +61,8 @@ const FOLLOWS_WITHIN_MS = 2000;
 let leavingAt: number | null = null;
 let chimeAtEnd = false;
 let chimeKind: BreakChime = "kalimba";
+/** `Settings::powerSaving`, read again as each break starts. */
+let powerSaving = false;
 let token = 0;
 /** Wakes the drawing between two calm frames: the break is ending. */
 const waker = new Waker();
@@ -81,14 +83,17 @@ async function start(next: ActiveBreak) {
   applyDesign(ROLES[next.kind]);
   const webgl = layer.prepare(ROLES[next.kind]);
   document.body.classList.toggle("no-webgl", !webgl);
-  if (info.lead) {
-    void api.getSettings().then((settings) => {
-      if (my !== token) return;
+  // Read while the break comes in: until it is, the last break's choice holds.
+  void api
+    .getSettings()
+    .then((settings) => {
+      powerSaving = settings.powerSaving;
+      if (my !== token || !info.lead) return;
       chimeAtEnd = settings.breakEndSound;
       chimeKind = settings.breakEndChime;
       if (chimeAtEnd) preloadChime(chimeKind);
-    });
-  }
+    })
+    .catch((err) => log.warn(`settings for the break: ${errorMessage(err)}`));
 
   document.body.dataset.kind = next.kind;
   ui.title.textContent = TITLES[next.kind];
@@ -136,7 +141,7 @@ async function start(next: ActiveBreak) {
     const reduced = prefersReducedMotion();
     const leaving = leavingAt !== null;
     const calm = !leaving && ms > CALM_AFTER_MS[next.kind];
-    const intervalMs = breakFrameIntervalMs(next.kind, ms, leaving, reduced);
+    const intervalMs = breakFrameIntervalMs(next.kind, ms, { leaving, reduced, saving: powerSaving });
     if (drawnAt > 0) {
       const wait = restForCadence(intervalMs, now - drawnAt);
       if (wait !== null) return wait;
@@ -163,7 +168,7 @@ async function start(next: ActiveBreak) {
     lineStyle("transform", `scaleX(${quantize(frame.left, lineSteps)})`);
     writeCount(ui.countdown, formatDuration(next.endsAt - now));
     if (frame.done) return false;
-    return Math.max(1, intervalMs - 5);
+    return intervalMs > 0 ? Math.max(1, intervalMs - 5) : true;
   };
 
   draw(Date.now());
