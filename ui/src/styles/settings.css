@@ -119,8 +119,9 @@ body {
 
 /* A faint aurora behind the whole window, the one decoration it has: light rising from the bottom
    left, as on the app icon, with a hint of pink top right. Three soft lights, each drifting a
-   little and back in about two minutes, so it reads as still at a glance. Only transforms move,
-   in gentle steps every ~2 s (~2 px on a 500 px radial gradient), so it costs next to nothing. */
+   little and back in about two minutes, so it reads as still at a glance. A timer moves them
+   (`settings/sky.ts`), by transforms only, in steps every ~2 s: half the cost of a CSS animation
+   with steps(), and far less than a smooth one (see sky.ts). */
 .sky {
   position: fixed;
   inset: 0;
@@ -134,7 +135,6 @@ body {
   display: block;
   border-radius: 50%;
   will-change: transform;
-  animation: 0s infinite alternate;
 }
 
 .sky i:nth-child(1) {
@@ -143,9 +143,6 @@ body {
   width: 88%;
   height: 100%;
   background: radial-gradient(closest-side, var(--sky-1), transparent);
-  animation-name: sky-1;
-  animation-duration: 109s;
-  animation-timing-function: steps(55);
 }
 
 .sky i:nth-child(2) {
@@ -154,9 +151,6 @@ body {
   width: 84%;
   height: 86%;
   background: radial-gradient(closest-side, var(--sky-2), transparent);
-  animation-name: sky-2;
-  animation-duration: 139s;
-  animation-timing-function: steps(70);
 }
 
 .sky i:nth-child(3) {
@@ -165,17 +159,7 @@ body {
   width: 62%;
   height: 88%;
   background: radial-gradient(closest-side, var(--sky-3), transparent);
-  animation-name: sky-3;
-  animation-duration: 89s;
-  animation-timing-function: steps(45);
 }
-
-@keyframes sky-1 { from { transform: translate(-5%, 5%); } to { transform: translate(15%, -7%); } }
-@keyframes sky-2 { from { transform: translate(9%, 3%); } to { transform: translate(-15%, -9%); } }
-@keyframes sky-3 { from { transform: translate(7%, -5%); } to { transform: translate(-11%, 9%); } }
-
-/* Nothing moves while the window can't be seen. */
-.window-hidden .sky i { animation-play-state: paused; }
 
 /* "Increase contrast": no light behind the text. */
 @media (prefers-contrast: more) {
@@ -1126,10 +1110,9 @@ footer button { flex-shrink: 0; }
   .reminders .number input { flex: none; width: 56px; }
 }
 
-/* With the OS "reduce motion" setting on, switches and the save bar change without sliding, and
-   the sky stands still. */
+/* With the OS "reduce motion" setting on, switches and the save bar change without sliding. (The
+   sky stands still too: `settings/sky.ts` doesn't move it then.) */
 @media (prefers-reduced-motion: reduce) {
-  .sky i { animation: none; }
   *,
   *::before,
   *::after {

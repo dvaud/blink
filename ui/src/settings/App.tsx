@@ -21,9 +21,14 @@ import { log } from "../lib/log";
 import { Onboarding, OnboardingCurtain } from "./Onboarding";
 import { SettingsQueue } from "./settingsQueue";
 import { PAGES, Sidebar, pageLabel, type Badge, type PageId } from "./Sidebar";
+import { NO_DEADLINES, deadlines, settle, untilNextSecond, type Deadlines } from "./countdown";
+import { startSky } from "./sky";
 import { describeUpdate } from "./update";
 import { Week } from "./Week";
 import { WEEK, crossesMidnight, describeHoursBegin, minutesToTime, timeToMinutes, toggleDay } from "./workHours";
+
+/** How often the overview is read again on every page but "Smart pause" (every second). */
+const OVERVIEW_EVERY_MS = 5000;
 
 const STATE_LABEL: Record<State, string> = {
   working: "Active",
@@ -198,6 +203,13 @@ function useSettings() {
 export function App() {
   const { saved, draft, change, invalid, rejection } = useSettings();
   const [overview, setOverview] = useState<Overview | null>(null);
+  /** When the overview's counts of time left run out, on this window's clock (`countdown.ts`). */
+  const [due, setDue] = useState<Deadlines>(NO_DEADLINES);
+  const show = useCallback((next: Overview) => {
+    setOverview(next);
+    const now = Date.now();
+    setDue((previous) => settle(previous, deadlines(next.status, now), now));
+  }, []);
   /** An action (a button) that failed; a rejected setting is `rejection`. */
   const [failure, setFailure] = useState<Notice>(null);
   const [dismissed, setDismissed] = useState<Notice>(null);
@@ -218,17 +230,16 @@ export function App() {
   const title = useRef<HTMLHeadingElement>(null);
   /** The page is scrolled: the bar with its name then covers what passes under it. */
   const [scrolled, setScrolled] = useState(false);
+  const sky = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 0);
-    // The sky (`.sky` in settings.css) stands still while the window can't be seen.
-    const onVisibility = () => document.documentElement.classList.toggle("window-hidden", document.hidden);
-    onVisibility();
     window.addEventListener("scroll", onScroll, { passive: true });
-    document.addEventListener("visibilitychange", onVisibility);
+    // The sky's lights drift on a timer (`sky.ts`), standing still while the window can't be seen.
+    const stopSky = sky.current ? startSky(sky.current) : undefined;
     return () => {
       window.removeEventListener("scroll", onScroll);
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopSky?.();
     };
   }, []);
 
@@ -239,10 +250,14 @@ export function App() {
   }, [page]);
 
   const lastOverviewJson = useRef<string | null>(null);
+  /** Reads the overview again now; set by the effect below for the page shown. */
+  const refreshOverview = useRef<() => void>(() => {});
   useEffect(() => {
     let active = true;
-    const livePage = page === "overview" || page === "smartPause";
-    const intervalMs = livePage ? 1000 : 5000;
+    // Only "Smart pause" reads every second, for its live detection readings. The overview's
+    // counts tick on by themselves between two reads (`Remaining`): reading and redrawing the
+    // whole window every second cost about 1.8 % of a core (an M4, 2026-12-15).
+    const intervalMs = page === "smartPause" ? 1000 : OVERVIEW_EVERY_MS;
     const refresh = () => {
       if (document.hidden) return;
       void api.getOverview().then(
@@ -251,11 +266,12 @@ export function App() {
           const json = JSON.stringify(next);
           if (json === lastOverviewJson.current) return;
           lastOverviewJson.current = json;
-          setOverview(next);
+          show(next);
         },
         () => {},
       );
     };
+    refreshOverview.current = refresh;
     const onVisibility = () => {
       if (!document.hidden) refresh();
     };
@@ -264,16 +280,29 @@ export function App() {
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
+      refreshOverview.current = () => {};
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [page]);
 
+  // A count on the overview ran out: what comes next is the scheduler's to say. Asked a moment
+  // later, once its ticker (500 ms) has moved on, and once however many counts ran out.
+  const dueTimer = useRef<number | undefined>(undefined);
+  const onDue = useCallback(() => {
+    if (dueTimer.current !== undefined) return;
+    dueTimer.current = window.setTimeout(() => {
+      dueTimer.current = undefined;
+      refreshOverview.current();
+    }, 600);
+  }, []);
+  useEffect(() => () => window.clearTimeout(dueTimer.current), []);
+
   const act = useCallback(async (action: () => Promise<void>) => {
     try {
       await action();
       setFailure(null);
-      setOverview(await api.getOverview());
+      show(await api.getOverview());
     } catch (err) {
       setFailure({ text: errorMessage(err) });
     }
@@ -383,7 +412,7 @@ export function App() {
       {onboarding}
       <div className="app" inert={onboarding !== null || undefined}>
       {revealRun && <OnboardingCurtain run={revealRun} onFinished={() => setRevealRun(null)} />}
-      <div className="sky" aria-hidden="true">
+      <div className="sky" aria-hidden="true" ref={sky}>
         <i />
         <i />
         <i />
@@ -400,7 +429,7 @@ export function App() {
         <main aria-labelledby="page-title">
           {page === "overview" && overview && (
             <>
-              <StatusCard overview={overview} settings={saved} headline={headline} onPage={setPage}>
+              <StatusCard overview={overview} due={due} onDue={onDue} settings={saved} headline={headline} onPage={setPage}>
                 <div className="buttons" role="group" aria-label="Try it">
                   <button tabIndex={0} onClick={() => act(api.testBlink)}>Blink nudge</button>
                   <button tabIndex={0} onClick={() => act(() => api.takeBreak("short"))}>Eye break now</button>
@@ -905,7 +934,17 @@ function Detection({ signals, excludedApp, fullscreenElsewhere }: { signals: Ove
 }
 
 /** What Blink is doing and why, with the things to try under it (`children`). */
-function StatusCard({ overview, settings, headline: ref, onPage, children }: { overview: Overview; settings: Settings | null; headline: RefObject<HTMLDivElement | null>; onPage: (page: PageId) => void; children: ReactNode }) {
+function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, children }: {
+  overview: Overview;
+  /** When its counts of time left run out (`countdown.ts`). */
+  due: Deadlines;
+  /** A count ran out: read the overview again. */
+  onDue: () => void;
+  settings: Settings | null;
+  headline: RefObject<HTMLDivElement | null>;
+  onPage: (page: PageId) => void;
+  children: ReactNode;
+}) {
   const { status, signals } = overview;
   // Why reminders are waiting or look different, so that silence is never a mystery.
   let note: Note | null = null;
@@ -916,9 +955,13 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
   else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display: reminders are minimised there.", page: "reminders" };
   else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "never") note = { text: "A fullscreen app is on another display: reminders don’t show there.", page: "reminders" };
-  let headline = STATE_LABEL[status.state];
+  let headline: ReactNode = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {
-    headline = `${status.nextBreak.kind === "long" ? "Long break" : "Eye break"} in ${formatDuration(status.nextBreak.inMs)}`;
+    headline = (
+      <>
+        {status.nextBreak.kind === "long" ? "Long break" : "Eye break"} in <Remaining ms={status.nextBreak.inMs} until={due.nextBreak} onDue={onDue} />
+      </>
+    );
   } else if (status.state === "working") {
     headline = "Breaks are off";
   } else if (status.state === "offHours") {
@@ -926,14 +969,28 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
   } else if (status.state === "excluded") {
     headline = overview.excludedApp ? `Paused while ${overview.excludedApp} is open` : "Paused while an excluded app is open";
   } else if (status.state === "paused") {
-    headline = status.pausedUntil ? `Paused for ${formatDuration(status.pausedUntil - Date.now())}` : "Paused until you resume";
+    headline = status.pausedUntil ? (
+      <>
+        Paused for <Remaining ms={0} until={due.pausedUntil} onDue={onDue} />
+      </>
+    ) : (
+      "Paused until you resume"
+    );
   } else if (status.current) {
-    headline = `${status.current.phase === "break" ? "Break ends" : "Break starts"} in ${formatDuration(status.current.endsAt - Date.now())}`;
+    headline = (
+      <>
+        {status.current.phase === "break" ? "Break ends" : "Break starts"} in <Remaining ms={0} until={due.current} onDue={onDue} />
+      </>
+    );
   }
   return (
     <section className="hero status" aria-label="Status">
       <div className="headline" ref={ref} tabIndex={-1}>{headline}</div>
-      {status.nextBlinkInMs !== null && <div className="sub">Next blink nudge in {formatDuration(status.nextBlinkInMs)}</div>}
+      {status.nextBlinkInMs !== null && (
+        <div className="sub">
+          Next blink nudge in <Remaining ms={status.nextBlinkInMs} until={due.nextBlink} onDue={onDue} />
+        </div>
+      )}
       {note && (
         <div className={`note ${status.heldBy && !OWN_CHOICE.includes(status.heldBy) ? "held" : ""}`}>
           {note.text}
@@ -950,6 +1007,44 @@ function StatusCard({ overview, settings, headline: ref, onPage, children }: { o
       {children}
     </section>
   );
+}
+
+/**
+ * Time left, as `formatDuration` writes it. A count that runs (`until`, when it runs out on this
+ * window's clock) ticks down here once a second, redrawing only this text, and says when it runs
+ * out; a count that stands still shows `ms` as read. It stops while the window is hidden.
+ */
+function Remaining({ ms, until, onDue }: { ms: number; until: number | null; onDue: () => void }) {
+  const [, tick] = useState(0);
+  const due = useRef(onDue);
+  due.current = onDue;
+  useEffect(() => {
+    if (until === null) return;
+    // Only a count seen running out says so. One read as run out already stays at 0:00 until the
+    // next read: the scheduler holds a nudge that is due during a call, and asking again at once
+    // would go on for as long as the call does.
+    let running = until > Date.now();
+    let id: number | undefined;
+    const step = () => {
+      window.clearTimeout(id);
+      id = undefined;
+      if (document.hidden) return;
+      tick((n) => n + 1);
+      const left = until - Date.now();
+      if (left > 0) id = window.setTimeout(step, untilNextSecond(left));
+      else if (running) {
+        running = false;
+        due.current();
+      }
+    };
+    step();
+    document.addEventListener("visibilitychange", step);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener("visibilitychange", step);
+    };
+  }, [until]);
+  return <>{formatDuration(until === null ? ms : until - Date.now())}</>;
 }
 
 function Signal({ label, value, on = false }: { label: string; value: string; on?: boolean }) {

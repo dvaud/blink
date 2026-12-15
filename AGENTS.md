@@ -267,7 +267,11 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   a faint aurora behind the whole window, rising from the bottom left as on the app icon, each of its
   three lights drifting and back in about two minutes. Keep it faint and slow, moved by transforms only
   (stepped, so nothing is drawn between steps), still under reduced motion and while the window is
-  hidden, and off under "increase contrast". The sidebar and panels let a little of it through, and the
+  hidden, and off under "increase contrast". A timer moves it (`settings/sky.ts`), not a CSS
+  animation: WebKit doesn't hand a `steps()` animation to the compositor, and the timer costs half as
+  much (0.4 % of a core against 0.8 %, Safari on an M4, 2026-12-14). Don't make it a smooth CSS
+  animation either: that one costs macOS's WindowServer 25 % of a core, which Blink's own processes
+  don't show. The sidebar and panels let a little of it through, and the
   bar with the page's name covers it only once the page is scrolled. `settings-preview.mjs` checks the
   text's contrast under each light at its strongest (`--sky-1` to `--sky-3`). Its rules
   are scoped to `.app`, because the onboarding shares `settings.css` (the tokens, the base `button`,
@@ -278,6 +282,12 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   controls an explicit `tabIndex={0}`: macOS's WebKit leaves them out of the Tab order otherwise (unless
   "Keyboard navigation" is on). After changing the window, run `scripts/settings-preview.mjs`: it must
   report no axe violations, and look at its screenshots (dark, light, narrow, first run).
+  The window reads the overview every 5 s (`OVERVIEW_EVERY_MS`), and every second only on "Smart pause"
+  for its live detection readings. The Overview's counts tick on between two reads by themselves
+  (`Remaining` in `App.tsx`, `settings/countdown.ts`), redrawing only their text, and read the overview
+  again when they run out. Reading it every second redrew the whole window each time and cost 1.8 % of a
+  core, three quarters of what the open window cost (an M4, 2026-12-15). Don't put a value that changes
+  every second at the top of the tree.
 - A still frame is drawn again a few times a second (`MaterialLayer`), never just once: WebKit drops what a
   page drew while its window was hidden.
 - This Linux machine has no WebKitGTK headers, so the app can't be built on the host. Windows and macOS builds run
