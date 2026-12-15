@@ -127,10 +127,10 @@ pub fn run() {
             }
             // What a tester's log needs first: which reminders this run can show, and when.
             log::info!(
-                "reminders: style {:?}, over fullscreen apps {:?}, held during calls {}",
+                "reminders: style {:?}, over fullscreen apps {:?}, during calls {:?}",
                 settings.style,
                 settings.smart_pause.fullscreen,
-                settings.smart_pause.calls_enabled
+                settings.smart_pause.calls
             );
             log::info!("work hours: {}", settings.work_hours.describe());
             log::info!("excluded apps: {}", commands::describe_excluded(&settings));

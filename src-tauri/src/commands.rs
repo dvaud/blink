@@ -148,17 +148,20 @@ pub fn current_phase(app: AppHandle, window: WebviewWindow) -> Option<CurrentPha
 }
 
 #[tauri::command]
-pub async fn take_break(app: AppHandle, kind: BreakKind) -> CmdResult {
+pub async fn take_break(app: AppHandle, window: WebviewWindow, kind: BreakKind) -> CmdResult {
+    surfaces::clicked(&window);
     engine::command(&app, |s, now| s.take_break(kind, now))
 }
 
 #[tauri::command]
-pub async fn skip_break(app: AppHandle) -> CmdResult {
+pub async fn skip_break(app: AppHandle, window: WebviewWindow) -> CmdResult {
+    surfaces::clicked(&window);
     engine::command(&app, |s, now| s.skip(now))
 }
 
 #[tauri::command]
-pub async fn snooze_break(app: AppHandle) -> CmdResult {
+pub async fn snooze_break(app: AppHandle, window: WebviewWindow) -> CmdResult {
+    surfaces::clicked(&window);
     engine::command(&app, |s, now| s.snooze(now))
 }
 

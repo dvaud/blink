@@ -708,11 +708,25 @@ pub fn open_toast(app: &AppHandle) {
         .and_then(|window| {
             place(&window, rect)?;
             platform::prepare_overlay(&window);
+            #[cfg(target_os = "macos")]
+            platform::never_activate(&window);
             Ok(window)
         });
     if let Err(err) = built {
         log::error!("could not create the warning toast: {err}");
     }
+}
+
+/// A button of `window` was clicked. On the warning pill that leaves the user's app in front
+/// (macOS; on Windows the pill is a window that is never activated): an open settings window
+/// must not jump forward because the user snoozed a break.
+pub fn clicked(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if window.label() == TOAST {
+        platform::give_back_front(window.app_handle());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 /// Closes the toast after its fade-out, unless another warning is running by then.

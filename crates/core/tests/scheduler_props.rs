@@ -17,9 +17,10 @@
 
 use blink_core::scheduler::MAX_TICK_GAP_MS;
 use blink_core::{
-    BreakKind, CommandError, Event, FULLSCREEN_SETTLES_MS, FullscreenReminders, Hold, HoursStart,
-    LocalMillis, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings,
-    ReminderStyle, Scheduler, Settings, Signals, Snapshot, State, Status, Weekday, WorkHours,
+    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_SETTLES_MS, Hold, HoursStart,
+    LocalMillis, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, RemindPolicy,
+    ReminderSettings, ReminderStyle, Scheduler, Settings, Signals, Snapshot, State, Status,
+    Weekday, WorkHours,
 };
 use proptest::prelude::*;
 
@@ -96,12 +97,8 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
         (
             prop_oneof![5 => Just(true), 1 => Just(false)],
             prop_oneof![3 => 15u32..=300, 1 => 15u32..=3600],
-            prop_oneof![
-                Just(FullscreenReminders::Never),
-                Just(FullscreenReminders::Minimal),
-                Just(FullscreenReminders::Always)
-            ],
-            any::<bool>(),
+            arb_policy(),
+            arb_policy(),
         ),
         arb_work_hours(),
     )
@@ -121,12 +118,28 @@ fn arb_settings_with(max_interval: u32, max_break: u32) -> impl Strategy<Value =
                     s.smart_pause.idle_enabled,
                     s.smart_pause.idle_threshold_secs,
                     s.smart_pause.fullscreen,
-                    s.smart_pause.calls_enabled,
+                    s.smart_pause.calls,
                 ) = smart;
                 assert_eq!(s.validate(), Ok(()), "the strategy makes valid settings");
                 s
             },
         )
+}
+
+fn arb_policy() -> impl Strategy<Value = RemindPolicy> {
+    prop_oneof![
+        Just(RemindPolicy::Never),
+        Just(RemindPolicy::Minimal),
+        Just(RemindPolicy::Always)
+    ]
+}
+
+fn next_policy(policy: RemindPolicy) -> RemindPolicy {
+    match policy {
+        RemindPolicy::Never => RemindPolicy::Minimal,
+        RemindPolicy::Minimal => RemindPolicy::Always,
+        RemindPolicy::Always => RemindPolicy::Never,
+    }
 }
 
 fn arb_settings() -> impl Strategy<Value = Settings> {
@@ -412,6 +425,10 @@ struct Harness {
     /// Since when a fullscreen app has counted as in front without a break in it: a warning
     /// that is showing gives way to it only after `FULLSCREEN_SETTLES_MS`.
     fullscreen_since: Option<Millis>,
+    /// Since when the microphone has been in use, where calls count, and whether that is long
+    /// enough to be a call.
+    call_since: Option<Millis>,
+    on_call: bool,
     due: [Due; 2],
     /// Active time since the blink, eye-break and long-break timers were surely last reset:
     /// a timer never runs ahead of it.
@@ -459,6 +476,8 @@ impl Harness {
             hold: None,
             fullscreen_attended: false,
             fullscreen_since: None,
+            call_since: None,
+            on_call: false,
             due: [Due::Off; 2],
             since: [0; 3],
             seen: EPOCH,
@@ -541,13 +560,9 @@ impl Harness {
                     Toggle::Short => s.short_break.enabled ^= true,
                     Toggle::Long => s.long_break.enabled ^= true,
                     Toggle::Fullscreen => {
-                        s.smart_pause.fullscreen = match s.smart_pause.fullscreen {
-                            FullscreenReminders::Never => FullscreenReminders::Minimal,
-                            FullscreenReminders::Minimal => FullscreenReminders::Always,
-                            FullscreenReminders::Always => FullscreenReminders::Never,
-                        }
+                        s.smart_pause.fullscreen = next_policy(s.smart_pause.fullscreen);
                     }
-                    Toggle::Calls => s.smart_pause.calls_enabled ^= true,
+                    Toggle::Calls => s.smart_pause.calls = next_policy(s.smart_pause.calls),
                     Toggle::Idle => s.smart_pause.idle_enabled ^= true,
                 }
                 self.set_settings(s);
@@ -580,7 +595,8 @@ impl Harness {
         let s = self.s.settings();
         s.style == ReminderStyle::Minimal
             || outlasted
-            || (s.smart_pause.fullscreen == FullscreenReminders::Minimal && fullscreen)
+            || (s.smart_pause.fullscreen == RemindPolicy::Minimal && fullscreen)
+            || (s.smart_pause.calls == RemindPolicy::Minimal && self.on_call)
     }
 
     /// Whether a break snoozed `snoozes` times in a row comes back in its minimal form: from
@@ -619,7 +635,16 @@ impl Harness {
         // `MAX_UNATTENDED_MS` at most (unless "pause while away" is off), and time away counts
         // from the last input or the end of the call, whichever is later.
         let attended = !smart.idle_enabled || sig.idle_ms < MAX_UNATTENDED_MS;
-        let in_call = smart.calls_enabled && sig.in_call && attended;
+        let in_call = smart.calls != RemindPolicy::Always && sig.in_call && attended;
+        // Only a microphone that has been in use for a while is a call; until then it may be
+        // dictation, and reminders wait.
+        self.call_since = match self.call_since {
+            Some(since) if in_call && !slept && !set_back => Some(since),
+            _ => in_call.then_some(now),
+        };
+        self.on_call = self
+            .call_since
+            .is_some_and(|since| now.saturating_sub(since) >= CALL_SETTLES_MS);
         let fullscreen = sig.fullscreen && attended;
         let engaged = in_call || fullscreen;
         if engaged {
@@ -675,9 +700,9 @@ impl Harness {
         // What holds the reminders, by the README: the microphone, or a fullscreen app whose
         // reminders wait. Not for ever: `MAX_HOLD_MS` at a stretch, which time asleep, a clock
         // set back and a pause break.
-        let reason = if in_call {
+        let reason = if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
             Some(Hold::Call)
-        } else if fullscreen && smart.fullscreen == FullscreenReminders::Never {
+        } else if fullscreen && smart.fullscreen == RemindPolicy::Never {
             Some(Hold::Fullscreen)
         } else {
             None
@@ -1618,6 +1643,9 @@ impl Harness {
         self.last_engaged = None;
         self.hold = None;
         self.fullscreen_attended = false;
+        self.fullscreen_since = None;
+        self.call_since = None;
+        self.on_call = false;
         self.due = [Due::Off; 2];
         self.unseen.clear();
         self.last_tick_mono = 0;
@@ -1677,9 +1705,9 @@ proptest! {
         // Hours of the user's own would hold them for as long as they say.
         s.work_hours.enabled = false;
         if call {
-            s.smart_pause.calls_enabled = true;
+            s.smart_pause.calls = RemindPolicy::Never;
         } else {
-            s.smart_pause.fullscreen = FullscreenReminders::Never;
+            s.smart_pause.fullscreen = RemindPolicy::Never;
         }
         h.step(&Step::SetSettings(Box::new(s)));
         h.step(&Step::Resume);
@@ -1732,7 +1760,7 @@ proptest! {
         let mut h = Harness::new(settings.clone());
         h.tick();
         // A fullscreen app that doesn't hold the reminders, or none.
-        h.step(&Step::Fullscreen(fullscreen && settings.smart_pause.fullscreen != FullscreenReminders::Never));
+        h.step(&Step::Fullscreen(fullscreen && settings.smart_pause.fullscreen != RemindPolicy::Never));
         let longest = [settings.short_break, settings.long_break]
             .iter()
             .filter(|r| r.enabled)

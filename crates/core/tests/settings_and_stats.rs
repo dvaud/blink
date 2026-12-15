@@ -1,6 +1,6 @@
 use blink_core::{
-    BreakChime, BreakKind, DayStats, DesktopApp, Event, FullscreenReminders, Outcome,
-    ReminderStyle, Settings, Stats, open_excluded,
+    BreakChime, BreakKind, DayStats, DesktopApp, Event, Outcome, RemindPolicy, ReminderStyle,
+    Settings, Stats, open_excluded,
 };
 
 #[test]
@@ -55,27 +55,24 @@ fn loading_fills_missing_fields_and_clamps_bad_values() {
 fn reminders_are_full_and_minimal_over_fullscreen_by_default() {
     let defaults = Settings::default();
     assert_eq!(defaults.style, ReminderStyle::Full);
-    assert_eq!(
-        defaults.smart_pause.fullscreen,
-        FullscreenReminders::Minimal
-    );
+    assert_eq!(defaults.smart_pause.fullscreen, RemindPolicy::Minimal);
     // A file that says nothing about either gets the defaults.
     let bare = Settings::from_json(r#"{"strictMode": true}"#).unwrap();
     assert_eq!(bare.style, ReminderStyle::Full);
-    assert_eq!(bare.smart_pause.fullscreen, FullscreenReminders::Minimal);
+    assert_eq!(bare.smart_pause.fullscreen, RemindPolicy::Minimal);
     let new = Settings::from_json(r#"{"style": "minimal", "smartPause": {"fullscreen": "never"}}"#)
         .unwrap();
     assert_eq!(new.style, ReminderStyle::Minimal);
-    assert_eq!(new.smart_pause.fullscreen, FullscreenReminders::Never);
+    assert_eq!(new.smart_pause.fullscreen, RemindPolicy::Never);
     // A choice this version doesn't know falls back without losing the rest.
     let odd = Settings::from_json(
         r#"{"style": "tiny", "strictMode": true, "smartPause": {"fullscreen": "sometimes", "callsEnabled": false}}"#,
     )
     .unwrap();
     assert_eq!(odd.style, ReminderStyle::Full);
-    assert_eq!(odd.smart_pause.fullscreen, FullscreenReminders::Minimal);
+    assert_eq!(odd.smart_pause.fullscreen, RemindPolicy::Minimal);
     assert!(odd.strict_mode);
-    assert!(!odd.smart_pause.calls_enabled);
+    assert_eq!(odd.smart_pause.calls, RemindPolicy::Always);
 }
 
 #[test]
@@ -90,36 +87,36 @@ fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
     // reminders and reminders as usual were choices, and stay.
     assert_eq!(
         load(r#"{"fullscreenEnabled": true, "fullscreenMinimal": false}"#),
-        FullscreenReminders::Minimal
+        RemindPolicy::Minimal
     );
     assert_eq!(
         load(r#"{"fullscreenEnabled": true, "fullscreenMinimal": true}"#),
-        FullscreenReminders::Minimal
+        RemindPolicy::Minimal
     );
     assert_eq!(
         load(r#"{"fullscreenEnabled": false, "fullscreenMinimal": false}"#),
-        FullscreenReminders::Always
+        RemindPolicy::Always
     );
     // The second switch did nothing while the first was off.
     assert_eq!(
         load(r#"{"fullscreenEnabled": false, "fullscreenMinimal": true}"#),
-        FullscreenReminders::Always
+        RemindPolicy::Always
     );
     // A file from before the second switch existed.
     assert_eq!(
         load(r#"{"fullscreenEnabled": true}"#),
-        FullscreenReminders::Minimal
+        RemindPolicy::Minimal
     );
     assert_eq!(
         load(r#"{"fullscreenEnabled": false}"#),
-        FullscreenReminders::Always
+        RemindPolicy::Always
     );
     // The new field wins over leftovers of the old ones, and the rest of the group is kept.
     let mixed = Settings::from_json(
         r#"{"smartPause": {"fullscreen": "always", "fullscreenEnabled": true, "idleEnabled": false}}"#,
     )
     .unwrap();
-    assert_eq!(mixed.smart_pause.fullscreen, FullscreenReminders::Always);
+    assert_eq!(mixed.smart_pause.fullscreen, RemindPolicy::Always);
     assert!(!mixed.smart_pause.idle_enabled);
     // What is saved is the new format only, at the new version.
     let saved = Settings::from_json(r#"{"smartPause": {"fullscreenEnabled": false}}"#)
@@ -131,6 +128,35 @@ fn the_two_fullscreen_switches_of_version_1_become_the_one_choice() {
         Settings::from_json(&saved).unwrap().version,
         blink_core::settings::SETTINGS_VERSION
     );
+}
+
+#[test]
+fn the_switch_for_calls_of_version_2_becomes_the_choice() {
+    let load = |smart: &str| {
+        Settings::from_json(&format!(r#"{{"version": 2, "smartPause": {smart}}}"#))
+            .unwrap()
+            .smart_pause
+    };
+    // Holding was the default nobody had to choose: it becomes today's. Off was a choice.
+    let on = load(r#"{"fullscreen": "never", "callsEnabled": true}"#);
+    assert_eq!(on.calls, RemindPolicy::Minimal);
+    assert_eq!(on.fullscreen, RemindPolicy::Never);
+    let off = load(r#"{"fullscreen": "minimal", "callsEnabled": false}"#);
+    assert_eq!(off.calls, RemindPolicy::Always);
+    // Both generations of switches in one file, and a file without any.
+    let old = load(r#"{"fullscreenEnabled": false, "callsEnabled": false}"#);
+    assert_eq!(
+        (old.fullscreen, old.calls),
+        (RemindPolicy::Always, RemindPolicy::Always)
+    );
+    assert_eq!(load("{}").calls, RemindPolicy::Minimal);
+    // The new field wins over a leftover of the old one, and only it is saved.
+    let new = Settings::from_json(r#"{"smartPause": {"calls": "never", "callsEnabled": false}}"#)
+        .unwrap();
+    assert_eq!(new.smart_pause.calls, RemindPolicy::Never);
+    let saved = new.to_json();
+    assert!(saved.contains(r#""calls": "never""#));
+    assert!(!saved.contains("callsEnabled"));
 }
 
 #[test]

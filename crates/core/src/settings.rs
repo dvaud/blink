@@ -9,8 +9,9 @@ use std::fmt;
 use ts_rs::TS;
 
 /// Bumped when the settings format changes incompatibly; older files are migrated on load
-/// (`migrate`). Version 2 replaced the two fullscreen switches with [`FullscreenReminders`].
-pub const SETTINGS_VERSION: u32 = 2;
+/// (`migrate`). Version 2 replaced the two fullscreen switches with [`RemindPolicy`], version 3
+/// the switch for calls.
+pub const SETTINGS_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(default, rename_all = "camelCase")]
@@ -90,11 +91,13 @@ pub enum ReminderStyle {
     Minimal,
 }
 
-/// Whether reminders play while a fullscreen app (a film, a game, slides) is in front.
+/// Whether reminders play while the user is busy with something they might disturb: a fullscreen
+/// app in front (a film, a game, slides), or a call. Where both are, the one that asks for less
+/// decides.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum FullscreenReminders {
-    /// They wait until the app is no longer fullscreen.
+pub enum RemindPolicy {
+    /// They wait until it is over.
     Never,
     /// They play on time in their minimal form, which covers and stops nothing.
     #[default]
@@ -121,9 +124,10 @@ pub struct SmartPause {
     /// Seconds without input after which the user counts as away.
     pub idle_threshold_secs: u32,
     /// What reminders do while a fullscreen app (video, game, presentation) is in front.
-    pub fullscreen: FullscreenReminders,
-    /// Hold reminders while the microphone is in use (calls, meetings).
-    pub calls_enabled: bool,
+    pub fullscreen: RemindPolicy,
+    /// What reminders do during a call or meeting (the microphone is in use). With `always` the
+    /// microphone is ignored.
+    pub calls: RemindPolicy,
 }
 
 /// An app on the user's computer, as the OS names it.
@@ -194,8 +198,8 @@ impl Default for SmartPause {
         Self {
             idle_enabled: true,
             idle_threshold_secs: 2 * 60,
-            fullscreen: FullscreenReminders::default(),
-            calls_enabled: true,
+            fullscreen: RemindPolicy::default(),
+            calls: RemindPolicy::default(),
         }
     }
 }
@@ -456,11 +460,31 @@ fn migrate(saved: &mut Value) {
     {
         obj.insert("breakEndChime".into(), Value::String("modern".into()));
     }
-    // Version 1 had two switches: `fullscreenEnabled` (treat fullscreen apps specially) and
-    // `fullscreenMinimal` (minimal reminders there instead of none).
     let Some(smart) = saved.get_mut("smartPause").and_then(Value::as_object_mut) else {
         return;
     };
+    migrate_calls(smart);
+    migrate_fullscreen(smart);
+}
+
+fn policy(choice: RemindPolicy) -> Value {
+    serde_json::to_value(choice).expect("the choice serializes")
+}
+
+/// Up to version 2 there was one switch, `callsEnabled`: hold reminders during calls. It was on
+/// unless the user turned it off, so on says nothing about what they wanted and becomes today's
+/// default; off was a choice, and stays.
+fn migrate_calls(smart: &mut serde_json::Map<String, Value>) {
+    if !smart.contains_key("calls")
+        && smart.get("callsEnabled").and_then(Value::as_bool) == Some(false)
+    {
+        smart.insert("calls".into(), policy(RemindPolicy::Always));
+    }
+}
+
+/// Version 1 had two switches: `fullscreenEnabled` (treat fullscreen apps specially) and
+/// `fullscreenMinimal` (minimal reminders there instead of none).
+fn migrate_fullscreen(smart: &mut serde_json::Map<String, Value>) {
     if smart.contains_key("fullscreen") {
         return;
     }
@@ -473,14 +497,11 @@ fn migrate(saved: &mut Value) {
     // says nothing about what the user wanted: it becomes today's default like any other
     // untouched setting. The two things a user had to choose are kept.
     let choice = match (enabled.unwrap_or(true), minimal.unwrap_or(false)) {
-        (false, _) => FullscreenReminders::Always,
-        (true, true) => FullscreenReminders::Minimal,
-        (true, false) => FullscreenReminders::default(),
+        (false, _) => RemindPolicy::Always,
+        (true, true) => RemindPolicy::Minimal,
+        (true, false) => RemindPolicy::default(),
     };
-    smart.insert(
-        "fullscreen".into(),
-        serde_json::to_value(choice).expect("the choice serializes"),
-    );
+    smart.insert("fullscreen".into(), policy(choice));
 }
 
 /// JSON pointers (`/blink/enabled`) to every non-object value in `value`.

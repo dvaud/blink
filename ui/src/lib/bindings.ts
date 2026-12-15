@@ -84,7 +84,7 @@ export type BreakChime = "kalimba" | "marimba" | "feltPiano" | "modern";
 
 export type ReminderStyle = "full" | "minimal";
 
-export type FullscreenReminders = "never" | "minimal" | "always";
+export type RemindPolicy = "never" | "minimal" | "always";
 
 export type ReminderSettings = { enabled: boolean, 
 /**
@@ -108,11 +108,12 @@ idleThresholdSecs: number,
 /**
  * What reminders do while a fullscreen app (video, game, presentation) is in front.
  */
-fullscreen: FullscreenReminders, 
+fullscreen: RemindPolicy, 
 /**
- * Hold reminders while the microphone is in use (calls, meetings).
+ * What reminders do during a call or meeting (the microphone is in use). With `always` the
+ * microphone is ignored.
  */
-callsEnabled: boolean, };
+calls: RemindPolicy, };
 
 export type DesktopApp = { 
 /**
@@ -254,7 +255,7 @@ idleMs: number,
  */
 fullscreen: boolean, 
 /**
- * The microphone is in use (a call or meeting).
+ * The microphone is in use (a call or meeting, [`crate::microphone::in_use`]).
  */
 inCall: boolean, 
 /**

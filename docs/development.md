@@ -178,7 +178,14 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 5. **Idle**: stop touching the keyboard and mouse. The idle counter (Settings → Advanced → Detection right
    now) climbs, and after 2 min the state becomes "Away".
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
-   "Microphone in use" (under Advanced) turns yes, the state becomes "Holding reminders", and a due break waits until you stop.
+   "Microphone in use" (under Advanced) turns yes and the state becomes "Holding reminders". After a minute it is active
+   again, the Overview says that reminders are minimised, and a due break comes as its line, without a warning. A
+   microphone in use for less than a minute (dictation) only delays a due break, which then comes in full. With "Remind
+   during calls" on *Never*, a due break waits until you stop; with *Always* it covers the call.
+   macOS: also with a microphone that is not the default input (choose another one in the call's own settings); Blink.log
+   names the kind (`microphone: in use: the built-in one, not the default input`). Music on a headset must leave it at "no".
+   **The pill** (macOS): with the settings window open behind the app you work in, click Snooze or Skip on the warning.
+   Your app stays in front and settings stays where it was.
 7. **Fullscreen**: play a video fullscreen. "Fullscreen app" (under Advanced) says "in front", and the status card
    says that reminders are minimised. Leave fullscreen: it says "no" within 2 s. It must stay "no" for a window
    that is merely maximised, and while a utility that dims or tints the whole screen is running. macOS: try the
@@ -299,14 +306,19 @@ timers.
   screen that takes the keyboard and the chime then go to a display that shows the reminder in full. A mistake
   in the second reading costs a line in place of a break screen on one display and never holds a reminder back;
   the display you work on is never the one that steps back.
-- macOS fullscreen detection reads the window list, front to back: a display has a fullscreen app when the
-  app whose window is in front there has a window that covers the display, or covers all of it below the notch
-  in a Space with no other app's windows and no desktop behind it. You are "in" it when it is the app in front
-  and its frontmost window is on that display. Two apps side by side in one fullscreen Space are not treated as
-  fullscreen. On a Mac with a notch whose desktop icons are disabled altogether (`CreateDesktop = false`), a
-  single maximised window alone on a desktop may look like a fullscreen Space and get minimised reminders. A
-  window of an app that is not in front must be opaque to count: a dimming utility's veil over the other
-  display does not.
+- macOS fullscreen detection reads the window list. An app in a fullscreen Space is known by the window macOS lays
+  behind it (its window manager's "Fullscreen Backdrop") with no desktop there, whatever windows the app is made of.
+  Recorded on macOS 27; where that window is missing, the app must fill the screen (below a notch, if there is one)
+  and be alone on it. Elsewhere a display has a fullscreen app when the app whose window is in front there covers it.
+  Reminders count you as in it when it is the app in front and its frontmost window is on that display. Two apps side
+  by side in one fullscreen Space are not treated as fullscreen. On a Mac with a notch whose desktop icons are
+  disabled altogether (`CreateDesktop = false`), a single maximised window alone on a desktop may look like a
+  fullscreen Space and get minimised reminders. On an ordinary desktop a window of an app that is not in front must be
+  opaque to count: a dimming utility's veil over the other display does not. A window that may be fullscreen and was
+  not counted leaves a line in Blink.log with what spoke against it (`fullscreen: not counted: …`), when that changes
+  and when a call begins. The rule by the backdrop has not been seen at work in the app on a Mac yet. It was written
+  after a fullscreen call in Chrome (by the macOS log probably an installed web app) was missed on 15 December 2026; if
+  that happens again, that line is what to look for.
 - Windows: whether you are in a fullscreen app is what Windows itself reports (the state it holds its own
   notifications by), which says nothing about the monitor. So the app windows are measured too: a monitor has a
   fullscreen app when the app window in front on it covers it exactly (a maximised window overhangs it by its
@@ -318,8 +330,11 @@ timers.
 - Windows microphone detection checks both the OS app list and whether the audio engine has an active
   recording stream (avoiding stale entries from crashed apps). An app that genuinely keeps the microphone open
   all day (a noise filter, a voice chat left connected, a streaming tool) still counts as a call.
-- macOS microphone detection watches the default input device. A headset used for both input and output may
-  count as "in use" while audio plays.
+- macOS microphone detection watches every microphone, and reads whether a device runs (`blink_core::microphone`
+  decides, with tests). A device that also plays (a USB headset) counts only while some process records; before
+  macOS 14.2, which can't tell, only if it is the default input, and then also while it just plays. Virtual
+  devices count only as the default input. A visualiser that records the computer's own sound while music plays
+  on a USB headset can pass for a call.
 - An excluded app is known on Windows by its program file's name (`chrome.exe`), so two programs with the
   same file name count as one (every Java app is `javaw.exe`), and it counts as open while it has a window
   (minimised too), not while it only sits in the notification area. On macOS it is known by its bundle

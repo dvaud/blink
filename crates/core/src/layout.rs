@@ -5,7 +5,7 @@
 //! Windows (consistent across mixed-DPI monitors there) and points on macOS. [`Display::scale`]
 //! converts the points a design is drawn in to desktop units.
 
-use crate::settings::FullscreenReminders;
+use crate::settings::RemindPolicy;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -141,7 +141,7 @@ pub enum Form {
 
 /// How one reminder is laid out over the displays, decided when it starts from where the
 /// fullscreen apps are then. A fullscreen app is never covered unless the user chose so
-/// ([`FullscreenReminders::Always`]): on a display that has one while the user works on another,
+/// ([`RemindPolicy::Always`]): on a display that has one while the user works on another,
 /// the reminder is only its hairline, or nothing where reminders never play over fullscreen
 /// apps. The default plan draws every display as the scheduler sent the reminder.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -155,11 +155,11 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn new(displays: &[Display], fullscreen: &Fullscreen, policy: FullscreenReminders) -> Self {
+    pub fn new(displays: &[Display], fullscreen: &Fullscreen, policy: RemindPolicy) -> Self {
         let form = match policy {
-            FullscreenReminders::Always => return Self::default(),
-            FullscreenReminders::Minimal => Form::Minimal,
-            FullscreenReminders::Never => Form::Hidden,
+            RemindPolicy::Always => return Self::default(),
+            RemindPolicy::Minimal => Form::Minimal,
+            RemindPolicy::Never => Form::Hidden,
         };
         let aside = aside(displays, fullscreen);
         if aside.is_empty() {
@@ -233,6 +233,11 @@ pub const NORMAL_LAYER: i64 = 0;
 /// The level of the desktop's icons (`kCGDesktopIconWindowLevel`): Finder keeps a window of the
 /// size of the screen there on every ordinary desktop, and none in a fullscreen Space.
 pub const DESKTOP_ICON_LAYER: i64 = -2_147_483_603;
+/// The level of the window macOS itself lays behind a fullscreen app ("Fullscreen Backdrop", of
+/// its window manager), one above the desktop picture: every fullscreen Space has it, and no
+/// ordinary desktop. Other apps may use the level (a moving wallpaper), but then the desktop's
+/// icons are there too.
+pub const FULLSCREEN_BACKDROP_LAYER: i64 = -2_147_483_622;
 /// A window fainter than this is not what the user is looking at. Utilities that dim or tint the
 /// screen keep faint windows of the size of the screen open all day.
 const VISIBLE_ALPHA: f64 = 0.5;
@@ -279,22 +284,66 @@ fn to_look_at(w: &ScreenWindow) -> bool {
         && w.rect.height >= HELPER_SIZE
 }
 
-/// The app that is fullscreen on `display`, if one is: the app whose window is in front there
-/// (`windows` is front to back), when one of its windows covers the display. On a display with
-/// a notch a fullscreen window stays below the notch, and then measures exactly like a window
-/// that was merely made as large as the desktop allows; what tells them apart is the Space. A
-/// fullscreen Space holds nothing but the one app: no other app's windows, and no desktop
-/// behind it.
+/// A window of the size of `display` on `layer`.
+fn backed_by(layer: i64, display: Rect, windows: &[ScreenWindow]) -> bool {
+    windows
+        .iter()
+        .any(|w| w.layer == layer && fills(w.rect, display, 0.0))
+}
+
+/// `display` shows a fullscreen Space, by macOS's own word: its backdrop is there and the desktop
+/// is not.
+fn fullscreen_space(display: Rect, windows: &[ScreenWindow]) -> bool {
+    backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows)
+        && !backed_by(DESKTOP_ICON_LAYER, display, windows)
+}
+
+/// Two windows share `display` side by side, from its left edge to its right one (Split View),
+/// and none spans it.
+fn split(display: Rect, windows: &[ScreenWindow]) -> bool {
+    let mut tall = windows
+        .iter()
+        .filter(|w| to_look_at(w) && is_on(w.rect, display))
+        .filter(|w| w.alpha >= OPAQUE_ALPHA && w.rect.height > display.height / 2.0)
+        .map(|w| {
+            let left = w.rect.x < display.x + EDGE_SLACK;
+            let right = w.rect.x + w.rect.width > display.x + display.width - EDGE_SLACK;
+            (left, right)
+        });
+    let spanned = tall.clone().any(|edges| edges == (true, true));
+    !spanned && tall.clone().any(|(left, _)| left) && tall.any(|(_, right)| right)
+}
+
+/// What makes a display's app a fullscreen one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    /// The display shows a fullscreen Space. Whoever works there is in the fullscreen app,
+    /// whichever process the window in front belongs to.
+    Space,
+    /// A window of this process covers the display (a film or a game on an ordinary desktop).
+    App(i64),
+}
+
+/// What is fullscreen on `display`, if anything (`windows` is front to back).
 ///
-/// Only the app in front on the display counts. Other apps keep windows of the size of the
-/// screen open without being fullscreen in any sense the user would recognise (a dimming
-/// utility's veil did, and held every reminder back for as long as it ran); for the same reason
-/// a window of an app that is not `front_app` must be opaque to count.
-fn fullscreen_app_on(
-    display: Rect,
-    windows: &[ScreenWindow],
-    front_app: Option<i64>,
-) -> Option<i64> {
+/// A fullscreen Space is known by what macOS lays behind it ([`fullscreen_space`]), and then
+/// neither the size of the app's windows nor whose they are matters: a browser draws its toolbar
+/// as a window of its own above a shorter one, a web app's window belongs to another process than
+/// the browser's panels over it, and other apps' small windows float over any Space. Judging by
+/// those once let breaks cover a fullscreen call. Two apps side by side are not fullscreen.
+///
+/// Otherwise it is the app whose window is in front there, when one of its windows covers the
+/// display. On a display with a notch a fullscreen window stays below the notch, and then measures
+/// exactly like a window that was merely made as large as the desktop allows; without the
+/// backdrop (a macOS that doesn't have it) it counts only when there is no other app's window and
+/// no desktop behind it. Only the app in front on the display counts. Other apps keep windows of
+/// the size of the screen open without being fullscreen in any sense the user would recognise (a
+/// dimming utility's veil did, and held every reminder back for as long as it ran); for the same
+/// reason a window of an app that is not `front_app` must be opaque to count.
+fn cover_on(display: Rect, windows: &[ScreenWindow], front_app: Option<i64>) -> Option<Cover> {
+    if fullscreen_space(display, windows) {
+        return (!split(display, windows)).then_some(Cover::Space);
+    }
     let mut seen = windows
         .iter()
         .filter(|w| to_look_at(w) && is_on(w.rect, display));
@@ -305,22 +354,20 @@ fn fullscreen_app_on(
             .any(|w| w.owner == app && solid(w) && fills(w.rect, display, strip))
     };
     if covers(0.0) {
-        return Some(app);
+        return Some(Cover::App(app));
     }
     let below_the_notch = covers(NOTCH_STRIP);
     let alone = seen.all(|w| w.owner == app);
-    let desktop_behind = windows
-        .iter()
-        .any(|w| w.layer == DESKTOP_ICON_LAYER && fills(w.rect, display, 0.0));
-    (below_the_notch && alone && !desktop_behind).then_some(app)
+    let desktop_behind = backed_by(DESKTOP_ICON_LAYER, display, windows);
+    (below_the_notch && alone && !desktop_behind).then_some(Cover::App(app))
 }
 
 /// macOS: where the fullscreen apps are. `windows` is everything on screen but Blink's own
 /// windows, front to back, the desktop's own windows included; `front_app` is the process id of
 /// the app in front (`None`: Blink itself, or nobody).
 ///
-/// The window the user is working in is fullscreen when the app in front is the fullscreen app
-/// on the display that holds its frontmost window. So a film on one display does not make the
+/// The window the user is working in is fullscreen when the display that holds the frontmost
+/// window of the app in front shows a fullscreen Space, or is covered by that app. So a film on one display does not make the
 /// same browser's ordinary window on another display "fullscreen". An app in front without a
 /// window of its own (a launcher's panel) leaves the user where they were: in front of the
 /// fullscreen apps, if every display has one.
@@ -329,17 +376,21 @@ pub fn fullscreen(
     windows: &[ScreenWindow],
     front_app: Option<i64>,
 ) -> Fullscreen {
-    let apps: Vec<Option<i64>> = displays
+    let covers: Vec<Option<Cover>> = displays
         .iter()
-        .map(|&d| fullscreen_app_on(d, windows, front_app))
+        .map(|&d| cover_on(d, windows, front_app))
         .collect();
     let front_window =
         front_app.and_then(|front| windows.iter().find(|w| w.owner == front && to_look_at(w)));
     let front_at = front_window.and_then(|w| displays.iter().position(|&d| is_on(w.rect, d)));
     let in_front = match (front_app, front_at) {
-        (Some(front), Some(at)) => apps[at] == Some(front),
+        (Some(front), Some(at)) => match covers[at] {
+            Some(Cover::Space) => true,
+            Some(Cover::App(app)) => app == front,
+            None => false,
+        },
         (Some(_), None) => {
-            front_window.is_none() && !apps.is_empty() && apps.iter().all(Option::is_some)
+            front_window.is_none() && !covers.is_empty() && covers.iter().all(Option::is_some)
         }
         (None, _) => false,
     };
@@ -347,13 +398,89 @@ pub fn fullscreen(
         in_front,
         displays: displays
             .iter()
-            .zip(&apps)
+            .zip(&covers)
             .enumerate()
-            .filter(|(i, (_, app))| app.is_some() && (in_front || Some(*i) != front_at))
+            .filter(|(i, (_, cover))| cover.is_some() && (in_front || Some(*i) != front_at))
             .map(|(_, (&d, _))| d)
             .collect(),
         front_display: front_at.map(|at| displays[at]),
     }
+}
+
+/// macOS: a window in front that [`fullscreen`] did not take for a fullscreen app although it may
+/// be one, with all that was weighed. For the log: a reminder that covered a fullscreen app is
+/// explained by the line it makes there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NearMiss {
+    pub display: Rect,
+    /// The window in question: the one that is as large as a fullscreen one, or else the
+    /// frontmost.
+    pub window: ScreenWindow,
+    /// It belongs to the app in front.
+    pub of_front_app: bool,
+    /// It is as large as a fullscreen window.
+    pub fills: bool,
+    /// The desktop is behind it, as it is on every ordinary Space.
+    pub desktop_behind: bool,
+    /// The backdrop of a fullscreen Space is behind it.
+    pub backdrop: bool,
+    /// Other apps' windows to look at on the same display, front to back.
+    pub others: Vec<ScreenWindow>,
+}
+
+impl NearMiss {
+    /// What it comes down to: the log has a line when this changes, not for every window the
+    /// user goes to.
+    pub fn gist(&self) -> [bool; 5] {
+        [
+            self.of_front_app,
+            self.fills,
+            self.desktop_behind,
+            self.backdrop,
+            self.others.is_empty(),
+        ]
+    }
+}
+
+/// The [`NearMiss`] on the display the user works on (the first one with a window, if that is
+/// not known). `None` when the user is in a fullscreen app, and for an ordinary window on an
+/// ordinary desktop. A merely maximised window is a near miss as well: below a notch it measures
+/// like a fullscreen one, and telling the two apart is what may have gone wrong.
+pub fn near_miss(
+    displays: &[Rect],
+    windows: &[ScreenWindow],
+    front_app: Option<i64>,
+) -> Option<NearMiss> {
+    let seen = fullscreen(displays, windows, front_app);
+    if seen.in_front {
+        return None;
+    }
+    let on = |display: Rect| {
+        windows
+            .iter()
+            .filter(move |w| to_look_at(w) && is_on(w.rect, display))
+    };
+    let display = seen
+        .front_display
+        .or_else(|| displays.iter().copied().find(|&d| on(d).next().is_some()))?;
+    let top = on(display).next()?.owner;
+    let owner = front_app
+        .filter(|&front| on(display).any(|w| w.owner == front))
+        .unwrap_or(top);
+    let as_large = on(display).find(|w| w.owner == owner && fills(w.rect, display, NOTCH_STRIP));
+    let desktop_behind = backed_by(DESKTOP_ICON_LAYER, display, windows);
+    if as_large.is_none() && desktop_behind {
+        return None;
+    }
+    Some(NearMiss {
+        display,
+        window: *as_large.or_else(|| on(display).find(|w| w.owner == owner))?,
+        of_front_app: Some(owner) == front_app,
+        fills: as_large.is_some(),
+        desktop_behind,
+        backdrop: backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows),
+        others: on(display).filter(|w| w.owner != owner).copied().collect(),
+    })
 }
 
 /// macOS: whether the window the user is working in is fullscreen ([`fullscreen`]).

@@ -1,4 +1,4 @@
-import type { FullscreenReminders, Settings } from "../lib/api";
+import type { RemindPolicy, Settings } from "../lib/api";
 
 export type OnboardingStep = "blink" | "light" | "rhythm" | "ready";
 
@@ -73,11 +73,12 @@ export const CUSTOM_PRESET = {
 } as const;
 
 /**
- * How reminders play over a fullscreen app. The labels say how, not when, and reuse the words of
- * the preview's style switch (Full / Minimised), so the row reads without a line of explanation.
+ * How reminders play over a fullscreen app, and during a call. The labels say how, not when, and
+ * reuse the words of the preview's style switch (Full / Minimised), so the rows read without a line
+ * of explanation.
  */
-export const FULLSCREEN_OPTIONS: readonly {
-  value: FullscreenReminders;
+export const REMIND_OPTIONS: readonly {
+  value: RemindPolicy;
   label: string;
 }[] = [
   { value: "never", label: "Off" },

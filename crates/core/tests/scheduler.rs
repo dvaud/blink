@@ -1,9 +1,9 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    BreakKind, CommandError, Event, FULLSCREEN_SETTLES_MS, FullscreenReminders, Hold, MAX_HOLD_MS,
-    MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, ReminderSettings, ReminderStyle, Scheduler,
-    Settings, Signals, Snapshot, State,
+    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_SETTLES_MS, Hold, MAX_HOLD_MS,
+    MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, RemindPolicy, ReminderSettings, ReminderStyle,
+    Scheduler, Settings, Signals, Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -31,6 +31,8 @@ fn settings() -> Settings {
     s.pre_break_warning_secs = 10;
     s.snooze_secs = 2 * 60;
     s.smart_pause.idle_threshold_secs = 60;
+    // Calls hold the reminders, where a test doesn't say otherwise (`minimal_in_calls`).
+    s.smart_pause.calls = RemindPolicy::Never;
     s
 }
 
@@ -310,7 +312,7 @@ fn being_busy_holds_breaks_until_free() {
 fn a_fullscreen_app_holds_nothing_when_reminders_always_play() {
     let mut s = settings();
     s.blink.enabled = false;
-    s.smart_pause.fullscreen = FullscreenReminders::Always;
+    s.smart_pause.fullscreen = RemindPolicy::Always;
     let mut sim = Sim::new(s);
     sim.run(
         10 * MIN + SEC,
@@ -1308,14 +1310,14 @@ const TOUR: Signals = Signals {
 /// Fullscreen apps get minimal reminders (the default).
 fn minimal_in_fullscreen() -> Settings {
     let mut s = settings();
-    s.smart_pause.fullscreen = FullscreenReminders::Minimal;
+    s.smart_pause.fullscreen = RemindPolicy::Minimal;
     s
 }
 
 /// Reminders never play over a fullscreen app: they wait.
 fn never_in_fullscreen() -> Settings {
     let mut s = settings();
-    s.smart_pause.fullscreen = FullscreenReminders::Never;
+    s.smart_pause.fullscreen = RemindPolicy::Never;
     s
 }
 
@@ -1517,7 +1519,7 @@ fn time_asleep_is_no_part_of_a_hold() {
 fn a_fullscreen_app_gets_full_reminders_when_they_always_play() {
     let mut s = settings();
     s.blink.enabled = false;
-    s.smart_pause.fullscreen = FullscreenReminders::Always;
+    s.smart_pause.fullscreen = RemindPolicy::Always;
     let mut sim = Sim::new(s);
     // A film without touching anything is still screen time, so the break is due on time.
     sim.run(10 * MIN + 11 * SEC, FULLSCREEN, true);
@@ -1564,9 +1566,9 @@ fn unattended(sim: &mut Sim, since: Millis, until: Millis, signals: Signals) -> 
 #[test]
 fn an_app_left_fullscreen_stands_in_for_the_user_only_for_some_hours() {
     for choice in [
-        FullscreenReminders::Never,
-        FullscreenReminders::Minimal,
-        FullscreenReminders::Always,
+        RemindPolicy::Never,
+        RemindPolicy::Minimal,
+        RemindPolicy::Always,
     ] {
         let mut s = settings();
         s.blink.enabled = false;
@@ -1588,7 +1590,7 @@ fn an_app_left_fullscreen_stands_in_for_the_user_only_for_some_hours() {
         // Back at the keyboard, the app still fullscreen: it counts again, with fresh timers.
         sim.run(sim.now + SEC, FULLSCREEN, false);
         let status = sim.s.status();
-        if choice == FullscreenReminders::Never {
+        if choice == RemindPolicy::Never {
             assert_eq!(status.held_by, Some(Hold::Fullscreen));
         } else {
             assert_eq!(status.state, State::Working, "{choice:?}");
@@ -1658,26 +1660,107 @@ fn a_microphone_left_open_stands_in_for_the_user_only_for_some_hours() {
     assert!(sim.take().is_empty());
 }
 
-#[test]
-fn a_call_holds_reminders_even_in_a_fullscreen_app_with_minimal_reminders() {
+/// A call in a fullscreen window.
+const FULLSCREEN_CALL: Signals = Signals {
+    in_call: true,
+    ..FULLSCREEN
+};
+
+/// Calls get minimal reminders (the default).
+fn minimal_in_calls() -> Settings {
     let mut s = minimal_in_fullscreen();
+    s.smart_pause.calls = RemindPolicy::Minimal;
+    s
+}
+
+#[test]
+fn a_call_gets_minimal_reminders_by_default() {
+    assert_eq!(Settings::default().smart_pause.calls, RemindPolicy::Minimal);
+    // In a window or fullscreen, whether or not Blink can tell which.
+    for signals in [IN_CALL, FULLSCREEN_CALL] {
+        let mut sim = Sim::new(minimal_in_calls());
+        sim.run(10 * MIN + SEC, signals, true);
+        let log = sim.take();
+        assert!(kinds(&log).contains(&"blink"));
+        // The break comes on time and without a warning.
+        assert_eq!(kinds(&log).last(), Some(&"break"));
+        assert!(log.iter().all(|(_, e)| matches!(
+            e,
+            Event::BlinkNudge { minimal: true, .. } | Event::BreakStarted { minimal: true, .. }
+        )));
+        let status = sim.s.status();
+        assert_eq!((status.held_by, status.outlasted), (None, None));
+        // Listening without touching anything is still no time away.
+        sim.run(19 * MIN, signals, true);
+        assert_eq!(sim.s.status().state, State::Working);
+    }
+}
+
+#[test]
+fn a_break_that_falls_due_while_dictating_waits_and_comes_in_full() {
+    let mut s = minimal_in_calls();
     s.blink.enabled = false;
     let mut sim = Sim::new(s);
-    let call = Signals {
-        in_call: true,
-        ..FULLSCREEN
-    };
-    sim.run(12 * MIN, call, false);
+    sim.work(10 * MIN - 5 * SEC);
+    sim.run(10 * MIN + 30 * SEC, IN_CALL, false);
     assert!(sim.take().is_empty());
-    assert_eq!(sim.s.status().state, State::Busy);
-    // The call ends, the fullscreen app stays: the overdue break comes in its minimal form.
-    sim.run(12 * MIN + SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    sim.work(10 * MIN + 50 * SEC);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning", "warning-end", "break"]);
+    assert!(matches!(
+        log[2].1,
+        Event::BreakStarted { minimal: false, .. }
+    ));
+}
+
+#[test]
+fn a_call_that_starts_during_a_warning_turns_the_break_into_its_line_once_it_is_a_call() {
+    let mut s = minimal_in_calls();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 3 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    let call = sim.now;
+    sim.run(call + CALL_SETTLES_MS, IN_CALL, false);
+    assert_eq!(kinds(&sim.take()), ["warning-end"]);
+    sim.run(call + CALL_SETTLES_MS + SEC, IN_CALL, false);
     let log = sim.take();
     assert_eq!(kinds(&log), ["break"]);
     assert!(matches!(
         log[0].1,
         Event::BreakStarted { minimal: true, .. }
     ));
+}
+
+#[test]
+fn in_a_fullscreen_call_the_choice_that_asks_for_less_decides() {
+    use RemindPolicy::{Always, Minimal, Never};
+    let full = ["warning", "warning-end", "break"].as_slice();
+    for (fullscreen, calls, expected, held_by) in [
+        (Never, Never, [].as_slice(), Some(Hold::Call)),
+        (Never, Minimal, &[], Some(Hold::Fullscreen)),
+        (Never, Always, &[], Some(Hold::Fullscreen)),
+        (Minimal, Never, &[], Some(Hold::Call)),
+        (Always, Never, &[], Some(Hold::Call)),
+        (Minimal, Minimal, &["break"], None),
+        (Minimal, Always, &["break"], None),
+        (Always, Minimal, &["break"], None),
+        (Always, Always, full, None),
+    ] {
+        let mut s = settings();
+        s.blink.enabled = false;
+        s.smart_pause.fullscreen = fullscreen;
+        s.smart_pause.calls = calls;
+        let mut sim = Sim::new(s);
+        sim.run(10 * MIN + 12 * SEC, FULLSCREEN_CALL, false);
+        let log = sim.take();
+        assert_eq!(kinds(&log), expected, "{fullscreen:?}, {calls:?}");
+        assert_eq!(sim.s.status().held_by, held_by);
+        if let Some((_, Event::BreakStarted { minimal, .. })) = log.last() {
+            assert_eq!(*minimal, expected != full, "{fullscreen:?}, {calls:?}");
+        }
+    }
 }
 
 #[test]
@@ -1729,7 +1812,7 @@ fn a_warning_becomes_a_minimal_break_when_a_fullscreen_app_comes_to_the_front() 
 fn a_moment_of_fullscreen_leaves_a_warning_and_its_break_as_they_are() {
     // Windows' shell counts any window over a whole display as a fullscreen app, and its word
     // can come and go within a reading or two (the adapters read it every two seconds).
-    for choice in [FullscreenReminders::Minimal, FullscreenReminders::Never] {
+    for choice in [RemindPolicy::Minimal, RemindPolicy::Never] {
         let mut s = settings();
         s.smart_pause.fullscreen = choice;
         s.blink.enabled = false;

@@ -97,7 +97,7 @@
     "smartPause": {
       "$ref": "#/$defs/SmartPause",
       "default": {
-        "callsEnabled": true,
+        "calls": "minimal",
         "fullscreen": "minimal",
         "idleEnabled": true,
         "idleThresholdSecs": 120
@@ -123,7 +123,7 @@
     "version": {
       "type": "integer",
       "format": "uint32",
-      "default": 2,
+      "default": 3,
       "minimum": 0
     },
     "workHours": {
@@ -185,11 +185,11 @@
         }
       }
     },
-    "FullscreenReminders": {
-      "description": "Whether reminders play while a fullscreen app (a film, a game, slides) is in front.",
+    "RemindPolicy": {
+      "description": "Whether reminders play while the user is busy with something they might disturb: a fullscreen\napp in front (a film, a game, slides), or a call. Where both are, the one that asks for less\ndecides.",
       "oneOf": [
         {
-          "description": "They wait until the app is no longer fullscreen.",
+          "description": "They wait until it is over.",
           "type": "string",
           "const": "never"
         },
@@ -286,14 +286,14 @@
     "SmartPause": {
       "type": "object",
       "properties": {
-        "callsEnabled": {
-          "description": "Hold reminders while the microphone is in use (calls, meetings).",
-          "type": "boolean",
-          "default": true
+        "calls": {
+          "description": "What reminders do during a call or meeting (the microphone is in use). With `always` the\nmicrophone is ignored.",
+          "$ref": "#/$defs/RemindPolicy",
+          "default": "minimal"
         },
         "fullscreen": {
           "description": "What reminders do while a fullscreen app (video, game, presentation) is in front.",
-          "$ref": "#/$defs/FullscreenReminders",
+          "$ref": "#/$defs/RemindPolicy",
           "default": "minimal"
         },
         "idleEnabled": {

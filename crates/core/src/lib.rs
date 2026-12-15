@@ -12,6 +12,7 @@
 pub mod hours;
 pub mod ipc;
 pub mod layout;
+pub mod microphone;
 pub mod scheduler;
 pub mod settings;
 pub mod shortcuts;
@@ -23,13 +24,13 @@ pub use ipc::{
 };
 pub use layout::{Display, Form, Fullscreen, Plan, Rect, SurfaceInfo};
 pub use scheduler::{
-    Activity, BreakKind, CommandError, CurrentPhase, Event, FULLSCREEN_SETTLES_MS, Hold,
-    IN_USE_AFTER_INPUT_MS, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, Scheduler,
-    Signals, Snapshot, State, Status, TickOutput, Upcoming,
+    Activity, BreakKind, CALL_SETTLES_MS, CommandError, CurrentPhase, Event, FULLSCREEN_SETTLES_MS,
+    Hold, IN_USE_AFTER_INPUT_MS, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind,
+    Scheduler, Signals, Snapshot, State, Status, TickOutput, Upcoming,
 };
 pub use settings::{
-    BreakChime, DesktopApp, FullscreenReminders, ReminderSettings, ReminderStyle, Settings,
-    SettingsError, SmartPause, open_excluded,
+    BreakChime, DesktopApp, RemindPolicy, ReminderSettings, ReminderStyle, Settings, SettingsError,
+    SmartPause, open_excluded,
 };
 pub use shortcuts::{Accelerator, AcceleratorError, ShortcutAction, Shortcuts};
 pub use stats::{DayStats, HistoryDay, Stats};
@@ -60,7 +61,7 @@ pub fn typescript() -> String {
         Settings::decl(&cfg),
         BreakChime::decl(&cfg),
         ReminderStyle::decl(&cfg),
-        FullscreenReminders::decl(&cfg),
+        RemindPolicy::decl(&cfg),
         ReminderSettings::decl(&cfg),
         SmartPause::decl(&cfg),
         DesktopApp::decl(&cfg),

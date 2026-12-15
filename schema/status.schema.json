@@ -139,7 +139,7 @@
           "const": "fullscreen"
         },
         {
-          "description": "The microphone is in use.",
+          "description": "The microphone is in use, and reminders never play during calls, or it has only just come\ninto use ([`CALL_SETTLES_MS`]).",
           "type": "string",
           "const": "call"
         },

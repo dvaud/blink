@@ -156,6 +156,17 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `engine::survive`, so a panic costs one tick, not every reminder after it.
   Being outside the work hours (`State::OffHours`, `Hold::OffHours`, with `Status::hours_begin`) is such
   a reason too, but the user's own choice and no signal: like a pause, `MAX_HOLD_MS` doesn't apply to it.
+- Calls get minimal reminders, not silence (the user's choice, for calls in a window and fullscreen alike):
+  `SmartPause::calls` has the same three choices as `fullscreen` (`RemindPolicy`, `minimal` the default), and
+  where both apply the one that asks for less decides. A microphone is a call only after `CALL_SETTLES_MS`;
+  until then reminders wait, because most uses in the user's own log were shorter (dictation) and a long break
+  must not shrink to its line for one. On macOS every microphone counts, not the default one alone (a break
+  once covered a call that recorded from the laptop while a headset was the default); which device counts is
+  `blink_core::microphone`, with tests.
+- macOS: clicking the warning pill must leave the user's app in front. The pill can't take the keyboard, so a
+  click that activates Blink hands it to the settings window, which jumps forward. `platform::never_activate`
+  prevents that and `surfaces::clicked` undoes it where macOS doesn't allow it: give any new small window
+  that is clicked over the user's work both.
 - A break snoozed twice in a row comes back minimised (`Settings::minimise_on_second_snooze`, on by
   default, the switch under "Snooze for" on the "Breaks" page; never in strict mode). The first return
   stays in full with its warning: the user agreed to that because a snooze is a promise to come back, and
@@ -205,7 +216,11 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   rectangles (`layout::fullscreen_on_top`). Change the rule there, with a listing that shows the case. On a
   display only the app whose window is in front counts, and only windows a user could be looking at: a
   screen-dimming utility's invisible window of the size of the display once counted as "a fullscreen app"
-  and held every reminder, so another app's window must also be opaque to count. On Windows the shell's
+  and held every reminder, so another app's window must also be opaque to count. A fullscreen Space on macOS is
+  not measured at all: macOS lays its own "Fullscreen Backdrop" behind it (`FULLSCREEN_BACKDROP_LAYER`) and
+  takes the desktop away. Going by the windows' size and whose they are missed a fullscreen call: a browser's
+  toolbar is a window of its own, and a web app's window belongs to another process than the browser. What
+  spoke against a window that may be fullscreen is in the log (`layout::near_miss`). On Windows the shell's
   word decides `in_front` as it always did, except when the window in front plainly leaves its monitor
   open while another monitor is covered, by an app or by one of Blink's own windows; the measuring alone
   never makes a fullscreen app "in front". The shell counts any window over a whole display as a

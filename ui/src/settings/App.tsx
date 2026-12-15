@@ -6,9 +6,9 @@ import {
   formatDuration,
   isAppError,
   type DesktopApp,
-  type FullscreenReminders,
   type Hold,
   type Overview,
+  type RemindPolicy,
   type ReminderSettings,
   type Settings,
   type SettingsError,
@@ -73,17 +73,23 @@ const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string; hint: string
   { key: "snoozeBreak", label: "Snooze break", hint: "Postpones it by the snooze time." },
 ];
 
-/** Whether reminders play while a fullscreen app (a film, a game, slides) is in front. */
-const FULLSCREEN: { value: FullscreenReminders; label: string }[] = [
+/** Whether reminders play while a fullscreen app (a film, a game, slides) is in front, or during a call. */
+const REMIND: { value: RemindPolicy; label: string }[] = [
   { value: "never", label: "Never" },
   { value: "minimal", label: "Only minimised" },
   { value: "always", label: "Always" },
 ];
 
-const FULLSCREEN_HINT: Record<FullscreenReminders, string> = {
+const FULLSCREEN_HINT: Record<RemindPolicy, string> = {
   never: "Reminders wait until the app in front is no longer fullscreen. After 2 hours of waiting they play minimised. A fullscreen app on another display is left alone.",
   minimal: "Over a fullscreen app, reminders are only a thin line of light on the screen edges. Nothing is covered or stopped.",
   always: "Reminders play over a fullscreen app as they do anywhere else: a break covers it.",
+};
+
+const CALLS_HINT: Record<RemindPolicy, string> = {
+  never: "Reminders wait while the microphone is in use. After 2 hours of waiting they play minimised.",
+  minimal: "Reminders wait for the first minute, then are only a thin line of light on the screen edges.",
+  always: "The microphone is ignored: a break covers a call too.",
 };
 
 /** Something the status says, and the page where it is decided. */
@@ -92,7 +98,7 @@ type Note = { text: string; page?: PageId };
 /** Why reminders are waiting, and where that is decided. */
 const HOLD_REASON: Record<Hold, Note> = {
   fullscreen: { text: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
-  call: { text: "Reminders wait while the microphone is in use. To get them anyway, turn off “Hold reminders during calls”.", page: "smartPause" },
+  call: { text: "Reminders wait while the microphone is in use. To get them anyway, change “Remind during calls”.", page: "smartPause" },
   offHours: { text: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask.", page: "hours" },
   excludedApp: { text: "No reminder comes and no screen time counts while an app you excluded is open. To get reminders anyway, take it off the list.", page: "smartPause" },
   tour: { text: "Reminders wait while the welcome tour is open, and start afresh when it closes." },
@@ -531,7 +537,7 @@ function Controls(props: {
                   : FULLSCREEN_HINT[draft.smartPause.fullscreen]
               }
               value={draft.smartPause.fullscreen}
-              options={FULLSCREEN}
+              options={REMIND}
               onChange={(fullscreen) => change((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreen } }))}
             />
           </Group>
@@ -616,7 +622,17 @@ function Controls(props: {
                 />
               )}
             </Field>
-            <Toggle label="Hold reminders during calls (microphone in use)" hint="For 2 hours at most; after that they play minimised." checked={draft.smartPause.callsEnabled} onChange={(callsEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled } }))} />
+            <Segmented
+              label="Remind during calls"
+              hint={
+                draft.style === "minimal" && draft.smartPause.calls !== "never"
+                  ? "Reminders are always minimised (under Advanced), also during a call."
+                  : CALLS_HINT[draft.smartPause.calls]
+              }
+              value={draft.smartPause.calls}
+              options={REMIND}
+              onChange={(calls) => change((s) => ({ ...s, smartPause: { ...s.smartPause, calls } }))}
+            />
           </Group>
           <ExcludedApps apps={draft.excludedApps} problem={bad("excludedApps")} onChange={(patch) => change((s) => ({ ...s, excludedApps: patch(s.excludedApps) }))} />
         </>
@@ -948,11 +964,13 @@ function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, chi
   const { status, signals } = overview;
   // Why reminders are waiting or look different, so that silence is never a mystery.
   let note: Note | null = null;
-  if (status.heldBy) note = HOLD_REASON[status.heldBy];
+  if (status.heldBy === "call" && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use. Reminders wait for a minute, then play minimised.", page: "smartPause" };
+  else if (status.heldBy) note = HOLD_REASON[status.heldBy];
   else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted] ?? null;
   else if (settings?.style === "minimal") note = { text: "Reminders are always minimised: a thin line of light on the screen edges.", page: "advanced" };
   else if (status.minimisedBySnooze) note = { text: "Snoozed twice: this break is minimised, a thin line of light on the screen edges.", page: "breaks" };
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
+  else if (signals.inCall && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use: reminders are minimised.", page: "smartPause" };
   else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display: reminders are minimised there.", page: "reminders" };
   else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "never") note = { text: "A fullscreen app is on another display: reminders don’t show there.", page: "reminders" };
   let headline: ReactNode = STATE_LABEL[status.state];

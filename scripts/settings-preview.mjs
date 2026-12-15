@@ -56,7 +56,7 @@ const settings = {
   breakEndSound: true,
   powerSaving: false,
   breakEndChime: "kalimba",
-  smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
+  smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", calls: "minimal" },
   excludedApps: [],
   workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
@@ -907,22 +907,18 @@ async function checkOnboardingRhythm(page) {
 
   // The sheet's rows are a label and a control: no sub-line under the heading or under a label.
   if (await page.locator(".ob-act3 .ob-act-head p, .ob-sheet small").count()) failures.push("Act III has a line of explanation under its heading or in its sheet");
-  const fsGroup = page.getByRole("group", { name: "Reminders in fullscreen apps" });
-  if ((await fsGroup.count()) !== 1) failures.push("missing Reminders in fullscreen apps group");
-  for (const [choice, value] of [["Off", "never"], ["Full", "always"], ["Minimised", "minimal"]]) {
-    await fsGroup.getByRole("button", { name: choice, exact: true }).click();
-    await page.waitForTimeout(250);
-    const saved = await page.evaluate(() => window.__saved.smartPause.fullscreen);
-    if (saved !== value) failures.push(`choosing ${choice} for fullscreen apps saved ${JSON.stringify(saved)}, not ${value}`);
-    await moved(`fullscreen ${choice} was picked`);
+  for (const [name, key] of [["Reminders in fullscreen apps", "fullscreen"], ["Reminders during calls", "calls"]]) {
+    const group = page.getByRole("group", { name });
+    if ((await group.count()) !== 1) failures.push(`missing ${name} group`);
+    for (const [choice, value] of [["Off", "never"], ["Full", "always"], ["Minimised", "minimal"]]) {
+      await group.getByRole("button", { name: choice, exact: true }).click();
+      await page.waitForTimeout(250);
+      const saved = await page.evaluate((k) => window.__saved.smartPause[k], key);
+      if (saved !== value) failures.push(`choosing ${choice} for “${name}” saved ${JSON.stringify(saved)}, not ${value}`);
+      await moved(`${choice} was picked for “${name}”`);
+    }
   }
 
-  const calls = page.getByRole("switch", { name: "Pause reminders during calls" });
-  await calls.focus();
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(250);
-  await moved("calls was switched");
-  await page.keyboard.press("Space");
   const login = page.getByRole("switch", { name: "Launch Blink at login" });
   await login.focus();
   await page.keyboard.press("Space");
@@ -1199,6 +1195,9 @@ const states = [
   ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light")],
   ["onboarding-narrow-rhythm", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("rhythm", checkOnboardingRhythm)],
   ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready")],
+  // A call: reminders wait for its first minute, then they are minimised.
+  ["in-call-first-minute", overview({ status: { state: "busy", heldBy: "call", nextBreak: null }, signals: { inCall: true } }), settings],
+  ["in-call", overview({ signals: { inCall: true } }), settings],
   ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
   ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
   ["fullscreen-elsewhere", overview({ fullscreenElsewhere: true }), settings, undefined, elsewhere("reminders are minimised there")],

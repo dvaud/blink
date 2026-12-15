@@ -7,7 +7,7 @@ import { BrandMark } from "./BrandMark";
 import { AWAKENING_TIMING, OnboardingAurora } from "./onboardingAurora";
 import { curtainFrame, type CurtainMode } from "./onboardingCurtain";
 import {
-  FULLSCREEN_OPTIONS,
+  REMIND_OPTIONS,
   INTERVAL_STEPPERS,
   CUSTOM_PRESET,
   RHYTHM_PRESETS,
@@ -879,7 +879,7 @@ function Act3Schedule(props: {
             <strong id={fullscreenLabel}>Reminders in fullscreen apps</strong>
           </div>
           <div className="ob-mini-seg">
-            {FULLSCREEN_OPTIONS.map((opt) => (
+            {REMIND_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
@@ -893,22 +893,24 @@ function Act3Schedule(props: {
           </div>
         </div>
 
-        <label className="ob-sheet-row ob-sheet-toggle">
+        <div className="ob-sheet-row" role="group" aria-labelledby={callsLabel}>
           <div className="ob-row-text">
-            <strong id={callsLabel}>Pause reminders during calls</strong>
+            <strong id={callsLabel}>Reminders during calls</strong>
           </div>
-          <span className="toggle ob-switch-wrap">
-            <input
-              type="checkbox"
-              role="switch"
-              tabIndex={0}
-              aria-labelledby={callsLabel}
-              checked={draft.smartPause.callsEnabled}
-              onChange={(e) => void change((s) => ({ ...s, smartPause: { ...s.smartPause, callsEnabled: e.target.checked } }))}
-            />
-            <span className="switch" aria-hidden="true" />
-          </span>
-        </label>
+          <div className="ob-mini-seg">
+            {REMIND_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                tabIndex={0}
+                aria-pressed={draft.smartPause.calls === opt.value}
+                onClick={() => void change((s) => ({ ...s, smartPause: { ...s.smartPause, calls: opt.value } }))}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <label className="ob-sheet-row ob-sheet-toggle">
           <div className="ob-row-text">

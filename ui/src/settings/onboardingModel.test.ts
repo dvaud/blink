@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Settings } from "../lib/api";
 import {
-  FULLSCREEN_OPTIONS,
+  REMIND_OPTIONS,
   INTERVAL_STEPPERS,
   RHYTHM_PRESETS,
   matchingPreset,
@@ -24,7 +24,7 @@ const baseSettings: Settings = {
   breakEndSound: true,
   powerSaving: false,
   breakEndChime: "kalimba",
-  smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", callsEnabled: true },
+  smartPause: { idleEnabled: true, idleThresholdSecs: 120, fullscreen: "minimal", calls: "minimal" },
   excludedApps: [],
   workHours: { enabled: false, days: ["mon", "tue", "wed", "thu", "fri"], startMinute: 540, endMinute: 1080 },
   launchAtLogin: false,
@@ -73,10 +73,10 @@ describe("schedule presets", () => {
   });
 });
 
-describe("fullscreen options", () => {
-  it("names how reminders play for every fullscreen choice", () => {
-    expect(FULLSCREEN_OPTIONS.map((o) => o.value)).toEqual(["never", "minimal", "always"]);
-    expect(FULLSCREEN_OPTIONS.map((o) => o.label)).toEqual(["Off", "Minimised", "Full"]);
+describe("remind options", () => {
+  it("names how reminders play for every choice", () => {
+    expect(REMIND_OPTIONS.map((o) => o.value)).toEqual(["never", "minimal", "always"]);
+    expect(REMIND_OPTIONS.map((o) => o.label)).toEqual(["Off", "Minimised", "Full"]);
   });
 });
 

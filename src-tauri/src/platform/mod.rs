@@ -26,7 +26,7 @@ pub use imp::{
     set_click_through, set_seamless_title_bar, show_without_focus,
 };
 #[cfg(target_os = "macos")]
-pub use imp::{remember_front_app, return_to_front_app};
+pub use imp::{give_back_front, never_activate, remember_front_app, return_to_front_app};
 
 /// Samples the signals for each scheduler tick. Idle time is cheap and read every tick; the
 /// fullscreen and microphone probes and the list of open apps are refreshed every few ticks.

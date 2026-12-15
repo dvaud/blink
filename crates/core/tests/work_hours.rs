@@ -5,7 +5,7 @@
 
 use blink_core::{
     BreakKind, Event, Hold, HoursStart, LocalMillis, MAX_HOLD_MS, Millis, Outcome, PhaseKind,
-    ReminderSettings, Scheduler, Settings, Signals, State, Weekday, WorkHours,
+    RemindPolicy, ReminderSettings, Scheduler, Settings, Signals, State, Weekday, WorkHours,
 };
 
 const TICK: Millis = 500;
@@ -686,7 +686,9 @@ fn timers_are_zero_on_the_tick_that_ends_a_warning_or_a_break_outside_the_hours(
 
 #[test]
 fn a_call_outside_the_hours_neither_shows_nor_counts_towards_the_hold_limit() {
-    let mut sim = Sim::new(settings(weekdays()), at(0, 6, 0));
+    let mut s = settings(weekdays());
+    s.smart_pause.calls = RemindPolicy::Never;
+    let mut sim = Sim::new(s, at(0, 6, 0));
     sim.signals.in_call = true;
     sim.rest(at(0, 9, 0) - TICK);
     // The call kept the user at the screen all morning.
@@ -704,6 +706,17 @@ fn a_call_outside_the_hours_neither_shows_nor_counts_towards_the_hold_limit() {
     assert_eq!(sim.s.status().outlasted, None);
     sim.work(at(0, 9, 0) + MAX_HOLD_MS + MIN);
     assert_eq!(sim.s.status().outlasted, Some(Hold::Call));
+}
+
+#[test]
+fn a_call_that_began_before_the_hours_is_a_call_as_soon_as_they_begin() {
+    let mut sim = Sim::new(settings(weekdays()), at(0, 8, 50));
+    sim.signals.in_call = true;
+    sim.work(at(0, 9, 0) - TICK);
+    assert_eq!(sim.s.status().held_by, Some(Hold::OffHours));
+    // Its first minute, in which reminders wait, has long passed.
+    sim.work(at(0, 9, 0) + SEC);
+    assert_eq!(sim.s.status().held_by, None);
 }
 
 #[test]

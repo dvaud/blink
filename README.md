@@ -50,7 +50,7 @@
   <img src="docs/images/minimal.png" alt="Minimal eye break hairline running around the edges of a fullscreen video" width="720" />
 </p>
 
-Over fullscreen apps — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays. With a fullscreen app on one display and your work on another, the break covers only the display you work on; the fullscreen app gets the hairline.
+Over fullscreen apps and during calls — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays. With a fullscreen app on one display and your work on another, the break covers only the display you work on; the fullscreen app gets the hairline.
 
 A break you snooze twice in a row comes back this way too (**Minimise on second snooze**, on by default): the first return closes the screen as promised, and after a second "not now" Blink stops covering it.
 
@@ -64,7 +64,7 @@ A break you snooze twice in a row comes back this way too (**Minimise on second 
   </picture>
 </p>
 
-- **Smart pause** — Stops while you're away, waits while your microphone is in use, and switches to minimal mode over fullscreen apps.
+- **Smart pause** — Stops while you're away, and switches to minimal mode during calls and over fullscreen apps.
 - **Excluded apps** — Choose apps that pause Blink completely for as long as they are open.
 - **Work hours** — Optional schedule by day and time, including overnight shifts and automatic time-zone updates.
 - **Honest stats** — 400-day local history separating breaks you rested from breaks you worked through.

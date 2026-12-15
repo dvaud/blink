@@ -11,21 +11,26 @@
 //!
 //! Timers count *active* time only: they stop while the user is paused or idle, and a long enough
 //! idle period (or a sleeping computer) counts as a natural break and resets them. While a
-//! fullscreen app or a call keeps the user busy, timers keep counting but reminders are held back
-//! (a warning already showing is withdrawn) and fire once the user is free again. A busy user is
-//! never counted as away: watching a video or listening in a call without touching the keyboard is
-//! still screen time, and time away counts from the last input or the end of the call, whichever
-//! is later. That holds for a few hours at most ([`MAX_UNATTENDED_MS`]): an app left fullscreen
-//! overnight, or a microphone that never closes, is not a person at the screen. The wait before
-//! the user counts as away (the idle threshold) is screen time only until then: once the user
-//! turns out to be away, it is taken back from the timers and the stats.
+//! fullscreen app or a call keeps the user busy, timers keep counting, and reminders are held back
+//! (a warning already showing is withdrawn) and fire once the user is free again, or play in their
+//! minimal form: the user chooses which. A busy user is never counted as away: watching a video or
+//! listening in a call without touching the keyboard is still screen time, and time away counts
+//! from the last input or the end of the call, whichever is later. That holds for a few hours at
+//! most ([`MAX_UNATTENDED_MS`]): an app left fullscreen overnight, or a microphone that never
+//! closes, is not a person at the screen. The wait before the user counts as away (the idle
+//! threshold) is screen time only until then: once the user turns out to be away, it is taken back
+//! from the timers and the stats.
 //!
-//! What a fullscreen app does to reminders is the user's choice
-//! ([`FullscreenReminders`]): they wait, they play in their minimal form (the default), or they
-//! play as anywhere else. The minimal form covers nothing and takes no click: a nudge or break is
-//! marked `minimal` when a fullscreen app is in front and gets minimal reminders, or when the
-//! user chose that style for everything. A minimal break starts without a warning, because it
-//! closes nothing.
+//! What a fullscreen app does to reminders is the user's choice ([`RemindPolicy`]): they wait, they
+//! play in their minimal form (the default), or they play as anywhere else. The minimal form covers
+//! nothing and takes no click: a nudge or break is marked `minimal` when a fullscreen app is in
+//! front and gets minimal reminders, or when the user chose that style for everything. A minimal
+//! break starts without a warning, because it closes nothing.
+//!
+//! The same three choices hold for calls ([`crate::SmartPause::calls`]), except that a microphone
+//! that has just come into use may be dictation or a voice message: for its first minute
+//! ([`CALL_SETTLES_MS`]) reminders wait, and come in full if it was no more than that. In a
+//! fullscreen call the choice that asks for less decides.
 //!
 //! A break snoozed twice in a row comes back in its minimal form too
 //! ([`Settings::minimise_on_second_snooze`], not in strict mode): the first return has its
@@ -55,7 +60,7 @@
 
 use crate::hours::{HoursStart, LocalMillis};
 use crate::layout::Form;
-use crate::settings::{FullscreenReminders, ReminderSettings, ReminderStyle, Settings};
+use crate::settings::{RemindPolicy, ReminderSettings, ReminderStyle, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -90,6 +95,11 @@ pub const MAX_HOLD_MS: Millis = 2 * 60 * 60 * 1000;
 /// its line. Three readings in a row.
 pub const FULLSCREEN_SETTLES_MS: Millis = 4_000;
 
+/// A microphone counts as a call that gets minimal reminders once it has been in use for this
+/// long. Until then they wait: most uses are shorter (dictation, a voice message), and a break
+/// that falls due in one should still come in full after it.
+pub const CALL_SETTLES_MS: Millis = 60_000;
+
 /// Blink nudges are held back when a break is due within this margin, so the two don't collide.
 const BLINK_BREAK_MARGIN_MS: Millis = 30_000;
 
@@ -120,7 +130,7 @@ pub struct Signals {
     /// A fullscreen app on a display the user is not working on is no signal: it only changes
     /// how a reminder is drawn there ([`crate::layout::Plan`]).
     pub fullscreen: bool,
-    /// The microphone is in use (a call or meeting).
+    /// The microphone is in use (a call or meeting, [`crate::microphone::in_use`]).
     pub in_call: bool,
     /// An app the user excluded ([`Settings::excluded_apps`]) is open.
     pub excluded_app: bool,
@@ -265,7 +275,8 @@ pub enum State {
 pub enum Hold {
     /// A fullscreen app is in front, and reminders never play over one.
     Fullscreen,
-    /// The microphone is in use.
+    /// The microphone is in use, and reminders never play during calls, or it has only just come
+    /// into use ([`CALL_SETTLES_MS`]).
     Call,
     /// Outside the user's work hours ([`crate::WorkHours`]). The user's choice, not a signal:
     /// it holds for as long as it says, and is never `outlasted`.
@@ -474,6 +485,10 @@ pub struct Scheduler {
     fullscreen: bool,
     /// Since when a fullscreen app has been in front without a break in it.
     fullscreen_since: Option<Millis>,
+    /// Since when the microphone has been in use without a break in it, where calls count.
+    call_since: Option<Millis>,
+    /// The microphone has been in use for long enough to be a call ([`CALL_SETTLES_MS`]).
+    on_call: bool,
     /// What held the reminders back on the last tick, if anything.
     held_by: Option<Hold>,
     /// What would hold the reminders back, had it not done so for [`MAX_HOLD_MS`] already.
@@ -506,6 +521,8 @@ impl Scheduler {
             unconfirmed: 0,
             fullscreen: false,
             fullscreen_since: None,
+            call_since: None,
+            on_call: false,
             held_by: None,
             outlasted: None,
             held_since: None,
@@ -618,7 +635,14 @@ impl Scheduler {
         // A fullscreen app or a call says the user is there without input, but not for ever.
         // Who switched "pause while I'm away" off is never away, though: for them it does.
         let attended = !smart.idle_enabled || signals.idle_ms < MAX_UNATTENDED_MS;
-        let in_call = smart.calls_enabled && signals.in_call && attended;
+        let in_call = smart.calls != RemindPolicy::Always && signals.in_call && attended;
+        self.call_since = match self.call_since {
+            Some(since) if in_call && away == 0 && !set_back => Some(since),
+            _ => in_call.then_some(now),
+        };
+        self.on_call = self
+            .call_since
+            .is_some_and(|since| now.saturating_sub(since) >= CALL_SETTLES_MS);
         self.fullscreen = signals.fullscreen && attended;
         self.fullscreen_since = match self.fullscreen_since {
             Some(since) if self.fullscreen && away == 0 && !set_back => Some(since),
@@ -633,9 +657,9 @@ impl Scheduler {
         // The tour comes first: whatever else would hold the reminders, its timers start afresh.
         let reason = if signals.tour {
             Some(Hold::Tour)
-        } else if in_call {
+        } else if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
             Some(Hold::Call)
-        } else if self.fullscreen && smart.fullscreen == FullscreenReminders::Never {
+        } else if self.fullscreen && smart.fullscreen == RemindPolicy::Never {
             Some(Hold::Fullscreen)
         } else {
             None
@@ -1098,9 +1122,8 @@ impl Scheduler {
             .is_some_and(|local| self.settings.work_hours.quiet(local))
     }
 
-    /// Reminders that start now take their minimal form: the user's style, a fullscreen app in
-    /// front that gets minimal reminders, or a call or fullscreen app that held them for too
-    /// long.
+    /// Reminders that start now take their minimal form: the user's style, a call or a fullscreen
+    /// app in front that gets minimal reminders, or one that held them for too long.
     fn minimal_now(&self) -> bool {
         self.minimal_with(self.fullscreen)
     }
@@ -1109,7 +1132,8 @@ impl Scheduler {
     fn minimal_with(&self, fullscreen: bool) -> bool {
         self.settings.style == ReminderStyle::Minimal
             || self.outlasted.is_some()
-            || (self.settings.smart_pause.fullscreen == FullscreenReminders::Minimal && fullscreen)
+            || (self.settings.smart_pause.fullscreen == RemindPolicy::Minimal && fullscreen)
+            || (self.settings.smart_pause.calls == RemindPolicy::Minimal && self.on_call)
     }
 
     /// The break that is coming was snoozed twice in a row, and so takes its minimal form. Never
