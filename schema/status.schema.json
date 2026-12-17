@@ -134,7 +134,7 @@
       "description": "Why reminders are being held back.",
       "oneOf": [
         {
-          "description": "A fullscreen app is in front, and reminders never play over one.",
+          "description": "A fullscreen app is open ([`Signals::fullscreen_open`]), or was a moment ago\n([`FULLSCREEN_LINGERS_MS`]), and reminders never play over one.",
           "type": "string",
           "const": "fullscreen"
         },

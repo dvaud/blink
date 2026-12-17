@@ -13,10 +13,11 @@ pub fn idle_ms() -> u64 {
 /// `BLINK_TEST_FULLSCREEN` names displays that count as showing a fullscreen app the user is
 /// not in, each as `x,y,width,height` in pixels, separated by `;`.
 pub fn fullscreen() -> Fullscreen {
-    let displays = std::env::var("BLINK_TEST_FULLSCREEN")
+    let displays: Vec<Rect> = std::env::var("BLINK_TEST_FULLSCREEN")
         .map(|list| list.split(';').filter_map(rect).collect())
         .unwrap_or_default();
     Fullscreen {
+        open: !displays.is_empty(),
         displays,
         ..Fullscreen::default()
     }

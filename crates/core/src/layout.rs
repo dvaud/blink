@@ -91,15 +91,20 @@ pub fn top_centre(display: &Display, width: f64, height: f64, top: f64) -> Rect 
 /// Where fullscreen apps (a film, a game, slides, an app in a fullscreen Space) are, as an OS
 /// adapter found it.
 ///
-/// Two things follow from it, and they are kept apart on purpose. `in_front` is the
+/// Three things follow from it, and they are kept apart on purpose. `in_front` is the
 /// scheduler's [`crate::Signals::fullscreen`]: it decides what kind of reminder comes (held,
-/// minimal, or as usual) and counts as the user being there. `displays` only decides how a
-/// reminder is drawn on each display ([`Plan`]): a mistake there costs a hairline in place of a
-/// break screen on one display, and can never hold a reminder back.
+/// minimal, or as usual) and counts as the user being there. `open` is its
+/// [`crate::Signals::fullscreen_open`]: where reminders never play over a fullscreen app, it
+/// holds them. `displays` only decides how a reminder is drawn on each display ([`Plan`]): a
+/// mistake there costs a hairline in place of a break screen on one display, and can never hold
+/// a reminder back.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fullscreen {
     /// The window the user is working in is fullscreen.
     pub in_front: bool,
+    /// A fullscreen app is open, in front or not: also behind another window, or on a display
+    /// the user is not working on.
+    pub open: bool,
     /// The displays a fullscreen app shows on, in desktop units. Without the display the user
     /// works on, unless the fullscreen app there is the one in front.
     pub displays: Vec<Rect>,
@@ -396,6 +401,7 @@ pub fn fullscreen(
     };
     Fullscreen {
         in_front,
+        open: in_front || covers.iter().any(Option::is_some),
         displays: displays
             .iter()
             .zip(&covers)
@@ -491,7 +497,25 @@ pub fn fullscreen_in_front(displays: &[Rect], windows: &[ScreenWindow], front_ap
 /// Windows: the window in front.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrontWindow {
+    /// Its handle, which tells it apart from the others.
+    pub id: isize,
     pub rect: Rect,
+    /// Maximised, with its title bar: not fullscreen, though it spans its display when the
+    /// taskbar hides itself.
+    pub maximised: bool,
+    /// Windows' own (the Start menu, the search, the taskbar, the Alt+Tab switcher): the user is
+    /// still where they were before it opened.
+    pub shell: bool,
+}
+
+/// Windows: a window of another program on view (not minimised, not on another virtual desktop).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewedWindow {
+    /// Its handle.
+    pub id: isize,
+    pub rect: Rect,
+    /// An app's window as a user counts them: one Alt+Tab lists, and no overlay.
+    pub app: bool,
     /// Maximised, with its title bar: not fullscreen, though it spans its display when the
     /// taskbar hides itself.
     pub maximised: bool,
@@ -505,9 +529,9 @@ fn spans(window: Rect, display: Rect) -> bool {
         && window.y + window.height > display.y + display.height - EDGE_SLACK
 }
 
-/// Windows: where the fullscreen apps are. `app_windows` are the rectangles of the windows a
-/// user would call an app's (as Alt+Tab lists them, without Blink's and without minimised ones),
-/// front to back; `own_windows` are Blink's own windows on view (its light overlays, its break
+/// Windows: where the fullscreen apps are, by one reading alone ([`FullscreenApps`] adds what the
+/// readings before it said). `app_windows` are the rectangles of the windows a user would call an
+/// app's (as Alt+Tab lists them, without Blink's and without minimised ones), front to back; `own_windows` are Blink's own windows on view (its light overlays, its break
 /// screens); `front` is the window in front, if it is known; `shell_says` is whether Windows
 /// itself reports a fullscreen app (the signal it holds its own notifications by).
 ///
@@ -553,6 +577,8 @@ pub fn fullscreen_on_top(
     let in_front = shell_says && !(open && (covered.contains(&true) || ours));
     Fullscreen {
         in_front,
+        // Windows' word may also be about an app on a monitor the user is not working on.
+        open: in_front || (shell_says && covered.contains(&true)),
         displays: displays
             .iter()
             .zip(&covered)
@@ -561,5 +587,69 @@ pub fn fullscreen_on_top(
             .map(|(_, (&d, _))| d)
             .collect(),
         front_display: front_at.map(|at| displays[at]),
+    }
+}
+
+/// Windows: the fullscreen apps that are open, followed from one reading to the next.
+///
+/// Windows can stop reporting a fullscreen app once another window is in front, the Start menu over
+/// a game too, though the game still fills its monitor (a break that was waiting covered one when
+/// the Windows key was pressed). So a window that was in front when Windows reported a fullscreen
+/// app is remembered, and counts as open until it is closed, minimised, maximised with a title
+/// bar, or no longer spans a display. Only such a window counts: going by the size alone, the
+/// invisible windows that overlays and utilities keep over a whole monitor would hold every
+/// reminder back.
+#[derive(Debug, Default)]
+pub struct FullscreenApps {
+    /// Each window handle Windows vouched for while it spanned its display.
+    known: Vec<isize>,
+}
+
+impl FullscreenApps {
+    pub const fn new() -> Self {
+        Self { known: Vec::new() }
+    }
+
+    /// `seen` is what this reading alone says ([`fullscreen_on_top`]), `windows` the other
+    /// programs' windows on view, front to back, `front` the window in front, if it is known.
+    ///
+    /// With one of Windows' own windows in front, the user is still in the app behind it: when
+    /// that is a fullscreen one, so is what they are in.
+    pub fn follow(
+        &mut self,
+        displays: &[Rect],
+        windows: &[ViewedWindow],
+        front: Option<FrontWindow>,
+        seen: Fullscreen,
+    ) -> Fullscreen {
+        let display_of = |rect: Rect| displays.iter().copied().find(|&d| is_on(rect, d));
+        if let Some(f) = front.filter(|f| seen.in_front && !f.maximised && !f.shell)
+            && display_of(f.rect).is_some_and(|d| spans(f.rect, d))
+            && !self.known.contains(&f.id)
+        {
+            self.known.push(f.id);
+        }
+        self.known.retain(|&id| {
+            windows.iter().any(|w| {
+                w.id == id && !w.maximised && display_of(w.rect).is_some_and(|d| spans(w.rect, d))
+            })
+        });
+        let known = |w: &ViewedWindow| self.known.contains(&w.id);
+        let mut now = Fullscreen {
+            open: seen.open || !self.known.is_empty(),
+            ..seen
+        };
+        if let Some(display) = front.filter(|f| f.shell).and_then(|f| display_of(f.rect))
+            && windows
+                .iter()
+                .find(|w| (w.app || known(w)) && is_on(w.rect, display))
+                .is_some_and(known)
+        {
+            now.in_front = true;
+            if !now.displays.contains(&display) {
+                now.displays.push(display);
+            }
+        }
+        now
     }
 }

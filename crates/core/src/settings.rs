@@ -123,7 +123,8 @@ pub struct SmartPause {
     pub idle_enabled: bool,
     /// Seconds without input after which the user counts as away.
     pub idle_threshold_secs: u32,
-    /// What reminders do while a fullscreen app (video, game, presentation) is in front.
+    /// What reminders do while a fullscreen app (video, game, presentation) is in front. With
+    /// `never` they wait for as long as one is open, whatever is in front.
     pub fullscreen: RemindPolicy,
     /// What reminders do during a call or meeting (the microphone is in use). With `always` the
     /// microphone is ignored.

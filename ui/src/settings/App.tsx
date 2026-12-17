@@ -81,7 +81,7 @@ const REMIND: { value: RemindPolicy; label: string }[] = [
 ];
 
 const FULLSCREEN_HINT: Record<RemindPolicy, string> = {
-  never: "Reminders wait until the app in front is no longer fullscreen. After 2 hours of waiting they play minimised. A fullscreen app on another display is left alone.",
+  never: "Reminders wait while any app is fullscreen, also behind another window or on another display. After 2 hours of waiting they play minimised.",
   minimal: "Over a fullscreen app, reminders are only a thin line of light on the screen edges. Nothing is covered or stopped.",
   always: "Reminders play over a fullscreen app as they do anywhere else: a break covers it.",
 };
@@ -97,7 +97,7 @@ type Note = { text: string; page?: PageId };
 
 /** Why reminders are waiting, and where that is decided. */
 const HOLD_REASON: Record<Hold, Note> = {
-  fullscreen: { text: "Reminders wait while a fullscreen app is in front. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
+  fullscreen: { text: "Reminders wait while a fullscreen app is open, also behind another window or on another display. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
   call: { text: "Reminders wait while the microphone is in use. To get them anyway, change “Remind during calls”.", page: "smartPause" },
   offHours: { text: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask.", page: "hours" },
   excludedApp: { text: "No reminder comes and no screen time counts while an app you excluded is open. To get reminders anyway, take it off the list.", page: "smartPause" },
@@ -106,7 +106,7 @@ const HOLD_REASON: Record<Hold, Note> = {
 
 /** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours or an excluded app: they are the user's choice, no signal. */
 const OUTLASTED_REASON: Partial<Record<Hold, Note>> = {
-  fullscreen: { text: "A fullscreen app has been in front for over 2 hours. Reminders play minimised until it no longer is.", page: "reminders" },
+  fullscreen: { text: "A fullscreen app has been open for over 2 hours. Reminders play minimised until it no longer is.", page: "reminders" },
   call: { text: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.", page: "smartPause" },
   tour: { text: "The welcome tour has been open for over 2 hours. Reminders play minimised until it closes." },
 };
@@ -937,12 +937,13 @@ function ExcludedApps(props: {
 
 /** What the detection reads right now: why reminders wait, or not. */
 function Detection({ signals, excludedApp, fullscreenElsewhere }: { signals: Overview["signals"]; excludedApp: string | null; fullscreenElsewhere: boolean }) {
-  // In front: it decides what kind of reminder comes. On another display: only how it is drawn there.
-  const fullscreen = signals.fullscreen ? "in front" : fullscreenElsewhere ? "other display" : "no";
+  // In front: it decides what kind of reminder comes. Elsewhere: how it is drawn on that display,
+  // or, with "Never", that it waits.
+  const fullscreen = signals.fullscreen ? "in front" : fullscreenElsewhere ? "other display" : signals.fullscreenOpen ? "in the background" : "no";
   return (
     <Group title="Detection right now" hint="What smart pause sees, updated every second." className="signals">
       <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
-      <Signal label="Fullscreen app" value={fullscreen} on={signals.fullscreen || fullscreenElsewhere} />
+      <Signal label="Fullscreen app" value={fullscreen} on={fullscreen !== "no"} />
       <Signal label="Microphone in use" value={signals.inCall ? "yes" : "no"} on={signals.inCall} />
       <Signal label="Excluded app open" value={signals.excludedApp ? (excludedApp ?? "yes") : "no"} on={signals.excludedApp} />
     </Group>
@@ -972,7 +973,6 @@ function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, chi
   else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
   else if (signals.inCall && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use: reminders are minimised.", page: "smartPause" };
   else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display: reminders are minimised there.", page: "reminders" };
-  else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "never") note = { text: "A fullscreen app is on another display: reminders don’t show there.", page: "reminders" };
   let headline: ReactNode = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {
     headline = (

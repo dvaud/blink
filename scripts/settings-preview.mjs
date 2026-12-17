@@ -21,6 +21,10 @@ const root = resolve(import.meta.dirname, "..");
 const dist = join(root, "dist");
 const out = join(root, "target", "settings-preview");
 await mkdir(out, { recursive: true });
+// The settings window uses the system font, which Linux renders as DejaVu Sans. For pictures that look
+// like a Mac (the README's), UI_FONT=/path/to/font.woff2 stands in for it: Inter is the closest open
+// look-alike of SF Pro (`npm pack @fontsource-variable/inter`, files/inter-latin-opsz-normal.woff2).
+const uiFont = process.env.UI_FONT && (await readFile(process.env.UI_FONT)).toString("base64");
 
 const require = createRequire(import.meta.url);
 const axeSource = await readFile(require.resolve("axe-core/axe.min.js"), "utf8");
@@ -108,7 +112,7 @@ function overview(patch = {}) {
       minimisedBySnooze: false,
       ...patch.status,
     },
-    signals: { idleMs: 2_000, fullscreen: false, inCall: false, excludedApp: false, ...patch.signals },
+    signals: { idleMs: 2_000, fullscreen: false, fullscreenOpen: false, inCall: false, excludedApp: false, ...patch.signals },
     fullscreenElsewhere: patch.fullscreenElsewhere ?? false,
     excludedApp: patch.excludedApp ?? null,
     history: history(patch.busy ?? true),
@@ -164,8 +168,8 @@ async function followNote(page) {
 }
 
 /**
- * A fullscreen app on a display the user is not working on: reminders come as usual, the status
- * says how they are drawn on that display, and the detection names it.
+ * A fullscreen app on a display the user is not working on: the status says what reminders do (they
+ * are drawn differently on that display, or wait), and the detection names it.
  */
 function elsewhere(says) {
   return async (page) => {
@@ -1172,6 +1176,7 @@ const NARROW = { width: 420, height: 900 };
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
 const states = [
   ["default", overview(), settings],
+  ["light-default", overview(), settings, undefined, undefined, "light"],
   ...PAGES.map((id) => [`page-${id}`, overview(), settings, undefined, on(id)]),
   ...PAGES.map((id) => [`light-page-${id}`, overview(), settings, undefined, on(id), "light"]),
   ["snoozed-twice", overview({ status: { minimisedBySnooze: true, nextBreak: { kind: "short", inMs: 240_000 } } }), settings],
@@ -1198,11 +1203,11 @@ const states = [
   // A call: reminders wait for its first minute, then they are minimised.
   ["in-call-first-minute", overview({ status: { state: "busy", heldBy: "call", nextBreak: null }, signals: { inCall: true } }), settings],
   ["in-call", overview({ signals: { inCall: true } }), settings],
-  ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
-  ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
-  ["fullscreen-elsewhere", overview({ fullscreenElsewhere: true }), settings, undefined, elsewhere("reminders are minimised there")],
-  ["fullscreen-elsewhere-never", overview({ fullscreenElsewhere: true }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, elsewhere("reminders don’t show there")],
-  ["fullscreen-elsewhere-narrow", overview({ fullscreenElsewhere: true }), settings, NARROW, elsewhere("reminders are minimised there")],
+  ["held-fullscreen", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true, fullscreenOpen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }],
+  ["held-fullscreen-link", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreen: true, fullscreenOpen: true } }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, followNote],
+  ["fullscreen-elsewhere", overview({ signals: { fullscreenOpen: true }, fullscreenElsewhere: true }), settings, undefined, elsewhere("reminders are minimised there")],
+  ["fullscreen-elsewhere-never", overview({ status: { state: "busy", heldBy: "fullscreen", nextBreak: null }, signals: { fullscreenOpen: true }, fullscreenElsewhere: true }), { ...settings, smartPause: { ...settings.smartPause, fullscreen: "never" } }, undefined, elsewhere("or on another display")],
+  ["fullscreen-elsewhere-narrow", overview({ signals: { fullscreenOpen: true }, fullscreenElsewhere: true }), settings, NARROW, elsewhere("reminders are minimised there")],
   // Excluded apps: none by default (the pages above), then one added, and Blink paused by one.
   ["excluded-apps-add", overview(), settings, undefined, on("smartPause", excludeApp)],
   ["excluded-apps", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "us.zoom.xos", name: "zoom.us" }] }, undefined, on("smartPause")],
@@ -1354,6 +1359,11 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
     { ov, st, cues, openApps: OPEN_APPS, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
+  if (uiFont) {
+    await page.addStyleTag({ content: `@font-face { font-family: "Preview UI"; font-weight: 100 900; src: url(data:font/woff2;base64,${uiFont}); }
+      :root { font-family: "Preview UI", sans-serif !important; }` });
+    await page.evaluate(() => document.fonts.ready);
+  }
   await page.waitForSelector(".pane main > *, .ob-root");
   await page.waitForTimeout(300);
   if (act) errors.push(...(await act(page)).map((f) => `check failed: ${f}`));

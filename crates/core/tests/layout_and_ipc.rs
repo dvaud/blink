@@ -1,6 +1,6 @@
 use blink_core::layout::{
     self, DESKTOP_ICON_LAYER, Display, FULLSCREEN_BACKDROP_LAYER, Form, FrontWindow, Fullscreen,
-    Plan, Rect, ScreenWindow,
+    FullscreenApps, Plan, Rect, ScreenWindow, ViewedWindow,
 };
 use blink_core::{
     AppError, BreakKind, CommandError, CurrentPhase, ErrorCode, Event, Outcome, PhaseKind,
@@ -439,6 +439,7 @@ fn a_film_on_another_display_is_fullscreen_there_and_not_in_front() {
         seen,
         Fullscreen {
             in_front: false,
+            open: true,
             displays: vec![MONITOR],
             front_display: Some(NOTCHED),
         }
@@ -482,7 +483,7 @@ fn a_veil_or_a_covered_window_on_another_display_is_no_fullscreen_app() {
     let mut windows = desktop();
     windows.push(window(DIMMER, 0, 0.8, (1512.0, 0.0), (2560.0, 1440.0)));
     let seen = layout::fullscreen(&displays, &windows, Some(EDITOR));
-    assert!(!seen.in_front);
+    assert!(!seen.in_front && !seen.open);
     assert!(seen.displays.is_empty());
     // A film's window that another app's window lies on is not what that display shows.
     let mut windows = desktop();
@@ -546,8 +547,10 @@ fn maximised(display: Rect) -> Rect {
 /// A window in front that is not maximised.
 fn front(rect: Rect) -> Option<FrontWindow> {
     Some(FrontWindow {
+        id: 0,
         rect,
         maximised: false,
+        shell: false,
     })
 }
 
@@ -564,6 +567,7 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
             seen,
             Fullscreen {
                 in_front: false,
+                open: shell_says,
                 displays: vec![LEFT],
                 front_display: Some(RIGHT),
             },
@@ -577,8 +581,10 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
         ..editor
     };
     let in_editor = Some(FrontWindow {
+        id: 0,
         rect: wide,
         maximised: true,
+        shell: false,
     });
     let seen = layout::fullscreen_on_top(&displays, &[wide, LEFT], &[], in_editor, true);
     assert!(!seen.in_front);
@@ -650,6 +656,7 @@ fn windows_blinks_own_light_is_no_fullscreen_app() {
         seen,
         Fullscreen {
             in_front: false,
+            open: false,
             displays: vec![],
             front_display: Some(RIGHT),
         }
@@ -676,6 +683,188 @@ fn windows_blinks_own_light_is_no_fullscreen_app() {
     assert!(!layout::fullscreen_on_top(&displays, &[chat], &light, front(chat), false).in_front);
 }
 
+/// The handles of the windows in the tests below.
+const GAME: isize = 1;
+const START: isize = 2;
+const CHAT: isize = 3;
+const OVERLAY: isize = 4;
+
+/// One reading of the Windows desktop, as the adapter makes it: `windows` front to back, the
+/// first one in front.
+fn reading(
+    apps: &mut FullscreenApps,
+    displays: &[Rect],
+    windows: &[(isize, Rect)],
+    shell_says: bool,
+) -> Fullscreen {
+    let viewed: Vec<ViewedWindow> = windows
+        .iter()
+        .map(|&(id, rect)| ViewedWindow {
+            id,
+            rect,
+            app: id != START,
+            maximised: false,
+        })
+        .collect();
+    let rects: Vec<Rect> = viewed.iter().filter(|w| w.app).map(|w| w.rect).collect();
+    let front = windows.first().map(|&(id, rect)| FrontWindow {
+        id,
+        rect,
+        maximised: false,
+        shell: id == START,
+    });
+    let seen = layout::fullscreen_on_top(displays, &rects, &[], front, shell_says);
+    apps.follow(displays, &viewed, front, seen)
+}
+
+/// The Start menu on `display`.
+fn start_menu(display: Rect) -> Rect {
+    Rect {
+        x: display.x + 560.0,
+        y: display.y + 300.0,
+        width: 800.0,
+        height: 730.0,
+    }
+}
+
+#[test]
+fn windows_the_start_menu_over_a_game_leaves_the_user_in_the_game() {
+    // Reported with 1.5.0: the Windows key in a fullscreen game. Windows reports no fullscreen app
+    // while the Start menu is in front, and a break covered the game.
+    let mut apps = FullscreenApps::default();
+    let seen = reading(&mut apps, &[RIGHT], &[(GAME, RIGHT)], true);
+    assert!(seen.in_front && seen.open);
+    let seen = reading(
+        &mut apps,
+        &[RIGHT],
+        &[(START, start_menu(RIGHT)), (GAME, RIGHT)],
+        false,
+    );
+    assert_eq!(
+        seen,
+        Fullscreen {
+            in_front: true,
+            open: true,
+            displays: vec![RIGHT],
+            front_display: Some(RIGHT),
+        }
+    );
+    // The Start menu over an ordinary window, the game behind it: open, and not what they are in.
+    let chat = maximised(RIGHT);
+    let seen = reading(
+        &mut apps,
+        &[RIGHT],
+        &[(START, start_menu(RIGHT)), (CHAT, chat), (GAME, RIGHT)],
+        false,
+    );
+    assert!(!seen.in_front && seen.open);
+    // The Start menu on a desktop without a fullscreen app.
+    let mut apps = FullscreenApps::default();
+    let seen = reading(
+        &mut apps,
+        &[RIGHT],
+        &[(START, start_menu(RIGHT)), (CHAT, chat)],
+        false,
+    );
+    assert!(!seen.in_front && !seen.open);
+}
+
+#[test]
+fn windows_a_fullscreen_app_stays_open_behind_other_windows_until_it_is_gone() {
+    let displays = [RIGHT, LEFT];
+    let chat = maximised(RIGHT);
+    let in_game = |apps: &mut FullscreenApps| {
+        assert!(reading(apps, &displays, &[(GAME, LEFT), (CHAT, chat)], true).in_front);
+    };
+    let mut apps = FullscreenApps::default();
+    // The user goes to the other monitor, or to a window on top of the game: still open, and the
+    // user is not in it.
+    in_game(&mut apps);
+    let on_top = Rect {
+        x: -1500.0,
+        y: 200.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    for windows in [[(CHAT, chat), (GAME, LEFT)], [(CHAT, on_top), (GAME, LEFT)]] {
+        let seen = reading(&mut apps, &displays, &windows, false);
+        assert!(!seen.in_front && seen.open);
+    }
+    // Minimised, closed or on another virtual desktop: no longer on view, and gone.
+    let seen = reading(&mut apps, &displays, &[(CHAT, chat)], false);
+    assert!(!seen.open);
+    let seen = reading(&mut apps, &displays, &[(CHAT, chat), (GAME, LEFT)], false);
+    assert!(!seen.open, "until Windows names it again");
+    // A minor focus-loss adjustment that still spans the display stays open.
+    in_game(&mut apps);
+    let nudged = Rect {
+        width: LEFT.width + 1.0,
+        ..LEFT
+    };
+    let seen = reading(&mut apps, &displays, &[(CHAT, chat), (GAME, nudged)], false);
+    assert!(!seen.in_front && seen.open);
+    // Out of fullscreen: the same window, maximised (even if it still spans the display when the
+    // taskbar hides itself).
+    let seen = reading(
+        &mut apps,
+        &displays,
+        &[(GAME, maximised(LEFT)), (CHAT, chat)],
+        false,
+    );
+    assert!(!seen.open && !seen.in_front);
+    in_game(&mut apps);
+    let viewed = [
+        ViewedWindow {
+            id: GAME,
+            rect: LEFT,
+            app: true,
+            maximised: true,
+        },
+        ViewedWindow {
+            id: CHAT,
+            rect: chat,
+            app: true,
+            maximised: false,
+        },
+    ];
+    let seen = apps.follow(
+        &displays,
+        &viewed,
+        Some(FrontWindow {
+            id: GAME,
+            rect: LEFT,
+            maximised: true,
+            shell: false,
+        }),
+        Fullscreen::default(),
+    );
+    assert!(!seen.open && !seen.in_front);
+}
+
+#[test]
+fn windows_only_a_window_windows_named_counts_as_an_open_fullscreen_app() {
+    // A utility's invisible window over the whole monitor, on view all day: never in front, so
+    // Windows never reported it. It must not hold the reminders.
+    let mut apps = FullscreenApps::default();
+    let chat = maximised(RIGHT);
+    let windows = [(CHAT, chat), (OVERLAY, RIGHT)];
+    let seen = reading(&mut apps, &[RIGHT], &windows, false);
+    assert!(!seen.open);
+    // Nor does it with the Start menu in front of it.
+    let seen = reading(
+        &mut apps,
+        &[RIGHT],
+        &[(START, start_menu(RIGHT)), (OVERLAY, RIGHT)],
+        false,
+    );
+    assert!(!seen.open && !seen.in_front);
+    // Windows' word while an ordinary window is in front says nothing about that window.
+    let seen = reading(&mut apps, &[RIGHT], &[(CHAT, chat)], true);
+    assert!(seen.in_front);
+    let seen = reading(&mut apps, &[RIGHT], &[(CHAT, chat)], false);
+    assert!(!seen.open);
+}
+
 // ── how a reminder is laid out over the displays ─────────────────────────────────────────────────
 
 /// A laptop (primary) and a monitor to its right, as displays.
@@ -689,6 +878,7 @@ fn laptop_and_monitor() -> [Display; 2] {
 fn film_on(display: Rect, front_display: Option<Rect>) -> Fullscreen {
     Fullscreen {
         in_front: false,
+        open: true,
         displays: vec![display],
         front_display,
     }
@@ -730,6 +920,7 @@ fn a_reminder_is_always_drawn_somewhere_and_as_the_scheduler_says_in_front() {
         // (held, minimal, or after two hours of holding minimal all the same).
         let in_front = Fullscreen {
             in_front: true,
+            open: true,
             displays: vec![MONITOR],
             front_display: Some(MONITOR),
         };
@@ -737,6 +928,7 @@ fn a_reminder_is_always_drawn_somewhere_and_as_the_scheduler_says_in_front() {
         // Every display has one and none is in front: no display would be left.
         let everywhere = Fullscreen {
             in_front: false,
+            open: true,
             displays: vec![NOTCHED, MONITOR],
             front_display: None,
         };

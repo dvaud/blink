@@ -292,7 +292,7 @@
           "default": "minimal"
         },
         "fullscreen": {
-          "description": "What reminders do while a fullscreen app (video, game, presentation) is in front.",
+          "description": "What reminders do while a fullscreen app (video, game, presentation) is in front. With\n`never` they wait for as long as one is open, whatever is in front.",
           "$ref": "#/$defs/RemindPolicy",
           "default": "minimal"
         },

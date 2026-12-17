@@ -367,7 +367,7 @@ fn describe(status: &Status, excluded_app: Option<&str>, now: Millis) -> (String
         // Say what holds them: reminders that silently never come look like a broken app.
         State::Busy => (
             match status.held_by {
-                Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is in front",
+                Some(Hold::Fullscreen) => "Holding reminders: a fullscreen app is open",
                 Some(Hold::Call) => "Holding reminders: the microphone is in use",
                 Some(Hold::Tour) => "Holding reminders: the welcome tour is open",
                 Some(Hold::OffHours | Hold::ExcludedApp) | None => "Holding reminders",

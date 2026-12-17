@@ -24,9 +24,9 @@ pub use ipc::{
 };
 pub use layout::{Display, Form, Fullscreen, Plan, Rect, SurfaceInfo};
 pub use scheduler::{
-    Activity, BreakKind, CALL_SETTLES_MS, CommandError, CurrentPhase, Event, FULLSCREEN_SETTLES_MS,
-    Hold, IN_USE_AFTER_INPUT_MS, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind,
-    Scheduler, Signals, Snapshot, State, Status, TickOutput, Upcoming,
+    Activity, BreakKind, CALL_SETTLES_MS, CommandError, CurrentPhase, Event, FULLSCREEN_LINGERS_MS,
+    FULLSCREEN_SETTLES_MS, Hold, IN_USE_AFTER_INPUT_MS, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis,
+    Outcome, PhaseKind, Scheduler, Signals, Snapshot, State, Status, TickOutput, Upcoming,
 };
 pub use settings::{
     BreakChime, DesktopApp, RemindPolicy, ReminderSettings, ReminderStyle, Settings, SettingsError,

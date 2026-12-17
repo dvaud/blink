@@ -106,7 +106,8 @@ idleEnabled: boolean,
  */
 idleThresholdSecs: number, 
 /**
- * What reminders do while a fullscreen app (video, game, presentation) is in front.
+ * What reminders do while a fullscreen app (video, game, presentation) is in front. With
+ * `never` they wait for as long as one is open, whatever is in front.
  */
 fullscreen: RemindPolicy, 
 /**
@@ -250,10 +251,16 @@ export type Signals = {
 idleMs: number, 
 /**
  * The window the user is working in is fullscreen ([`crate::layout::Fullscreen::in_front`]).
- * A fullscreen app on a display the user is not working on is no signal: it only changes
- * how a reminder is drawn there ([`crate::layout::Plan`]).
  */
 fullscreen: boolean, 
+/**
+ * A fullscreen app is open, whether or not the user is working in it
+ * ([`crate::layout::Fullscreen::open`]): also behind the window in front, or on another
+ * display. It holds the reminders where they never play over a fullscreen app, and does
+ * nothing else: it doesn't say that the user is there, and with the other choices it only
+ * changes how a reminder is drawn on its display ([`crate::layout::Plan`]).
+ */
+fullscreenOpen: boolean, 
 /**
  * The microphone is in use (a call or meeting, [`crate::microphone::in_use`]).
  */

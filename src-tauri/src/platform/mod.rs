@@ -47,8 +47,8 @@ pub struct Sample {
     pub signals: Signals,
     /// The name of the excluded app that is open (the first in the user's list).
     pub excluded_app: Option<String>,
-    /// Where the fullscreen apps are: `in_front` is `signals.fullscreen`, the rest decides how
-    /// a reminder is drawn on each display.
+    /// Where the fullscreen apps are: `in_front` is `signals.fullscreen` and `open` is
+    /// `signals.fullscreen_open`, the rest decides how a reminder is drawn on each display.
     pub fullscreen: Fullscreen,
 }
 
@@ -77,6 +77,7 @@ impl Sampler {
             signals: Signals {
                 idle_ms: imp::idle_ms(),
                 fullscreen: self.fullscreen.in_front,
+                fullscreen_open: self.fullscreen.open,
                 in_call: self.in_call,
                 excluded_app: excluded_app.is_some(),
                 // The welcome tour is the settings window's word, not the OS's: the ticker adds

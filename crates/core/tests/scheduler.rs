@@ -1,9 +1,9 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_SETTLES_MS, Hold, MAX_HOLD_MS,
-    MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, RemindPolicy, ReminderSettings, ReminderStyle,
-    Scheduler, Settings, Signals, Snapshot, State,
+    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_LINGERS_MS, FULLSCREEN_SETTLES_MS,
+    Hold, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, RemindPolicy,
+    ReminderSettings, ReminderStyle, Scheduler, Settings, Signals, Snapshot, State,
 };
 
 const TICK: Millis = 500;
@@ -1285,6 +1285,7 @@ fn time_before_starting_a_break_stays_screen_time_when_the_user_then_leaves() {
 const IN_CALL: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
+    fullscreen_open: false,
     in_call: true,
     excluded_app: false,
     tour: false,
@@ -1293,6 +1294,18 @@ const IN_CALL: Signals = Signals {
 const FULLSCREEN: Signals = Signals {
     idle_ms: 0,
     fullscreen: true,
+    fullscreen_open: true,
+    in_call: false,
+    excluded_app: false,
+    tour: false,
+};
+
+/// A fullscreen app is open, and the user is in another window: the Start menu over it, a chat on
+/// top of it, or the other display.
+const FULLSCREEN_BEHIND: Signals = Signals {
+    idle_ms: 0,
+    fullscreen: false,
+    fullscreen_open: true,
     in_call: false,
     excluded_app: false,
     tour: false,
@@ -1302,6 +1315,7 @@ const FULLSCREEN: Signals = Signals {
 const TOUR: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
+    fullscreen_open: false,
     in_call: false,
     excluded_app: false,
     tour: true,
@@ -1406,10 +1420,152 @@ fn a_fullscreen_app_holds_reminders_when_they_never_play_over_one() {
     assert!(sim.take().is_empty());
     assert_eq!(sim.s.status().state, State::Busy);
     assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
-    // Out of fullscreen, the overdue break is warned about at once.
-    sim.work(12 * MIN + SEC);
+    // Out of fullscreen for good, the overdue break is warned about two minutes later.
+    sim.work(12 * MIN + FULLSCREEN_LINGERS_MS - TICK);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    sim.work(12 * MIN + FULLSCREEN_LINGERS_MS + SEC);
     assert_eq!(kinds(&sim.take()), ["warning"]);
     assert_eq!(sim.s.status().held_by, None);
+}
+
+#[test]
+fn a_fullscreen_app_that_is_open_holds_reminders_whatever_window_is_in_front() {
+    // Seen on Windows with 1.5.0 ("Never"): the Windows key over a fullscreen game, and the break
+    // that was waiting covered the game. Here the Start menu stays open for minutes.
+    let mut sim = Sim::new(never_in_fullscreen());
+    sim.run(12 * MIN, FULLSCREEN, false);
+    sim.run(17 * MIN, FULLSCREEN_BEHIND, false);
+    sim.run(20 * MIN, FULLSCREEN, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // One the user was never in while Blink ran (a film on the other display) does too.
+    let mut sim = Sim::new(never_in_fullscreen());
+    sim.run(12 * MIN, FULLSCREEN_BEHIND, false);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // Not for ever, like every hold.
+    sim.run(MAX_HOLD_MS + SEC, FULLSCREEN_BEHIND, false);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Fullscreen));
+}
+
+#[test]
+fn leaving_a_fullscreen_app_for_a_moment_starts_no_reminder() {
+    // A game that minimises itself at the Windows key: nothing fullscreen is open meanwhile.
+    let mut sim = Sim::new(never_in_fullscreen());
+    sim.run(12 * MIN, FULLSCREEN, false);
+    for i in 0..5 {
+        let at = 12 * MIN + i * 3 * MIN;
+        sim.work(at + FULLSCREEN_LINGERS_MS - SEC);
+        assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+        sim.run(at + 3 * MIN, FULLSCREEN, false);
+    }
+    assert!(sim.take().is_empty());
+    // It is one hold: looking away now and then doesn't start its two hours over.
+    sim.run(MAX_HOLD_MS + SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Fullscreen));
+}
+
+#[test]
+fn an_overdue_long_break_after_fullscreen_becomes_an_eye_break_and_resets_the_cycle() {
+    // A 70-minute film: both eye break (10 min) and long break (30 min) are overdue.
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(70 * MIN, FULLSCREEN, true);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // Two minutes after quitting, the overdue break comes as an eye break, not a long break.
+    sim.work(70 * MIN + FULLSCREEN_LINGERS_MS - TICK);
+    assert!(sim.take().is_empty());
+    sim.work(70 * MIN + FULLSCREEN_LINGERS_MS + SEC);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningStarted {
+            kind: BreakKind::Short,
+            ..
+        }
+    ));
+    // And the long-break cycle started fresh from zero.
+    assert!(sim.s.snapshot(sim.now).long_ms <= SEC);
+}
+
+#[test]
+fn with_eye_breaks_off_an_overdue_long_break_still_comes_after_fullscreen() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    s.short_break.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.run(40 * MIN, FULLSCREEN, true);
+    assert!(sim.take().is_empty());
+    sim.work(40 * MIN + FULLSCREEN_LINGERS_MS + SEC);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningStarted {
+            kind: BreakKind::Long,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn an_open_fullscreen_app_only_matters_where_reminders_never_play_over_one() {
+    // The user works in another window: full reminders, which step back on the display with the
+    // app (`layout::Plan`).
+    for choice in [RemindPolicy::Minimal, RemindPolicy::Always] {
+        let mut s = settings();
+        s.smart_pause.fullscreen = choice;
+        s.blink.enabled = false;
+        let mut sim = Sim::new(s);
+        sim.run(10 * MIN + 11 * SEC, FULLSCREEN_BEHIND, false);
+        let log = sim.take();
+        assert_eq!(
+            kinds(&log),
+            ["warning", "warning-end", "break"],
+            "{choice:?}"
+        );
+        assert!(matches!(
+            log[2].1,
+            Event::BreakStarted { minimal: false, .. }
+        ));
+    }
+    // And it never stands in for the user: without input they are away, film or no film.
+    for choice in [RemindPolicy::Never, RemindPolicy::Minimal] {
+        let mut s = settings();
+        s.smart_pause.fullscreen = choice;
+        let mut sim = Sim::new(s);
+        sim.run(5 * MIN, FULLSCREEN_BEHIND, true);
+        assert_eq!(sim.s.status().state, State::Idle, "{choice:?}");
+    }
+}
+
+#[test]
+fn a_warning_never_runs_out_into_a_break_over_a_fullscreen_app() {
+    // The user goes back to the game in the warning's last seconds, too late for the app to have
+    // stayed (`FULLSCREEN_SETTLES_MS`): the break waits, and doesn't cover it.
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 8 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    sim.run(11 * MIN, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end"]);
+    assert_eq!(log[0].0, 10 * MIN + 10 * SEC);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }
+    ));
+    // It is still due.
+    sim.work(11 * MIN + FULLSCREEN_LINGERS_MS + SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
 }
 
 #[test]
@@ -1539,8 +1695,8 @@ fn watching_fullscreen_without_input_is_never_time_away_while_reminders_wait() {
     let mut sim = Sim::new(s);
     sim.run(12 * MIN, FULLSCREEN, true);
     assert_eq!(sim.s.status().state, State::Busy);
-    // The film ends: the break that became due during it comes now.
-    sim.work(12 * MIN + SEC);
+    // The film ends: the break that became due during it comes soon after.
+    sim.work(12 * MIN + FULLSCREEN_LINGERS_MS + SEC);
     assert_eq!(kinds(&sim.take()), ["warning"]);
 }
 
@@ -2538,6 +2694,7 @@ fn a_restart_during_the_welcome_tour_leaves_nothing_held() {
 const EXCLUDED: Signals = Signals {
     idle_ms: 0,
     fullscreen: false,
+    fullscreen_open: false,
     in_call: false,
     excluded_app: true,
     tour: false,

@@ -17,10 +17,10 @@
 
 use blink_core::scheduler::MAX_TICK_GAP_MS;
 use blink_core::{
-    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_SETTLES_MS, Hold, HoursStart,
-    LocalMillis, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind, RemindPolicy,
-    ReminderSettings, ReminderStyle, Scheduler, Settings, Signals, Snapshot, State, Status,
-    Weekday, WorkHours,
+    BreakKind, CALL_SETTLES_MS, CommandError, Event, FULLSCREEN_LINGERS_MS, FULLSCREEN_SETTLES_MS,
+    Hold, HoursStart, LocalMillis, MAX_HOLD_MS, MAX_UNATTENDED_MS, Millis, Outcome, PhaseKind,
+    RemindPolicy, ReminderSettings, ReminderStyle, Scheduler, Settings, Signals, Snapshot, State,
+    Status, Weekday, WorkHours,
 };
 use proptest::prelude::*;
 
@@ -225,6 +225,8 @@ enum Step {
         ms: Millis,
     },
     Fullscreen(bool),
+    /// A fullscreen app is opened or closed that the user is not in.
+    FullscreenBehind(bool),
     Call(bool),
     /// An app the user excluded is opened, or the last of them closed.
     Excluded(bool),
@@ -267,6 +269,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
         2 => prop_oneof![1..=MAX_TICK_GAP_MS, MAX_TICK_GAP_MS + 1..=2 * HOUR]
             .prop_map(|ms| Step::SetBack { ms }),
         4 => any::<bool>().prop_map(Step::Fullscreen),
+        3 => any::<bool>().prop_map(Step::FullscreenBehind),
         4 => any::<bool>().prop_map(Step::Call),
         // Closed more often than opened: while one is open, Blink is paused.
         3 => prop_oneof![1 => Just(true), 2 => Just(false)].prop_map(Step::Excluded),
@@ -406,6 +409,8 @@ struct Harness {
     offset: i64,
     last_input: Millis,
     fullscreen: bool,
+    /// A fullscreen app is open that the user is not in.
+    fullscreen_behind: bool,
     in_call: bool,
     /// An app the user excluded is open.
     excluded: bool,
@@ -420,11 +425,17 @@ struct Harness {
     last_engaged: Option<Millis>,
     /// What holds the reminders and since when (`MAX_HOLD_MS`).
     hold: Option<(Hold, Millis)>,
+    /// Whether the previous tick was held (not outlasted) by `Hold::Fullscreen`.
+    was_fullscreen_held: bool,
     /// A fullscreen app counted as in front on the last tick (minimal reminders from commands).
     fullscreen_attended: bool,
-    /// Since when a fullscreen app has counted as in front without a break in it: a warning
-    /// that is showing gives way to it only after `FULLSCREEN_SETTLES_MS`.
+    /// Since when a fullscreen app has counted (in front, or only open where reminders never play
+    /// over one) without a break in it: a warning that is showing gives way to it only after
+    /// `FULLSCREEN_SETTLES_MS`, or when it runs out.
     fullscreen_since: Option<Millis>,
+    /// The last tick on which one had counted for that long: where reminders never play over
+    /// one, they wait for `FULLSCREEN_LINGERS_MS` more.
+    fullscreen_at: Option<Millis>,
     /// Since when the microphone has been in use, where calls count, and whether that is long
     /// enough to be a call.
     call_since: Option<Millis>,
@@ -467,6 +478,7 @@ impl Harness {
             offset,
             last_input: EPOCH,
             fullscreen: false,
+            fullscreen_behind: false,
             in_call: false,
             excluded: false,
             open: None,
@@ -474,8 +486,10 @@ impl Harness {
             last_tick: None,
             last_engaged: None,
             hold: None,
+            was_fullscreen_held: false,
             fullscreen_attended: false,
             fullscreen_since: None,
+            fullscreen_at: None,
             call_since: None,
             on_call: false,
             due: [Due::Off; 2],
@@ -535,6 +549,7 @@ impl Harness {
                 self.tick();
             }
             Step::Fullscreen(on) => self.fullscreen = on,
+            Step::FullscreenBehind(on) => self.fullscreen_behind = on,
             Step::Call(on) => self.in_call = on,
             Step::Excluded(on) => self.excluded = on,
             Step::Input => self.last_input = self.mono,
@@ -583,6 +598,7 @@ impl Harness {
         Signals {
             idle_ms: self.mono - self.last_input,
             fullscreen: self.fullscreen,
+            fullscreen_open: self.fullscreen || self.fullscreen_behind,
             in_call: self.in_call,
             excluded_app: self.excluded,
             tour: false,
@@ -697,12 +713,33 @@ impl Harness {
             assert!(now < until, "a pause past its end is still on");
         }
 
+        // Where reminders never play over a fullscreen app, one that is open counts, whatever is in
+        // front, and so does one that had stayed and was there a moment ago.
+        let never = smart.fullscreen == RemindPolicy::Never;
+        let counts = fullscreen || (never && sig.fullscreen_open && attended);
+        self.fullscreen_since = match self.fullscreen_since {
+            Some(since) if counts && !slept && !set_back => Some(since),
+            _ => counts.then_some(now),
+        };
+        let settled = self
+            .fullscreen_since
+            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
+        if slept || set_back {
+            self.fullscreen_at = None;
+        }
+        if settled {
+            self.fullscreen_at = Some(now);
+        }
+        let lingers = self
+            .fullscreen_at
+            .is_some_and(|at| now.saturating_sub(at) < FULLSCREEN_LINGERS_MS);
+
         // What holds the reminders, by the README: the microphone, or a fullscreen app whose
         // reminders wait. Not for ever: `MAX_HOLD_MS` at a stretch, which time asleep, a clock
         // set back and a pause break.
         let reason = if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
             Some(Hold::Call)
-        } else if fullscreen && smart.fullscreen == RemindPolicy::Never {
+        } else if never && (counts || lingers) {
             Some(Hold::Fullscreen)
         } else {
             None
@@ -723,6 +760,20 @@ impl Harness {
             .hold
             .is_some_and(|(_, since)| now.saturating_sub(since) >= MAX_HOLD_MS);
         let held = reason.is_some() && !outlasted;
+        let working = before.current.is_none();
+        // After a fullscreen hold ends (not outlasted), an overdue long break is downgraded to an
+        // eye break when eye breaks are enabled, and the long-break cycle starts fresh.
+        if self.was_fullscreen_held
+            && !held
+            && !outlasted
+            && working
+            && settings.short_break.enabled
+            && settings.long_break.enabled
+            && before_snap.long_ms >= secs(settings.long_break.interval_secs)
+        {
+            self.since[2] = out.active_ms;
+        }
+        self.was_fullscreen_held = held && reason == Some(Hold::Fullscreen);
         assert_eq!(
             after.outlasted,
             reason.filter(|_| outlasted),
@@ -733,21 +784,14 @@ impl Harness {
             self.outlasted_ticks += 1;
         }
         self.fullscreen_attended = fullscreen;
-        self.fullscreen_since = match self.fullscreen_since {
-            Some(since) if fullscreen && !slept && !set_back => Some(since),
-            _ => fullscreen.then_some(now),
-        };
-        let settled = self
-            .fullscreen_since
-            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
         // A warning that is showing gives way to a fullscreen app only once the app has stayed:
-        // until then it runs out into its break as if the app weren't there.
-        let warning = before
-            .current
-            .is_some_and(|c| c.phase == PhaseKind::Warning);
-        let fullscreen_counts = !warning || settled;
-        let held_now = held && (reason != Some(Hold::Fullscreen) || fullscreen_counts);
-        let working = before.current.is_none();
+        // until then it goes on as if the app weren't there. It runs out into its break, but not
+        // where reminders never play over the app.
+        let warning = before.current.filter(|c| c.phase == PhaseKind::Warning);
+        let fullscreen_counts = warning.is_none() || settled;
+        let runs_out = warning.is_some_and(|c| now >= c.ends_at);
+        let held_now =
+            held && (reason != Some(Hold::Fullscreen) || fullscreen_counts || lingers || runs_out);
         // While an excluded app is open the status says so; a pause by hand wins.
         if excluded && !paused && working {
             assert_eq!(after.state, State::Excluded);
@@ -763,7 +807,8 @@ impl Harness {
                 Some(model_next(&settings.work_hours, local))
             );
         }
-        if held && !paused && !excluded && working && !off {
+        // A fullscreen app the user is not in doesn't stand in for them: they can be away.
+        if held && !paused && !excluded && working && !off && !away {
             assert_eq!(after.state, State::Busy, "held by {reason:?}");
             assert_eq!(after.held_by, reason);
         }
@@ -1642,8 +1687,10 @@ impl Harness {
         self.last_tick = None;
         self.last_engaged = None;
         self.hold = None;
+        self.was_fullscreen_held = false;
         self.fullscreen_attended = false;
         self.fullscreen_since = None;
+        self.fullscreen_at = None;
         self.call_since = None;
         self.on_call = false;
         self.due = [Due::Off; 2];
@@ -1822,6 +1869,7 @@ fn arb_command_step() -> impl Strategy<Value = Step> {
         4 => (1u16..=200, any::<bool>(), any::<u64>())
             .prop_map(|(ticks, typing, seed)| Step::Run { ticks, gap: Gap::Steady, typing, seed }),
         1 => any::<bool>().prop_map(Step::Fullscreen),
+        1 => any::<bool>().prop_map(Step::FullscreenBehind),
         1 => any::<bool>().prop_map(Step::Call),
         1 => Just(Step::Input),
         3 => arb_kind().prop_map(Step::TakeBreak),

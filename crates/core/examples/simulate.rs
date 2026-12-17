@@ -39,6 +39,7 @@ fn main() {
             Signals {
                 idle_ms,
                 fullscreen: false,
+                fullscreen_open: false,
                 in_call,
                 excluded_app: false,
                 tour: false,

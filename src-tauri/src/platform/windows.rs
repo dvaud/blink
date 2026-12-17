@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
-use blink_core::layout::{self, FrontWindow, Rect};
+use blink_core::layout::{self, FrontWindow, FullscreenApps, Rect, ViewedWindow};
 use blink_core::{DesktopApp, Fullscreen};
 use tauri::WebviewWindow;
 use windows::Win32::{
@@ -35,12 +35,12 @@ use windows_sys::Win32::{
         SHQueryUserNotificationState,
     },
     UI::WindowsAndMessaging::{
-        EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow,
-        GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, RemovePropW,
-        SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SetPropW, SetWindowLongW, SetWindowPos, ShowWindow, WS_CAPTION,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
+        GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowTextLengthW, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible,
+        IsZoomed, RemovePropW, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SetPropW, SetWindowLongW, SetWindowPos, ShowWindow,
+        WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     },
 };
 use windows_sys::core::BOOL;
@@ -74,7 +74,11 @@ fn blink_in_front() -> bool {
 /// them, and whether the shell's word is about a monitor the user is not working on. Blink in
 /// front is never "a fullscreen app": its own break screen covers the display and has the focus.
 /// Nor is Blink's window over a display the user's app is not on: the shell counts that too.
+///
+/// The shell's word can end once another window is in front, the Start menu over a game too. So
+/// the fullscreen apps it named are followed from then on (`FullscreenApps`, with tests).
 pub fn fullscreen() -> Fullscreen {
+    static APPS: Mutex<FullscreenApps> = Mutex::new(FullscreenApps::new());
     let own = blink_in_front();
     let mut state = 0;
     // SAFETY: `state` is a valid out pointer.
@@ -90,22 +94,65 @@ pub fn fullscreen() -> Fullscreen {
             .then(|| window_rect(front))
             .flatten()
             .map(|rect| FrontWindow {
+                id: front as isize,
                 rect,
-                // A fullscreen window may be "maximised" too, but then it has no title bar.
-                maximised: IsZoomed(front) != 0
-                    && (GetWindowLongW(front, GWL_STYLE) as u32) & WS_CAPTION == WS_CAPTION,
+                maximised: is_maximised(front),
+                shell: shell_window(front),
             })
     };
-    let (apps, own_windows) = window_rects();
-    let seen = layout::fullscreen_on_top(&monitors(), &apps, &own_windows, front, shell_says);
+    let monitors = monitors();
+    let (windows, own_windows) = windows_on_view();
+    let apps: Vec<Rect> = windows.iter().filter(|w| w.app).map(|w| w.rect).collect();
+    let seen = layout::fullscreen_on_top(&monitors, &apps, &own_windows, front, shell_says);
     log_shell_state(state, own);
     log_fullscreen(shell_says, &seen);
+    let seen = APPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .follow(&monitors, &windows, front, seen);
+    log_open(&seen, shell_says);
+    // Presentation mode is the user's own word that they are presenting, wherever the slides are.
+    let presenting = !own && state == QUNS_PRESENTATION_MODE;
     Fullscreen {
-        // Presentation mode is the user's own word that they are presenting, wherever the
-        // slides are.
-        in_front: seen.in_front || (!own && state == QUNS_PRESENTATION_MODE),
+        in_front: seen.in_front || presenting,
+        open: seen.open || presenting,
         ..seen
     }
+}
+
+/// Maximised with a title bar: not fullscreen, though it spans its display when the taskbar hides
+/// itself. A fullscreen window may be "maximised" too, without a title bar.
+fn is_maximised(window: HWND) -> bool {
+    // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone.
+    unsafe {
+        IsZoomed(window) != 0
+            && (GetWindowLongW(window, GWL_STYLE) as u32) & WS_CAPTION == WS_CAPTION
+    }
+}
+
+/// Whether the window is one of Windows' own that open over whatever the user is doing: the Start
+/// menu, the search, the notifications and the calendar (all "CoreWindow"s, which an app's own
+/// never is at the top level: it sits in a frame), the taskbar, and the Alt+Tab switcher.
+fn shell_window(window: HWND) -> bool {
+    const CLASSES: [&str; 10] = [
+        "Windows.UI.Core.CoreWindow",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "ControlCenterWindow",
+        "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "ForegroundStaging",
+    ];
+    // Class names are at most 256 characters long.
+    let mut name = [0u16; 257];
+    // SAFETY: the buffer's length is given with it; the call fails harmlessly (0 characters) if
+    // the window is gone.
+    unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+    let name = from_wide(&name);
+    CLASSES.contains(&name.as_str())
 }
 
 /// Says in the log when the shell starts or stops reporting a fullscreen app, and which kind:
@@ -150,6 +197,26 @@ fn log_fullscreen(shell_says: bool, seen: &Fullscreen) {
                  its monitor open while another app or Blink's own window covers a monitor; not \
                  counted as in front"
             );
+        }
+    }
+}
+
+/// Says in the log when a fullscreen app stays open though Windows no longer reports it (another
+/// window is in front, such as the Start menu), and when that ends: why reminders wait then, or
+/// come minimised, is answered by Blink.log.
+fn log_open(seen: &Fullscreen, shell_says: bool) {
+    static SAID: Mutex<bool> = Mutex::new(false);
+    let behind = seen.open && !shell_says;
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if *said != behind {
+        *said = behind;
+        if behind {
+            log::info!(
+                "fullscreen: the fullscreen app is still open behind the window in front, or on \
+                 another monitor"
+            );
+        } else {
+            log::info!("fullscreen: no fullscreen app is open behind another window any more");
         }
     }
 }
@@ -209,15 +276,16 @@ fn monitors() -> Vec<Rect> {
     found
 }
 
-/// The windows on view, front to back, as rectangles: the app windows, and Blink's own.
+/// The windows on view, front to back: the other programs', and the rectangles of Blink's own.
+/// Minimised ones and ones kept from view are not among them.
 ///
-/// App windows are the ones Alt+Tab lists (`app_window`), without minimised ones, ones kept
-/// from view, Blink's own, the shell's desktop, and windows no app is "in": click-through
-/// overlays (a game overlay, a screen dimmer) and ones that never take the focus.
+/// App windows are the ones Alt+Tab lists (`app_window`), without Windows' own (`shell_window`,
+/// the desktop) and windows no app is "in": click-through overlays (a game overlay, a screen
+/// dimmer) and ones that never take the focus.
 ///
 /// Blink's own are all its windows on view (light overlays, break screens, the pill, settings):
 /// the shell counts one that covers a display as a fullscreen app (`layout::fullscreen_on_top`).
-fn window_rects() -> (Vec<Rect>, Vec<Rect>) {
+fn windows_on_view() -> (Vec<ViewedWindow>, Vec<Rect>) {
     let mut windows: Vec<HWND> = Vec::new();
     // SAFETY: `collect_window` gets the vector it expects, which lives until the call returns;
     // the other calls are plain calls on window handles that fail harmlessly if a window is gone.
@@ -237,17 +305,22 @@ fn window_rects() -> (Vec<Rect>, Vec<Rect>) {
                 IsWindowVisible(window) != 0 && IsIconic(window) == 0 && !cloaked(window)
             })
             .partition(|&window| window_pid(window) == own_pid);
-        let apps = others
+        let others = others
             .into_iter()
-            .filter(|&window| {
+            .filter_map(|window| {
+                let rect = window_rect(window)?;
                 let overlay = (GetWindowLongW(window, GWL_EXSTYLE) as u32)
                     & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
                     != 0;
-                app_window(window) && !overlay && window != shell
+                Some(ViewedWindow {
+                    id: window as isize,
+                    rect,
+                    app: app_window(window) && !overlay && window != shell && !shell_window(window),
+                    maximised: is_maximised(window),
+                })
             })
-            .filter_map(window_rect)
             .collect();
-        (apps, own.into_iter().filter_map(window_rect).collect())
+        (others, own.into_iter().filter_map(window_rect).collect())
     }
 }
 

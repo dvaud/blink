@@ -22,7 +22,9 @@
 //! from the timers and the stats.
 //!
 //! What a fullscreen app does to reminders is the user's choice ([`RemindPolicy`]): they wait, they
-//! play in their minimal form (the default), or they play as anywhere else. The minimal form covers
+//! play in their minimal form (the default), or they play as anywhere else. They wait for as long as
+//! one is open, also while the user is in another window or on another display
+//! ([`Signals::fullscreen_open`]), and a moment longer ([`FULLSCREEN_LINGERS_MS`]). The minimal form covers
 //! nothing and takes no click: a nudge or break is marked `minimal` when a fullscreen app is in
 //! front and gets minimal reminders, or when the user chose that style for everything. A minimal
 //! break starts without a warning, because it closes nothing.
@@ -95,6 +97,12 @@ pub const MAX_HOLD_MS: Millis = 2 * 60 * 60 * 1000;
 /// its line. Three readings in a row.
 pub const FULLSCREEN_SETTLES_MS: Millis = 4_000;
 
+/// Where reminders never play over a fullscreen app, they wait for this long after it was last
+/// there. Leaving one is often only for a moment: the Windows key or Alt+Tab makes some games
+/// minimise themselves, a swipe shows another Space, and after a film or game finishes the user
+/// gets two calm minutes before an overdue reminder comes.
+pub const FULLSCREEN_LINGERS_MS: Millis = 2 * 60 * 1000;
+
 /// A microphone counts as a call that gets minimal reminders once it has been in use for this
 /// long. Until then they wait: most uses are shorter (dictation, a voice message), and a break
 /// that falls due in one should still come in full after it.
@@ -127,9 +135,13 @@ pub struct Signals {
     /// Time since the last keyboard or mouse input.
     pub idle_ms: Millis,
     /// The window the user is working in is fullscreen ([`crate::layout::Fullscreen::in_front`]).
-    /// A fullscreen app on a display the user is not working on is no signal: it only changes
-    /// how a reminder is drawn there ([`crate::layout::Plan`]).
     pub fullscreen: bool,
+    /// A fullscreen app is open, whether or not the user is working in it
+    /// ([`crate::layout::Fullscreen::open`]): also behind the window in front, or on another
+    /// display. It holds the reminders where they never play over a fullscreen app, and does
+    /// nothing else: it doesn't say that the user is there, and with the other choices it only
+    /// changes how a reminder is drawn on its display ([`crate::layout::Plan`]).
+    pub fullscreen_open: bool,
     /// The microphone is in use (a call or meeting, [`crate::microphone::in_use`]).
     pub in_call: bool,
     /// An app the user excluded ([`Settings::excluded_apps`]) is open.
@@ -273,7 +285,8 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Hold {
-    /// A fullscreen app is in front, and reminders never play over one.
+    /// A fullscreen app is open ([`Signals::fullscreen_open`]), or was a moment ago
+    /// ([`FULLSCREEN_LINGERS_MS`]), and reminders never play over one.
     Fullscreen,
     /// The microphone is in use, and reminders never play during calls, or it has only just come
     /// into use ([`CALL_SETTLES_MS`]).
@@ -483,8 +496,12 @@ pub struct Scheduler {
     unconfirmed: Millis,
     /// A fullscreen app was in front on the last tick (and the user still counted as there).
     fullscreen: bool,
-    /// Since when a fullscreen app has been in front without a break in it.
+    /// Since when a fullscreen app has counted without a break in it: one in front, or where
+    /// reminders never play over one, one that is open.
     fullscreen_since: Option<Millis>,
+    /// The last tick on which a fullscreen app counted that had stayed
+    /// ([`FULLSCREEN_SETTLES_MS`]).
+    fullscreen_at: Option<Millis>,
     /// Since when the microphone has been in use without a break in it, where calls count.
     call_since: Option<Millis>,
     /// The microphone has been in use for long enough to be a call ([`CALL_SETTLES_MS`]).
@@ -521,6 +538,7 @@ impl Scheduler {
             unconfirmed: 0,
             fullscreen: false,
             fullscreen_since: None,
+            fullscreen_at: None,
             call_since: None,
             on_call: false,
             held_by: None,
@@ -644,14 +662,27 @@ impl Scheduler {
             .call_since
             .is_some_and(|since| now.saturating_sub(since) >= CALL_SETTLES_MS);
         self.fullscreen = signals.fullscreen && attended;
+        // Where reminders never play over a fullscreen app, one that is open is enough: the user
+        // may only have the Start menu or another window over it for a moment.
+        let never = smart.fullscreen == RemindPolicy::Never;
+        let fullscreen = self.fullscreen || (never && signals.fullscreen_open && attended);
         self.fullscreen_since = match self.fullscreen_since {
-            Some(since) if self.fullscreen && away == 0 && !set_back => Some(since),
-            _ => self.fullscreen.then_some(now),
+            Some(since) if fullscreen && away == 0 && !set_back => Some(since),
+            _ => fullscreen.then_some(now),
         };
-        // A fullscreen app that has been in front long enough to withdraw a warning.
+        // A fullscreen app that has been there long enough to withdraw a warning.
         let settled = self
             .fullscreen_since
             .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
+        if settled {
+            self.fullscreen_at = Some(now);
+        } else if away > 0 || set_back {
+            self.fullscreen_at = None;
+        }
+        // It was there a moment ago.
+        let lingers = self
+            .fullscreen_at
+            .is_some_and(|at| now.saturating_sub(at) < FULLSCREEN_LINGERS_MS);
         // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
         // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
         // The tour comes first: whatever else would hold the reminders, its timers start afresh.
@@ -659,7 +690,7 @@ impl Scheduler {
             Some(Hold::Tour)
         } else if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
             Some(Hold::Call)
-        } else if self.fullscreen && smart.fullscreen == RemindPolicy::Never {
+        } else if never && (fullscreen || lingers) {
             Some(Hold::Fullscreen)
         } else {
             None
@@ -679,6 +710,7 @@ impl Scheduler {
             self.held_since = Some(now);
         }
         self.hold_reason = reason;
+        let was_fullscreen_held = self.held_by == Some(Hold::Fullscreen);
         let outlasted = self
             .held_since
             .is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD_MS);
@@ -687,6 +719,20 @@ impl Scheduler {
         } else {
             (reason, None)
         };
+        // After a fullscreen hold ends (not outlasted), an overdue long break is downgraded to an
+        // eye break when eye breaks are enabled, and the long-break cycle starts fresh: meeting a
+        // 5-minute lockdown right after a film or game is almost always skipped.
+        if was_fullscreen_held
+            && self.held_by.is_none()
+            && self.outlasted.is_none()
+            && matches!(self.phase, Phase::Working)
+            && self.settings.short_break.enabled
+            && self.settings.long_break.enabled
+            && self.elapsed.long >= secs(self.settings.long_break.interval_secs)
+        {
+            self.elapsed.long = 0;
+            self.snoozes = 0;
+        }
         let busy = self.held_by.is_some();
         let engaged = self.fullscreen || in_call;
         if engaged {
@@ -780,10 +826,17 @@ impl Scheduler {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                } else if busy && (self.held_by != Some(Hold::Fullscreen) || settled) {
+                } else if busy
+                    && (self.held_by != Some(Hold::Fullscreen)
+                        || settled
+                        || lingers
+                        || now >= ends_at)
+                {
                     // A call or fullscreen app started during the warning: withdraw it. The timers
                     // stay due, so the break is held and warned about again once the user is free.
-                    // A fullscreen app only once it has stayed (`FULLSCREEN_SETTLES_MS`).
+                    // A fullscreen app only once it has stayed (`FULLSCREEN_SETTLES_MS`), or when
+                    // the warning runs out with the app there: its break would cover the app. If
+                    // the reading was wrong, the break has only been put off for a moment.
                     self.phase = Phase::Working;
                     self.activity = Activity::Busy;
                     out.events.push(Event::WarningEnded {

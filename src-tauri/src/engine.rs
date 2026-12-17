@@ -168,7 +168,7 @@ type Logged = Option<(State, Option<Hold>, Option<Hold>, Option<String>)>;
 
 /// Writes the scheduler's state to the log when it changes. Why no reminder came is the first
 /// thing to find out from a tester's Blink.log, and "reminders were held because a fullscreen
-/// app was in front" is the usual answer.
+/// app was open" is the usual answer.
 fn log_state(logged: &mut Logged, status: &Status) {
     let (state, held_by, outlasted) = (status.state, status.held_by, status.outlasted);
     // "Mon 09:00": changes with the settings, not with the days going by.
@@ -188,7 +188,7 @@ fn log_state(logged: &mut Logged, status: &Status) {
                 Some(Hold::Call) => "the microphone is in use",
                 Some(Hold::Tour) => "the welcome tour is open",
                 // The hours and the excluded apps are never outlasted.
-                _ => "a fullscreen app is in front",
+                _ => "a fullscreen app is open",
             }
         );
     }
@@ -204,7 +204,7 @@ fn log_state(logged: &mut Logged, status: &Status) {
             begin.as_deref().unwrap_or("when the hours begin")
         ),
         (State::Busy, Some(Hold::Fullscreen)) => {
-            log::info!("state: holding reminders, a fullscreen app is in front");
+            log::info!("state: holding reminders, a fullscreen app is open");
         }
         (State::Busy, Some(Hold::Call)) => {
             log::info!("state: holding reminders, the microphone is in use");

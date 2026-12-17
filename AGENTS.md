@@ -196,20 +196,28 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   window keeps `Settings::style` ("Always minimised") and strict mode on its last page, "Advanced",
   which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration
   in `settings::migrate` (and `SETTINGS_VERSION` goes up) with a test, so a saved choice survives the update.
-- Fullscreen apps and several displays, the policy the user agreed to: the window the user works in decides
-  what kind of reminder comes (`Signals::fullscreen`: held, minimal or as usual, on every display), and each
-  display decides how it is drawn. A fullscreen app is never covered unless the setting is "Always": on a
-  display with one, while the user works on another, the reminder is only its line ("Only minimised") or
-  nothing ("Never"), and plays in full where the user works. Being present stays with the app in front. Keep
-  the two readings apart (`layout::Fullscreen`): `in_front` goes to the scheduler and may hold reminders, so
-  it stays strict; `displays` only shapes the drawing (`layout::Plan`, made when a reminder starts by
-  `surfaces::plan_reminder`), where a mistake costs a line in place of a break screen on one display. The
-  display the user works on never steps back, and a reminder is always drawn somewhere (`layout::aside`).
+- "Never" means no reminder starts by itself while a fullscreen app is open anywhere, in focus or not (the
+  user's word, after the Windows key over a game let a break cover it): `Signals::fullscreen_open`
+  (`layout::Fullscreen::open`) holds them, with the Start menu or a chat over the app, and with the app on
+  another display. Leaving it counts only after `FULLSCREEN_LINGERS_MS` (2 min: some games minimise themselves
+  at the Windows key, and after a film or game ends the user gets a calm grace period), and an overdue long
+  break is downgraded to an eye break (when eye breaks are enabled) with the long-break cycle reset to zero. A
+  warning that runs out with the app there is withdrawn, never turned into its break. It only holds: it doesn't
+  say that the user is there.
+- Fullscreen apps and several displays with "Only minimised", the policy the user agreed to: the window the user
+  works in decides what kind of reminder comes (`Signals::fullscreen`: minimal or as usual, on every display),
+  and each display decides how it is drawn. A fullscreen app is never covered unless the setting is "Always": on
+  a display with one, while the user works on another, the reminder is only its line (nothing, for a break asked
+  for by hand under "Never"), and plays in full where the user works. Being present stays with the app in front.
+  Keep the readings apart (`layout::Fullscreen`): `in_front` and `open` go to the scheduler and may hold
+  reminders, so they stay strict; `displays` only shapes the drawing (`layout::Plan`, made when a reminder
+  starts by `surfaces::plan_reminder`), where a mistake costs a line in place of a break screen on one display.
+  The display the user works on never steps back, and a reminder is always drawn somewhere (`layout::aside`).
   The pages don't work any of this out: each window is told what its display shows (`engine::emit`,
-  `current_phase`) and whether it leads (`SurfaceInfo::lead`: the warning pill and its light, the break
-  screen that takes the keyboard, the chime; the primary display unless the reminder steps back there).
-  The settings window says "A fullscreen app is on another display…" (`Overview::fullscreen_elsewhere`) and
-  the log has a line per reminder, so a break on one display only is never a mystery.
+  `current_phase`) and whether it leads (`SurfaceInfo::lead`: the warning pill and its light, the break screen
+  that takes the keyboard, the chime; the primary display unless the reminder steps back there). The settings
+  window says "A fullscreen app is on another display…" (`Overview::fullscreen_elsewhere`) and the log has a
+  line per reminder, so a break on one display only is never a mystery.
 - Where the fullscreen apps are is decided in `blink_core::layout` by pure functions, tested against window
   lists recorded on a real Mac (`crates/core/tests/layout_and_ipc.rs`); the adapters only collect: on macOS
   the windows front to back (`layout::fullscreen`), on Windows the shell's word and the app windows'
@@ -223,7 +231,11 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   spoke against a window that may be fullscreen is in the log (`layout::near_miss`). On Windows the shell's
   word decides `in_front` as it always did, except when the window in front plainly leaves its monitor
   open while another monitor is covered, by an app or by one of Blink's own windows; the measuring alone
-  never makes a fullscreen app "in front". The shell counts any window over a whole display as a
+  never makes a fullscreen app "in front" or "open". The shell can stop naming an app
+  once another window is in front, so `layout::FullscreenApps` remembers the windows it named for as long as
+  they stay on view spanning a display (and not maximised with a title bar), and keeps the user "in" one while
+  only the Start menu or another of Windows' own windows is over it
+  (`shell_window` in `platform/windows.rs`). The shell counts any window over a whole display as a
   fullscreen app, a transparent click-through one too: Blink's light overlays once made it report one
   as a long break's warning began, and the break came as its line (1.3.1). So the light overlays carry
   `NonRudeHWND` (`platform::mark_not_fullscreen`, set before they are first shown, or it doesn't hold);

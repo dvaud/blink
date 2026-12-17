@@ -131,6 +131,15 @@ Renders the settings window and welcome tour in headless Chromium with a stand-i
 all states (dark, light, narrow, high contrast, first run) into `target/settings-preview/`, and runs an
 `axe-core` accessibility audit on each.
 
+Linux draws the window's system font as DejaVu Sans. For the README's pictures (`docs/images/settings-dark.png`
+and `settings-light.png`, the states `default` and `light-default`), `UI_FONT` sets Inter in its place, the
+closest open look-alike of SF Pro:
+
+```bash
+npm pack @fontsource-variable/inter && tar xzf fontsource-variable-inter-*.tgz
+UI_FONT=package/files/inter-latin-opsz-normal.woff2 node scripts/settings-preview.mjs default light-default
+```
+
 ## Testing on Windows and macOS
 
 Installers are built by GitHub Actions (`.github/workflows/ci.yml`) on every push to `main`, on pull requests, and on
@@ -251,8 +260,15 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     video keeps playing and keeps the keyboard focus (space still pauses it). Leave fullscreen: the next
     break has its warning and closes the screen again. Try a game too, in borderless and in exclusive
     fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
-    app is in front", and the held break comes when you leave fullscreen. With *Always*: the warning and
-    the break screen come over the video.
+    app is open", and the held break comes two minutes after you leave fullscreen (if a long break was overdue
+    and eye breaks are enabled, it comes as an eye break and the long-break cycle starts fresh). With *Always*:
+    the warning and the break screen come over the video.
+    Windows, with *Never* and a break held: press the Windows key over the fullscreen game or video and
+    leave the Start menu open for a minute, then put another window on top of it: no reminder comes, and
+    Blink.log says `fullscreen: the fullscreen app is still open behind the window in front, or on another
+    monitor`. A game in exclusive fullscreen minimises itself at the Windows key: going back within two
+    minutes, no reminder comes either. With *Only minimised*, a break that falls due with the Start menu
+    over the game is its line.
     **Two displays** (the same settings): play a video fullscreen on one display and click a window on the
     other. "Fullscreen app" says "other display" and the status card "A fullscreen app is on another display:
     reminders are minimised there". The nudge plays in full on the display you work on and as its line on the
@@ -260,9 +276,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     is on the primary display), the break's line runs round the video, and the video is never covered or
     stopped. The same when the window you work in belongs to the video's app (a browser's film on one
     display, another window of that browser on the other). Click the video: within 2 s it says "in front",
-    and the next reminder is minimised on both displays. With *Never*: nothing shows on the video's display
-    while you work on the other one (and the tray does not say "Holding reminders"); with *Always*: break
-    screens on both. With the settings window in front, a fullscreen video on the other display counts the
+    and the next reminder is minimised on both displays. With *Never*: no reminder comes on either display
+    while the video is fullscreen, and the tray says "Holding reminders"; a break you ask for shows on the
+    display you work on only. With *Always*: break screens on both. With the settings window in front, a fullscreen video on the other display counts the
     same way ("other display"). Blink.log says `fullscreen: an app is fullscreen on a display the user is not
     working on` and, for each reminder, `a fullscreen app is on another display (1): this reminder is
     minimised there`.
@@ -289,7 +305,7 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 When a reminder didn't come, the log says why. At the start it has the settings that decide it
 (`reminders: style …, over fullscreen apps …`, and `work hours: Mon Tue Wed Thu Fri 09:00-18:00` or `off`, also
 logged when they change). Every change of state is a line (`state: active`, `state: away, timers stopped`,
-`state: holding reminders, a fullscreen app is in front`), every reminder is an `event:` line (followed by
+`state: holding reminders, a fullscreen app is open`), every reminder is an `event:` line (followed by
 `a fullscreen app is on another display (1): this reminder is minimised there` when it steps back on a
 display), and the light overlay reports each reminder it played (`nudge played … ms after it was due: … frames`), with a warning when
 it was probably not on screen. Leaving the work hours is a state line too (`state: outside your hours, reminders
@@ -300,12 +316,15 @@ timers.
 ### Known platform notes
 
 - Games running in exclusive fullscreen on Windows may not display click-through overlays over them.
-- Fullscreen apps count in two ways. The window you work in being fullscreen decides what kind of reminder
-  comes (held, minimised or as usual) on every display. A fullscreen app on a display you are *not* working on
-  only changes how a reminder is drawn there: its line of light, or nothing with *Never*; the pill, the break
-  screen that takes the keyboard and the chime then go to a display that shows the reminder in full. A mistake
-  in the second reading costs a line in place of a break screen on one display and never holds a reminder back;
-  the display you work on is never the one that steps back.
+- With *Never*, reminders wait for as long as a fullscreen app is open, whatever window is in front and on
+  whichever display, and for two minutes after; if a long break became overdue meanwhile and eye breaks are
+  enabled, the first break back is an eye break and the long-break cycle starts fresh. With *Only minimised*,
+  fullscreen apps count in two ways. The
+  window you work in being fullscreen makes every reminder minimised, on every display. A fullscreen app on a
+  display you are *not* working on only changes how a reminder is drawn there: its line of light; the pill, the
+  break screen that takes the keyboard and the chime then go to a display that shows the reminder in full. A
+  mistake in that reading costs a line in place of a break screen on one display; the display you work on is
+  never the one that steps back.
 - macOS fullscreen detection reads the window list. An app in a fullscreen Space is known by the window macOS lays
   behind it (its window manager's "Fullscreen Backdrop") with no desktop there, whatever windows the app is made of.
   Recorded on macOS 27; where that window is missing, the app must fill the screen (below a notch, if there is one)
@@ -324,7 +343,10 @@ timers.
   fullscreen app when the app window in front on it covers it exactly (a maximised window overhangs it by its
   frame). When Windows reports a fullscreen app while the window in front leaves its monitor open (it does not
   reach every edge, or is merely maximised) and another monitor is covered, you are not counted as in it
-  (Blink.log says so). A borderless window that
+  (Blink.log says so). Windows can stop reporting a fullscreen app once another window is in front, so a window it once reported
+  counts as open until it is closed, minimised or no longer the same size. With the Start menu, the search, the
+  taskbar or the Alt+Tab switcher in front (known by their window classes) you still count as in the app behind.
+  A borderless window that
   covers a monitor without being fullscreen (some terminals and editors) looks like a fullscreen app on a
   monitor you are not working on, and gets the line there.
 - Windows microphone detection checks both the OS app list and whether the audio engine has an active
