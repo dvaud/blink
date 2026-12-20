@@ -40,6 +40,8 @@ const ui = {
   countdown: $("#countdown"),
   line: $("#line"),
   actions: $("#actions"),
+  snooze: $<HTMLButtonElement>("#snooze"),
+  skip: $<HTMLButtonElement>("#skip"),
   error: $("#error"),
 };
 
@@ -64,20 +66,43 @@ let chimeKind: BreakChime = "kalimba";
 /** `Settings::powerSaving`, read again as each break starts. */
 let powerSaving = false;
 let token = 0;
-/** Wakes the drawing between two calm frames: the break is ending. */
-const waker = new Waker();
+let actionInFlight = false;
+/** Wakes the active run's drawing between two calm frames: the break is ending. */
+let activeWaker: Waker | null = null;
+
+function setButtonsDisabled(disabled: boolean) {
+  ui.snooze.disabled = disabled;
+  ui.skip.disabled = disabled;
+}
+
+const isLeaving = () => leavingAt !== null;
 
 async function start(next: ActiveBreak) {
   if (active && active.startedAt === next.startedAt) return;
   active = next;
   leavingAt = null;
   chimeAtEnd = false;
+  actionInFlight = false;
+  setButtonsDisabled(false);
   const my = ++token;
+  const runWaker = new Waker();
+  activeWaker?.wake();
+  activeWaker = runWaker;
 
-  const info = await api.surfaceInfo();
+  const info = await api.surfaceInfo().catch((err) => {
+    log.warn(`surface info for the break: ${errorMessage(err)}`);
+    return null;
+  });
   if (my !== token) return;
+  if (isLeaving()) {
+    active = null;
+    if (activeWaker === runWaker) activeWaker = null;
+    return;
+  }
   if (!info) {
     log.error("no surface info for this window; the break screen stays hidden");
+    active = null;
+    if (activeWaker === runWaker) activeWaker = null;
     return;
   }
   applyDesign(ROLES[next.kind]);
@@ -104,6 +129,11 @@ async function start(next: ActiveBreak) {
     .setTitle(TITLES[next.kind])
     .catch((err) => log.warn(`window title: ${errorMessage(err)}`));
   if (my !== token) return;
+  if (isLeaving()) {
+    active = null;
+    if (activeWaker === runWaker) activeWaker = null;
+    return;
+  }
   ui.actions.classList.toggle("strict", next.strict);
   ui.error.textContent = "";
 
@@ -125,16 +155,20 @@ async function start(next: ActiveBreak) {
   // A long break's first seconds are the user's: the window is shown without taking anything
   // from the app in front. `open` until this window has taken the screen.
   const openMs = breakOpenMs(next.kind, prefersReducedMotion());
-  let open = openMs > 0 && Date.now() - next.startedAt < openMs;
-  const draw = (now: number): boolean | number => {
+  const firstNow = Date.now();
+  let open = openMs > 0 && firstNow - next.startedAt < openMs;
+  let shownOpen = false;
+  const draw = (now: number, onScreen = true): boolean | number => {
     if (my !== token) return false;
     if (leavingAt === null && now >= next.endsAt + END_GRACE_MS) {
       log.warn("break end not received in time; leaving on our own");
       leavingAt = now;
+      setButtonsDisabled(true);
     }
     const ms = now - next.startedAt;
-    // The count comes in: the break takes the screen. A break that is already leaving never does.
-    if (open && leavingAt === null && ms >= openMs) {
+    // The count comes in: the break takes the screen. A break that is already leaving never does,
+    // and never before the window has been shown open (`shownOpen`).
+    if (onScreen && open && shownOpen && leavingAt === null && ms >= openMs) {
       open = false;
       void api.takeSurface(info.lead).catch((err) => log.error(`taking the screen: ${errorMessage(err)}`));
     }
@@ -142,17 +176,17 @@ async function start(next: ActiveBreak) {
     const leaving = leavingAt !== null;
     const calm = !leaving && ms > CALM_AFTER_MS[next.kind];
     const intervalMs = breakFrameIntervalMs(next.kind, ms, { leaving, reduced, saving: powerSaving });
-    if (drawnAt > 0) {
+    if (onScreen && drawnAt > 0) {
       const wait = restForCadence(intervalMs, now - drawnAt);
       if (wait !== null) return wait;
     }
-    if (calm) {
+    if (onScreen && calm) {
       if (pace.frames === 0) pace.firstAt = now;
       else pace.longestGapMs = Math.max(pace.longestGapMs, now - drawnAt);
       pace.frames += 1;
       pace.lastAt = now;
     }
-    drawnAt = now;
+    if (onScreen) drawnAt = now;
     const frame = breakFrame(
       { ms, lengthMs: next.endsAt - next.startedAt, leavingMs: leavingAt === null ? null : now - leavingAt, lead },
       next.kind,
@@ -171,14 +205,24 @@ async function start(next: ActiveBreak) {
     return intervalMs > 0 ? Math.max(1, intervalMs - 5) : true;
   };
 
-  draw(Date.now());
+  draw(firstNow, false);
+  if (open && Date.now() - next.startedAt >= openMs) open = false;
   // Only one display's screen takes the keyboard: with several, they would take it from one
   // another, and Tab and VoiceOver would land on whichever came last. A long break's screen
   // takes nothing yet (`open`).
-  if (open) await api.showSurfaceOpen();
-  else await api.showSurface(info.lead);
   try {
-    await animate(draw, undefined, waker);
+    if (open) {
+      await api.showSurfaceOpen();
+      shownOpen = true;
+    } else {
+      await api.showSurface(info.lead);
+    }
+  } catch (err) {
+    log.warn(`showing the break window: ${errorMessage(err)}`);
+  }
+  if (my !== token) return;
+  try {
+    await animate((now) => draw(now), undefined, runWaker);
   } catch (err) {
     // Whatever went wrong drawing it, the screen must not stay closed: the app ends the break
     // on time, and this window goes now.
@@ -191,48 +235,84 @@ async function start(next: ActiveBreak) {
 
   if (my === token) {
     active = null;
-    await api.hideSurface();
+    if (activeWaker === runWaker) activeWaker = null;
+    try {
+      await api.hideSurface();
+    } catch (err) {
+      log.warn(`hiding the break window: ${errorMessage(err)}`);
+    }
     layer.sleep();
   }
 }
 
 function leave(completed: boolean) {
   if (!active || leavingAt !== null) return;
-  leavingAt = Date.now();
+  const now = Date.now();
+  leavingAt = now;
+  setButtonsDisabled(true);
   // The lid lifts from the next frame, not after the calm rest.
-  waker.wake();
-  if (completed && chimeAtEnd) {
+  activeWaker?.wake();
+  if (completed && chimeAtEnd && now <= active.endsAt + END_GRACE_MS) {
     void chime(chimeKind).catch((err) => log.warn(`no chime: ${errorMessage(err)}`));
   }
 }
 
 async function run(action: () => Promise<void>) {
+  if (isLeaving() || actionInFlight || !active) return;
+  actionInFlight = true;
+  setButtonsDisabled(true);
+  const my = token;
   try {
     await action();
   } catch (err) {
-    ui.error.textContent = errorMessage(err);
+    if (my === token) {
+      ui.error.textContent = errorMessage(err);
+      actionInFlight = false;
+      if (!isLeaving()) setButtonsDisabled(false);
+    }
   }
 }
 
-$("#snooze").addEventListener("click", () => run(api.snoozeBreak));
-$("#skip").addEventListener("click", () => run(api.skipBreak));
+ui.snooze.addEventListener("click", () => void run(api.snoozeBreak));
+ui.skip.addEventListener("click", () => void run(api.skipBreak));
 
 async function init() {
+  const bootstrap = { sawBreak: false, warningDismissed: false };
   // Listen first, then ask: this window may load after the break started (it is created on
   // demand), and an event sent in between must not be missed.
   await onBlinkEvent((event) => {
-    if (event.type === "warningStarted") warned = event;
+    if (event.type === "warningStarted") {
+      bootstrap.warningDismissed = false;
+      warned = event;
+    }
     // A warning that was skipped, snoozed or withdrawn leads to no break.
-    if (event.type === "warningEnded" && event.outcome !== "started") warned = null;
+    if (event.type === "warningEnded" && event.outcome !== "started") {
+      bootstrap.warningDismissed = true;
+      warned = null;
+    }
     // A minimal break is drawn by the light overlays (nudge.ts): this screen stays away.
-    if (event.type === "breakStarted" && !event.minimal) void start(event);
+    if (event.type === "breakStarted") {
+      bootstrap.sawBreak = true;
+      if (!event.minimal) {
+        void start(event).catch((err) => log.error(`starting the break failed: ${errorMessage(err)}`));
+      }
+    }
     // A break ran its length whether the user rested or worked through it: both end with the chime.
-    if (event.type === "breakEnded") leave(event.outcome === "completed" || event.outcome === "workedThrough");
+    if (event.type === "breakEnded") {
+      bootstrap.sawBreak = true;
+      leave(event.outcome === "completed" || event.outcome === "workedThrough");
+    }
   });
-  const phase = await api.currentPhase();
-  // This window is created when the warning starts: its event came before the page listened.
-  if (phase?.phase === "warning") warned ??= phase;
-  if (phase?.phase === "break" && !phase.minimal) void start(phase);
+  try {
+    const phase = await api.currentPhase();
+    // This window is created when the warning starts: its event came before the page listened.
+    if (phase?.phase === "warning" && !bootstrap.warningDismissed) warned ??= phase;
+    if (phase?.phase === "break" && !phase.minimal && !bootstrap.sawBreak) {
+      void start(phase).catch((err) => log.error(`starting the break failed: ${errorMessage(err)}`));
+    }
+  } catch (err) {
+    log.warn(`could not ask what is running: ${errorMessage(err)}`);
+  }
 }
 
-void init();
+void init().catch((err) => log.error(`break page init failed: ${errorMessage(err)}`));

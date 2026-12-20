@@ -9,6 +9,10 @@ pub fn idle_ms() -> u64 {
     0
 }
 
+pub fn screen_asleep() -> bool {
+    false
+}
+
 /// Nothing is detected. For the smoke test (`scripts/linux-smoke.sh displays`),
 /// `BLINK_TEST_FULLSCREEN` names displays that count as showing a fullscreen app the user is
 /// not in, each as `x,y,width,height` in pixels, separated by `;`.

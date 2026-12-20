@@ -55,12 +55,17 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     });
 }
 
+/// One at a time: a save and the end of a recording may both re-register.
+static APPLYING: Mutex<()> = Mutex::new(());
+
 /// Registers `shortcuts` in place of the ones registered before, and returns those that couldn't
 /// be registered (usually because another app holds them). Must not run on the main thread.
 pub fn apply(app: &AppHandle, shortcuts: &Shortcuts) -> Vec<SettingsError> {
-    // One at a time: a save and the end of a recording may both re-register.
-    static APPLYING: Mutex<()> = Mutex::new(());
     let _guard = APPLYING.lock().unwrap_or_else(|e| e.into_inner());
+    apply_locked(app, shortcuts)
+}
+
+fn apply_locked(app: &AppHandle, shortcuts: &Shortcuts) -> Vec<SettingsError> {
     let manager = app.global_shortcut();
     if let Err(err) = manager.unregister_all() {
         log::warn!("could not unregister the shortcuts: {err}");
@@ -117,6 +122,9 @@ pub fn problems(app: &AppHandle) -> Vec<SettingsError> {
 /// While the settings window records a shortcut, every shortcut is unregistered, so pressing one
 /// reaches the window instead of starting a break.
 pub fn set_recording(app: &AppHandle, recording: bool) {
+    // Acquire `APPLYING` before reading the scheduler's shortcuts so a pending
+    // `record_shortcut(false)` cannot overwrite newly saved shortcuts with stale ones.
+    let _guard = APPLYING.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut inner = state(app);
         if inner.recording == recording {
@@ -125,5 +133,5 @@ pub fn set_recording(app: &AppHandle, recording: bool) {
         inner.recording = recording;
     }
     let shortcuts = engine::lock(app).scheduler.settings().shortcuts.clone();
-    apply(app, &shortcuts);
+    apply_locked(app, &shortcuts);
 }

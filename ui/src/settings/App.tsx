@@ -66,11 +66,11 @@ const FIELD_LABEL: Record<string, string> = {
   "shortcuts.snoozeBreak": "The shortcut to snooze a break",
 };
 
-const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string; hint: string }[] = [
-  { key: "takeBreak", label: "Take a break", hint: "An eye break now, or the break a warning announces." },
-  { key: "togglePause", label: "Pause / resume", hint: "Pauses until you press it again." },
-  { key: "skipBreak", label: "Skip break", hint: "Skips the warning or break that is showing." },
-  { key: "snoozeBreak", label: "Snooze break", hint: "Postpones it by the snooze time." },
+const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string }[] = [
+  { key: "takeBreak", label: "Take a break" },
+  { key: "togglePause", label: "Pause / resume" },
+  { key: "skipBreak", label: "Skip break" },
+  { key: "snoozeBreak", label: "Snooze break" },
 ];
 
 /** Whether reminders play while a fullscreen app (a film, a game, slides) is in front, or during a call. */
@@ -81,15 +81,15 @@ const REMIND: { value: RemindPolicy; label: string }[] = [
 ];
 
 const FULLSCREEN_HINT: Record<RemindPolicy, string> = {
-  never: "Reminders wait while any app is fullscreen, also behind another window or on another display. After 2 hours of waiting they play minimised.",
-  minimal: "Over a fullscreen app, reminders are only a thin line of light on the screen edges. Nothing is covered or stopped.",
-  always: "Reminders play over a fullscreen app as they do anywhere else: a break covers it.",
+  never: "Reminders wait while any fullscreen app is open, even on another display. After 2 hours they play minimised.",
+  minimal: "Shown as a thin line of light along the screen edges.",
+  always: "Breaks cover fullscreen apps as normal.",
 };
 
 const CALLS_HINT: Record<RemindPolicy, string> = {
-  never: "Reminders wait while the microphone is in use. After 2 hours of waiting they play minimised.",
-  minimal: "Reminders wait for the first minute, then are only a thin line of light on the screen edges.",
-  always: "The microphone is ignored: a break covers a call too.",
+  never: "Reminders wait while the microphone is in use. After 2 hours they play minimised.",
+  minimal: "Waits 1 minute after the microphone activates, then plays as a thin line on the screen edges.",
+  always: "Ignores microphone activity.",
 };
 
 /** Something the status says, and the page where it is decided. */
@@ -260,10 +260,10 @@ export function App() {
   const refreshOverview = useRef<() => void>(() => {});
   useEffect(() => {
     let active = true;
-    // Only "Smart pause" reads every second, for its live detection readings. The overview's
+    // Only "Advanced" reads every second, for its live detection readings. The overview's
     // counts tick on by themselves between two reads (`Remaining`): reading and redrawing the
     // whole window every second cost about 1.8 % of a core (an M4, 2026-12-15).
-    const intervalMs = page === "smartPause" ? 1000 : OVERVIEW_EVERY_MS;
+    const intervalMs = page === "advanced" ? 1000 : OVERVIEW_EVERY_MS;
     const refresh = () => {
       if (document.hidden) return;
       void api.getOverview().then(
@@ -308,7 +308,9 @@ export function App() {
     try {
       await action();
       setFailure(null);
-      show(await api.getOverview());
+      const next = await api.getOverview();
+      lastOverviewJson.current = JSON.stringify(next);
+      show(next);
     } catch (err) {
       setFailure({ text: errorMessage(err) });
     }
@@ -505,7 +507,6 @@ function Controls(props: {
             </div>
             <ReminderRow
               name="Blink nudges"
-              hint="A soft glow that reminds you to blink. Click-through."
               value={draft.blink}
               invalid={reminderErrors("blink")}
               durationUnit="s"
@@ -513,7 +514,6 @@ function Controls(props: {
             />
             <ReminderRow
               name="Eye breaks"
-              hint="Look far away for a moment (20-20-20)."
               value={draft.shortBreak}
               invalid={reminderErrors("shortBreak")}
               durationUnit="s"
@@ -521,7 +521,6 @@ function Controls(props: {
             />
             <ReminderRow
               name="Long breaks"
-              hint="Get up and move."
               value={draft.longBreak}
               invalid={reminderErrors("longBreak")}
               durationUnit="min"
@@ -533,7 +532,7 @@ function Controls(props: {
               label="Remind on fullscreen"
               hint={
                 minimal && draft.smartPause.fullscreen !== "never"
-                  ? "Reminders are always minimised (under Advanced), also over a fullscreen app."
+                  ? "Overridden by “Always minimised” in Advanced."
                   : FULLSCREEN_HINT[draft.smartPause.fullscreen]
               }
               value={draft.smartPause.fullscreen}
@@ -572,10 +571,10 @@ function Controls(props: {
               label="Minimise on second snooze"
               hint={
                 minimal
-                  ? "Not used while reminders are always minimised."
+                  ? "Not used while “Always minimised” is on."
                   : draft.strictMode
-                    ? "Not used in strict mode: a break that comes always closes the screen."
-                    : "Snoozed twice in a row, a break comes back as a thin line on the screen edges."
+                    ? "Not used in strict mode."
+                    : "After two snoozes in a row, the break plays as a thin line on the screen edges."
               }
               checked={draft.minimiseOnSecondSnooze}
               onChange={(minimiseOnSecondSnooze) => change((s) => ({ ...s, minimiseOnSecondSnooze }))}
@@ -584,13 +583,13 @@ function Controls(props: {
           <Group title="Sound">
             <Toggle
               label="Chime when a break ends"
-              hint={minimal ? "Minimised breaks end without one (they may be playing over a film)." : "A soft sound, so you can keep your eyes off the screen."}
+              hint={minimal ? "Minimised breaks play without sound." : undefined}
               checked={draft.breakEndSound}
               onChange={(breakEndSound) => change((s) => ({ ...s, breakEndSound }))}
             />
             <Segmented
               label="Chime sound"
-              hint={draft.breakEndSound ? "Choose a sound to hear it." : "Not used while “Chime when a break ends” is off."}
+              hint={draft.breakEndSound ? undefined : "Not used while “Chime when a break ends” is off."}
               value={draft.breakEndChime}
               options={CHIME_OPTIONS}
               onChange={(breakEndChime) => {
@@ -609,7 +608,7 @@ function Controls(props: {
         <>
           <Group label="Smart pause">
             <Toggle label="Pause while I'm away" checked={draft.smartPause.idleEnabled} onChange={(idleEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleEnabled } }))} />
-            <Field label="Away after" hint={draft.smartPause.idleEnabled ? "Without keyboard or mouse input." : "Not used while “Pause while I'm away” is off."}>
+            <Field label="Away after" hint={draft.smartPause.idleEnabled ? undefined : "Not used while “Pause while I'm away” is off."}>
               {(describedBy) => (
                 <NumberInput
                   label="Away after, in minutes"
@@ -626,7 +625,7 @@ function Controls(props: {
               label="Remind during calls"
               hint={
                 draft.style === "minimal" && draft.smartPause.calls !== "never"
-                  ? "Reminders are always minimised (under Advanced), also during a call."
+                  ? "Overridden by “Always minimised” in Advanced."
                   : CALLS_HINT[draft.smartPause.calls]
               }
               value={draft.smartPause.calls}
@@ -645,11 +644,11 @@ function Controls(props: {
             <span>Action</span>
             <span>Shortcut</span>
           </div>
-          {SHORTCUTS.map(({ key, label, hint }) => {
+          {SHORTCUTS.map(({ key, label }) => {
             const field = `shortcuts.${key}`;
             const taken = draft.shortcuts[key] === saved?.shortcuts[key] ? unavailable.find((p) => p.field === field) : undefined;
             return (
-              <Field key={key} label={label} hint={hint} labelable={false} className="trow">
+              <Field key={key} label={label} labelable={false} className="trow">
                 {(describedBy) => (
                   <ShortcutInput
                     label={label}
@@ -674,14 +673,14 @@ function Controls(props: {
             <Toggle label="Launch Blink at login" checked={draft.launchAtLogin} onChange={(launchAtLogin) => change((s) => ({ ...s, launchAtLogin }))} />
             <Toggle
               label={mac ? "Show Blink in the menu bar" : "Show Blink in the notification area"}
-              hint={`Without it, open Blink again (${mac ? "Spotlight or the Applications folder" : "the Start menu"}) to come back to this window. Reminders and shortcuts carry on.`}
+              hint={`To reopen Settings later, launch Blink from ${mac ? "Spotlight or Applications" : "the Start menu"}.`}
               checked={draft.menuBarIcon}
               onChange={(menuBarIcon) => change((s) => ({ ...s, menuBarIcon }))}
             />
             {mac && (
               <Toggle
                 label="Show the time to the next break in the menu bar"
-                hint={draft.menuBarIcon ? "Without it, only the eye is shown; it closes while Blink is paused." : "Not used while Blink is not in the menu bar."}
+                hint={draft.menuBarIcon ? undefined : "Not used while Blink is hidden from the menu bar."}
                 checked={draft.menuBarTimer}
                 onChange={(menuBarTimer) => change((s) => ({ ...s, menuBarTimer }))}
               />
@@ -690,7 +689,7 @@ function Controls(props: {
           <Group title="Updates">
             <Toggle
               label="Update Blink automatically"
-              hint="New versions download in the background and install when Blink restarts."
+              hint="Downloads in the background and installs on next restart."
               checked={draft.autoUpdate}
               onChange={(autoUpdate) => change((s) => ({ ...s, autoUpdate }))}
             />
@@ -700,7 +699,6 @@ function Controls(props: {
             <div className="row">
               <span className="text">
                 <span>Welcome tour</span>
-                <small>Preview Blink's reminders and setup again.</small>
               </span>
               <button tabIndex={0} onClick={props.onOpenTour}>Open tour</button>
             </div>
@@ -724,14 +722,14 @@ function Controls(props: {
           <Group label="Advanced">
             <Toggle
               label="Always minimised"
-              hint="Every reminder is only a thin line of light on the screen edges, in any app. Nothing is covered, stopped or sounded, and breaks start without a warning."
+              hint="All reminders play as a thin line on the screen edges, with no warnings, sounds, or full-screen breaks."
               checked={minimal}
               onChange={(on) => change((s) => ({ ...s, style: on ? "minimal" : "full" }))}
             />
             <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
             <Toggle
               label="Power saving"
-              hint="Reminders are drawn at fewer frames per second: they use less CPU and battery, and move less smoothly."
+              hint="Lowers animation frame rate to save CPU and battery."
               checked={draft.powerSaving}
               onChange={(powerSaving) => change((s) => ({ ...s, powerSaving }))}
             />
@@ -758,11 +756,12 @@ function WorkHoursSection(props: {
   const daysLabel = useId();
   const daysHint = useId();
   const timesHint = useId();
+  const timesNote = hours.endMinute === 0 ? "Ends at midnight." : crossesMidnight(hours) ? "Ends the next day." : undefined;
   return (
     <Group label="Work hours">
       <Toggle
         label="Remind me only during my work hours"
-        hint={hours.enabled ? "Outside them, no reminder comes by itself. Screen time still counts, and what you ask for (a break, a nudge, the shortcuts) still works." : "Reminders come at any time you're at the screen."}
+        hint={hours.enabled ? "Outside these hours, automatic reminders pause. Screen time still counts, and manual breaks still work." : undefined}
         checked={hours.enabled}
         onChange={(enabled) => onChange(() => ({ enabled }))}
       />
@@ -783,13 +782,13 @@ function WorkHoursSection(props: {
       <div className="row hours">
         <span className="text">
           <span>Hours</span>
-          <small id={timesHint}>{hours.endMinute === 0 ? "They end at midnight." : crossesMidnight(hours) ? "They end the next day." : "Your local time, wherever you are."}</small>
+          {timesNote && <small id={timesHint}>{timesNote}</small>}
         </span>
         <span className="reminder-fields">
           <span aria-hidden="true">from</span>
-          <TimeInput label="Work hours from" describedBy={timesHint} value={hours.startMinute} invalid={bad("workHours.startMinute")} onChange={(startMinute) => onChange(() => ({ startMinute }))} />
+          <TimeInput label="Work hours from" describedBy={timesNote ? timesHint : undefined} value={hours.startMinute} invalid={bad("workHours.startMinute")} onChange={(startMinute) => onChange(() => ({ startMinute }))} />
           <span aria-hidden="true">to</span>
-          <TimeInput label="Work hours to" describedBy={timesHint} value={hours.endMinute} invalid={bad("workHours.endMinute")} onChange={(endMinute) => onChange(() => ({ endMinute }))} />
+          <TimeInput label="Work hours to" describedBy={timesNote ? timesHint : undefined} value={hours.endMinute} invalid={bad("workHours.endMinute")} onChange={(endMinute) => onChange(() => ({ endMinute }))} />
         </span>
       </div>
     </Group>
@@ -883,7 +882,7 @@ function ExcludedApps(props: {
   const choices = (open ?? []).filter((app) => !apps.some((excluded) => sameApp(excluded, app)));
   const none = open === null ? "Looking for open apps…" : open.length === 0 ? "No app is open" : "Every open app is on the list";
   return (
-    <Group title="Excluded apps" hint="Blink pauses completely while one of these apps is open: no reminders, and no screen time counted.">
+    <Group title="Excluded apps" hint="Pauses reminders and screen time tracking while any of these apps are open.">
       {apps.map((app) => (
         <div className="row" key={app.id}>
           <span className="text">
@@ -941,7 +940,7 @@ function Detection({ signals, excludedApp, fullscreenElsewhere }: { signals: Ove
   // or, with "Never", that it waits.
   const fullscreen = signals.fullscreen ? "in front" : fullscreenElsewhere ? "other display" : signals.fullscreenOpen ? "in the background" : "no";
   return (
-    <Group title="Detection right now" hint="What smart pause sees, updated every second." className="signals">
+    <Group title="Detection right now" className="signals">
       <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
       <Signal label="Fullscreen app" value={fullscreen} on={fullscreen !== "no"} />
       <Signal label="Microphone in use" value={signals.inCall ? "yes" : "no"} on={signals.inCall} />
@@ -1143,6 +1142,16 @@ const UPDATE_SPOKEN: Record<Overview["update"]["state"], string> = {
   failed: "Updating failed.",
 };
 
+/** Serializes `recordShortcut` IPC calls so switching directly between fields preserves order. */
+let recordChain: Promise<void> = Promise.resolve();
+function enqueueRecordShortcut(active: boolean): Promise<void> {
+  const next = recordChain.then(() =>
+    api.recordShortcut(active).catch((err) => log.warn(`could not ${active ? "start" : "end"} recording a shortcut: ${errorMessage(err)}`)),
+  );
+  recordChain = next;
+  return next;
+}
+
 /**
  * A global shortcut: shows the keys, and records new ones when clicked. Global shortcuts are
  * off while recording, so pressing a registered one reaches this field instead of starting it.
@@ -1176,7 +1185,7 @@ function ShortcutInput(props: {
     setHeld("");
     setProblem(null);
     setSpokenNews(active ? "Recording. Press the new keys; Escape cancels, Backspace removes the shortcut." : news);
-    await api.recordShortcut(active).catch((err) => log.warn(`could not ${active ? "start" : "end"} recording a shortcut: ${errorMessage(err)}`));
+    await enqueueRecordShortcut(active);
   }, []);
   /**
    * Ends recording, then saves: while recording, the app registers no shortcuts, so a shortcut
@@ -1263,7 +1272,7 @@ function ShortcutInput(props: {
 
 function ReminderRow(props: {
   name: string;
-  hint: string;
+  hint?: string;
   value: ReminderSettings;
   /** Which of the two numbers the last rejected change named. */
   invalid: { interval?: string; duration?: string };
@@ -1279,7 +1288,7 @@ function ReminderRow(props: {
     <div className="trow reminder">
       <span className="text">
         <span id={nameId}>{name}</span>
-        <small id={hintId}>{props.hint}</small>
+        {props.hint && <small id={hintId}>{props.hint}</small>}
       </span>
       {/* The words stand in for the column headings where the table is too narrow for them. */}
       <span className="reminder-fields">
@@ -1295,7 +1304,7 @@ function ReminderRow(props: {
           onChange={(v) => onChange({ durationSecs: Math.round(v * durationFactor) })}
         />
       </span>
-      <Switch labelledBy={nameId} describedBy={hintId} checked={value.enabled} onChange={(enabled) => onChange({ enabled })} />
+      <Switch labelledBy={nameId} describedBy={props.hint ? hintId : undefined} checked={value.enabled} onChange={(enabled) => onChange({ enabled })} />
     </div>
   );
 }

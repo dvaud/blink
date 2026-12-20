@@ -115,4 +115,23 @@ describe("chime", () => {
     expect(fake.started.filter((id) => id.startsWith("buf-"))).toHaveLength(0);
     expect(fake.started.filter((id) => id.startsWith("osc-"))).toHaveLength(2);
   });
+
+  it("resumes an interrupted AudioContext before playing", async () => {
+    const fake = makeFakeAudio();
+    const created: InstanceType<typeof fake.FakeAudioContext>[] = [];
+    class InterruptedAudioContext extends fake.FakeAudioContext {
+      constructor() {
+        super();
+        this.state = "interrupted";
+        created.push(this);
+      }
+    }
+    vi.stubGlobal("AudioContext", InterruptedAudioContext);
+
+    await chime("modern");
+
+    expect(created).toHaveLength(1);
+    expect(created[0].resume).toHaveBeenCalledTimes(1);
+    expect(fake.started).toHaveLength(2);
+  });
 });

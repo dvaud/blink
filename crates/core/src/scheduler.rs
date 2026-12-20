@@ -418,6 +418,8 @@ pub struct Snapshot {
     pub long_ms: Millis,
     /// Snoozes in a row of the break that is coming.
     pub snoozes: u32,
+    /// Which break those snoozes belong to (`None` when none, or from an older snapshot).
+    pub snoozed_kind: Option<BreakKind>,
     pub paused: bool,
     /// When a timed pause ends. `None` with `paused` set means paused until resumed.
     pub paused_until: Option<Millis>,
@@ -476,14 +478,27 @@ struct Elapsed {
     long: Millis,
 }
 
+/// Indices into [`Scheduler::hold_started`] for the three signal-based holds.
+fn hold_index(hold: Hold) -> Option<usize> {
+    match hold {
+        Hold::Tour => Some(0),
+        Hold::Call => Some(1),
+        Hold::Fullscreen => Some(2),
+        Hold::OffHours | Hold::ExcludedApp => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Scheduler {
     settings: Settings,
     phase: Phase,
     elapsed: Elapsed,
-    /// How many times in a row the break that is coming was snoozed. Back to 0 whenever a break
-    /// timer starts over.
+    /// How many times in a row the break that is coming was snoozed. Back to 0 whenever its
+    /// break timer starts over.
     snoozes: u32,
+    /// Which break [`Self::snoozes`] belongs to (`None` when 0, or restored from an older
+    /// snapshot without the field).
+    snoozed_kind: Option<BreakKind>,
     /// `Some(None)`: paused until resumed. `Some(Some(t))`: paused until `t`.
     paused: Option<Option<Millis>>,
     activity: Activity,
@@ -510,10 +525,12 @@ pub struct Scheduler {
     held_by: Option<Hold>,
     /// What would hold the reminders back, had it not done so for [`MAX_HOLD_MS`] already.
     outlasted: Option<Hold>,
-    /// Since when reminders have had that one reason to wait, without a break in it.
-    held_since: Option<Millis>,
-    /// The reason reminders had to wait on the last tick, held or outlasted.
-    hold_reason: Option<Hold>,
+    /// Since when each signal-based hold (`[Tour, Call, Fullscreen]`) has been running without
+    /// a break in it, so a brief preempting hold cannot reset or un-outlast an existing hold.
+    hold_started: [Option<Millis>; 3],
+    /// Whether reminders were held by a fullscreen app (not outlasted), preserved across a
+    /// transient `< CALL_SETTLES_MS` dictation during [`FULLSCREEN_LINGERS_MS`].
+    fullscreen_was_held: bool,
     /// Local time minus the caller's clock, as last given to [`Scheduler::tick_local`].
     utc_offset: i64,
     /// Local time at the last tick; `None` before the first.
@@ -531,6 +548,7 @@ impl Scheduler {
             phase: Phase::Working,
             elapsed: Elapsed::default(),
             snoozes: 0,
+            snoozed_kind: None,
             paused: None,
             activity: Activity::Active,
             last_tick: None,
@@ -543,8 +561,8 @@ impl Scheduler {
             on_call: false,
             held_by: None,
             outlasted: None,
-            held_since: None,
-            hold_reason: None,
+            hold_started: [None; 3],
+            fullscreen_was_held: false,
             utc_offset: 0,
             local: None,
             was_off: false,
@@ -556,13 +574,20 @@ impl Scheduler {
     /// counts as time away, like a sleeping computer: a quick restart keeps the timers, a night
     /// off restarts them. A timed pause that ran out in between ends on the first tick.
     pub fn restore(settings: Settings, snapshot: Snapshot, now: Millis) -> Self {
+        const MAX_ELAPSED: Millis = u64::MAX / 2;
         let mut scheduler = Self::new(settings);
         scheduler.elapsed = Elapsed {
-            blink: snapshot.blink_ms,
-            short: snapshot.short_ms,
-            long: snapshot.long_ms,
+            blink: snapshot.blink_ms.min(MAX_ELAPSED),
+            short: snapshot.short_ms.min(MAX_ELAPSED),
+            long: snapshot.long_ms.min(MAX_ELAPSED),
         };
         scheduler.snoozes = snapshot.snoozes;
+        scheduler.snoozed_kind = (snapshot.snoozes > 0)
+            .then_some(snapshot.snoozed_kind)
+            .flatten();
+        if !scheduler.snooze_target_enabled() {
+            scheduler.clear_snoozes();
+        }
         if snapshot.paused {
             scheduler.paused = Some(snapshot.paused_until);
         }
@@ -577,6 +602,7 @@ impl Scheduler {
             short_ms: self.elapsed.short,
             long_ms: self.elapsed.long,
             snoozes: self.snoozes,
+            snoozed_kind: self.snoozed_kind,
             paused: self.paused.is_some(),
             paused_until: self.paused.flatten(),
         }
@@ -589,19 +615,59 @@ impl Scheduler {
     /// Applies new settings. A running warning or break keeps going and timers are kept, except
     /// that a reminder being switched on starts a fresh interval instead of firing at once.
     pub fn set_settings(&mut self, settings: Settings) {
-        let old = &self.settings;
-        if settings.blink.enabled && !old.blink.enabled {
+        let old_blink = self.settings.blink.enabled;
+        let old_short = self.settings.short_break.enabled;
+        let old_long = self.settings.long_break.enabled;
+        if settings.blink.enabled && !old_blink {
             self.elapsed.blink = 0;
         }
-        if settings.short_break.enabled && !old.short_break.enabled {
+        if settings.short_break.enabled && !old_short {
             self.elapsed.short = 0;
-            self.snoozes = 0;
+            if self.snoozed_kind != Some(BreakKind::Long) {
+                self.clear_snoozes();
+            }
         }
-        if settings.long_break.enabled && !old.long_break.enabled {
+        if settings.long_break.enabled && !old_long {
             self.elapsed.long = 0;
-            self.snoozes = 0;
+            if self.snoozed_kind != Some(BreakKind::Short) {
+                self.clear_snoozes();
+            }
+        }
+        if settings.smart_pause.calls == RemindPolicy::Always {
+            self.call_since = None;
+            self.on_call = false;
+            self.hold_started[1] = None;
+            if self.held_by == Some(Hold::Call) {
+                self.held_by = None;
+            }
+            if self.outlasted == Some(Hold::Call) {
+                self.outlasted = None;
+            }
+        } else if settings.smart_pause.calls == RemindPolicy::Minimal && self.on_call {
+            self.hold_started[1] = None;
+            if self.held_by == Some(Hold::Call) {
+                self.held_by = None;
+            }
+            if self.outlasted == Some(Hold::Call) {
+                self.outlasted = None;
+            }
+        }
+        if settings.smart_pause.fullscreen != RemindPolicy::Never {
+            self.fullscreen_at = None;
+            self.fullscreen_was_held = false;
+            self.hold_started[2] = None;
+            if self.held_by == Some(Hold::Fullscreen) {
+                self.held_by = None;
+            }
+            if self.outlasted == Some(Hold::Fullscreen) {
+                self.outlasted = None;
+            }
         }
         self.settings = settings;
+        if !self.snooze_target_enabled() {
+            self.clear_snoozes();
+        }
+        self.sync_activity();
     }
 
     /// [`Scheduler::tick`] with the offset of local time from `now`, in milliseconds (the UTC
@@ -625,6 +691,8 @@ impl Scheduler {
         let begun =
             std::mem::replace(&mut self.was_off, off) && !off && self.settings.work_hours.enabled;
         let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
+        // Any backward jump of the wall clock, even a small NTP step.
+        let clock_back = self.last_tick.is_some_and(|last| now < last);
         // The clock was set back: the end of a running warning or break is now further away
         // than it was meant to be, so it is let go like after a gap.
         let set_back = self
@@ -662,78 +730,6 @@ impl Scheduler {
             .call_since
             .is_some_and(|since| now.saturating_sub(since) >= CALL_SETTLES_MS);
         self.fullscreen = signals.fullscreen && attended;
-        // Where reminders never play over a fullscreen app, one that is open is enough: the user
-        // may only have the Start menu or another window over it for a moment.
-        let never = smart.fullscreen == RemindPolicy::Never;
-        let fullscreen = self.fullscreen || (never && signals.fullscreen_open && attended);
-        self.fullscreen_since = match self.fullscreen_since {
-            Some(since) if fullscreen && away == 0 && !set_back => Some(since),
-            _ => fullscreen.then_some(now),
-        };
-        // A fullscreen app that has been there long enough to withdraw a warning.
-        let settled = self
-            .fullscreen_since
-            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
-        if settled {
-            self.fullscreen_at = Some(now);
-        } else if away > 0 || set_back {
-            self.fullscreen_at = None;
-        }
-        // It was there a moment ago.
-        let lingers = self
-            .fullscreen_at
-            .is_some_and(|at| now.saturating_sub(at) < FULLSCREEN_LINGERS_MS);
-        // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
-        // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
-        // The tour comes first: whatever else would hold the reminders, its timers start afresh.
-        let reason = if signals.tour {
-            Some(Hold::Tour)
-        } else if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
-            Some(Hold::Call)
-        } else if never && (fullscreen || lingers) {
-            Some(Hold::Fullscreen)
-        } else {
-            None
-        };
-        // No hold lasts for ever. Time asleep is no part of it, and neither is a pause (by hand
-        // or by an excluded app); a call that ends in front of a fullscreen app starts that
-        // app's hold, not the call's again.
-        if reason.is_none() {
-            self.held_since = None;
-        } else if reason != self.hold_reason
-            || away > 0
-            || set_back
-            || self.paused.is_some()
-            || excluded
-            || off
-        {
-            self.held_since = Some(now);
-        }
-        self.hold_reason = reason;
-        let was_fullscreen_held = self.held_by == Some(Hold::Fullscreen);
-        let outlasted = self
-            .held_since
-            .is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD_MS);
-        (self.held_by, self.outlasted) = if outlasted {
-            (None, reason)
-        } else {
-            (reason, None)
-        };
-        // After a fullscreen hold ends (not outlasted), an overdue long break is downgraded to an
-        // eye break when eye breaks are enabled, and the long-break cycle starts fresh: meeting a
-        // 5-minute lockdown right after a film or game is almost always skipped.
-        if was_fullscreen_held
-            && self.held_by.is_none()
-            && self.outlasted.is_none()
-            && matches!(self.phase, Phase::Working)
-            && self.settings.short_break.enabled
-            && self.settings.long_break.enabled
-            && self.elapsed.long >= secs(self.settings.long_break.interval_secs)
-        {
-            self.elapsed.long = 0;
-            self.snoozes = 0;
-        }
-        let busy = self.held_by.is_some();
         let engaged = self.fullscreen || in_call;
         if engaged {
             self.busy_at = Some(now);
@@ -749,10 +745,133 @@ impl Scheduler {
             Some(at) if attended => signals.idle_ms.min(now.saturating_sub(at)),
             _ => signals.idle_ms,
         };
+        // No input during a call or a fullscreen video doesn't mean the user is away.
+        let idle = !engaged && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
+
+        // Where reminders never play over a fullscreen app, one that is open is enough: the user
+        // may only have the Start menu or another window over it for a moment.
+        let never = smart.fullscreen == RemindPolicy::Never;
+        let fullscreen = self.fullscreen || (never && signals.fullscreen_open && attended);
+        self.fullscreen_since = match self.fullscreen_since {
+            Some(since) if fullscreen && away == 0 && !set_back => Some(since),
+            _ => fullscreen.then_some(now),
+        };
+        // A fullscreen app that has been there long enough to withdraw a warning.
+        let settled = self
+            .fullscreen_since
+            .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
+        if !never || !attended || away > 0 || set_back {
+            self.fullscreen_at = None;
+        } else if settled {
+            self.fullscreen_at = Some(now);
+        } else if clock_back {
+            self.fullscreen_at = self.fullscreen_at.map(|at| at.min(now));
+        }
+        // It was there a moment ago.
+        let lingers = self
+            .fullscreen_at
+            .is_some_and(|at| now.saturating_sub(at) < FULLSCREEN_LINGERS_MS);
+        // Held: reminders wait. Engaged: at the screen, whatever the idle time says; that is so
+        // in front of a fullscreen app whether its reminders wait, are minimal or play as usual.
+        // The tour comes first: whatever else would hold the reminders, its timers start afresh.
+        let tour_active = signals.tour;
+        let call_hold_active = in_call && (smart.calls == RemindPolicy::Never || !self.on_call);
+        let fullscreen_hold_active = never && (fullscreen || lingers);
+        let reason = if tour_active {
+            Some(Hold::Tour)
+        } else if call_hold_active {
+            Some(Hold::Call)
+        } else if fullscreen_hold_active {
+            Some(Hold::Fullscreen)
+        } else {
+            None
+        };
+        // No hold lasts for ever. Time asleep is no part of it, and neither is a pause (by hand
+        // or by an excluded app), off-hours, or being away. Each hold keeps its own start so a
+        // brief preempting hold (dictation, a tour toggle) cannot reset or un-outlast an
+        // already-running hold, while a fullscreen app that only became active during a call
+        // starts its own hold when the call ends.
+        let reset_holds = away > 0 || set_back || self.paused.is_some() || excluded || off || idle;
+        for (slot, active) in self.hold_started.iter_mut().zip([
+            tour_active,
+            call_hold_active,
+            fullscreen_hold_active,
+        ]) {
+            if !active || reset_holds {
+                *slot = None;
+            }
+        }
+        if let Some(i) = reason.and_then(hold_index) {
+            self.hold_started[i].get_or_insert(now);
+        }
+        let held_since = reason
+            .and_then(hold_index)
+            .and_then(|i| self.hold_started[i]);
+        let outlasted = held_since.is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD_MS);
+        (self.held_by, self.outlasted) = if outlasted {
+            (None, reason)
+        } else {
+            (reason, None)
+        };
+        // Track whether we were actively held by fullscreen, preserved across a transient
+        // `< CALL_SETTLES_MS` dictation during `FULLSCREEN_LINGERS_MS`.
+        let was_fullscreen_held = self.fullscreen_was_held;
+        if !never
+            || self.outlasted.is_some()
+            || self.paused.is_some()
+            || excluded
+            || off
+            || idle
+            || away > 0
+            || set_back
+            || !matches!(self.phase, Phase::Working)
+            || self.held_by == Some(Hold::Tour)
+            || self.on_call
+        {
+            self.fullscreen_was_held = false;
+        } else if self.held_by == Some(Hold::Fullscreen) {
+            self.fullscreen_was_held = true;
+        } else if self.held_by.is_none() {
+            self.fullscreen_was_held = false;
+        }
+        // After a fullscreen hold ends (not outlasted), an overdue long break is downgraded to an
+        // eye break when eye breaks are enabled, and the long-break cycle starts fresh: meeting a
+        // 5-minute lockdown right after a film or game is almost always skipped.
+        if was_fullscreen_held
+            && self.held_by.is_none()
+            && self.outlasted.is_none()
+            && matches!(self.phase, Phase::Working)
+            && never
+            && self.paused.is_none()
+            && !excluded
+            && !off
+            && !idle
+            && !self.on_call
+            && away == 0
+            && !set_back
+            && self.settings.short_break.enabled
+            && self.settings.long_break.enabled
+            && self.elapsed.long >= secs(self.settings.long_break.interval_secs)
+        {
+            self.elapsed.long = 0;
+            self.clear_snoozes();
+            self.elapsed.short = self
+                .elapsed
+                .short
+                .max(secs(self.settings.short_break.interval_secs));
+        }
+        let busy = self.held_by.is_some();
+        let next_activity = if idle {
+            Activity::Idle
+        } else if busy {
+            Activity::Busy
+        } else {
+            Activity::Active
+        };
         // Seen since the last tick: the time counted before it was screen time, even when the
         // user is away by the next tick (typed, then closed the lid), or it was counted before
         // a warning or break that the user then sat through.
-        if away_for <= gap {
+        if !clock_back && away_for <= gap {
             self.unconfirmed = 0;
         }
 
@@ -764,7 +883,7 @@ impl Scheduler {
             // Outside the hours the timers stand at zero on every tick (during a break, away or
             // paused too), so every interval starts fresh when the hours begin.
             self.elapsed = Elapsed::default();
-            self.snoozes = 0;
+            self.clear_snoozes();
         }
         out.hours_began = begun;
 
@@ -778,6 +897,9 @@ impl Scheduler {
                 ..
             } => {
                 let (kind, started_at, ends_at) = (*kind, *started_at, *ends_at);
+                if clock_back && !set_back {
+                    *in_use_until = (*in_use_until).min(now);
+                }
                 // Each input since the break began keeps the keyboard and mouse in use for a
                 // moment; inputs close together count their overlap once. Input from before the
                 // break (the typing it interrupted) doesn't count.
@@ -797,6 +919,7 @@ impl Scheduler {
                         Outcome::Completed
                     };
                     self.finish_break(kind, outcome, &mut out.events);
+                    self.activity = next_activity;
                     // A night asleep is also time away for the timers this break doesn't cover.
                     self.natural_break(away);
                 }
@@ -806,6 +929,7 @@ impl Scheduler {
                 let (kind, ends_at) = (*kind, *ends_at);
                 if away > 0 || set_back {
                     self.phase = Phase::Working;
+                    self.activity = next_activity;
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
@@ -814,6 +938,7 @@ impl Scheduler {
                 } else if off {
                     // The hours ended: withdraw it. The timers start fresh when they begin.
                     self.phase = Phase::Working;
+                    self.activity = next_activity;
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
@@ -822,6 +947,7 @@ impl Scheduler {
                     // An excluded app was opened during the warning: withdraw it. The timer
                     // stays due, so the break is warned about again once the app is closed.
                     self.phase = Phase::Working;
+                    self.activity = next_activity;
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
@@ -838,15 +964,17 @@ impl Scheduler {
                     // the warning runs out with the app there: its break would cover the app. If
                     // the reading was wrong, the break has only been put off for a moment.
                     self.phase = Phase::Working;
-                    self.activity = Activity::Busy;
+                    self.activity = next_activity;
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
                     });
-                } else if self.minimal_with(self.fullscreen && settled) || self.snoozed_twice() {
+                } else if self.minimal_with(self.fullscreen && (settled || now >= ends_at))
+                    || self.snoozed_twice_for(kind)
+                {
                     // A fullscreen app that gets minimal reminders came to the front and stayed
-                    // (or the settings changed): the warning goes, and the break starts in its
-                    // minimal form.
+                    // (or is still in front as the warning runs out), or the settings changed:
+                    // the warning goes, and the break starts in its minimal form.
                     out.events.push(Event::WarningEnded {
                         kind,
                         outcome: Outcome::Cancelled,
@@ -868,16 +996,8 @@ impl Scheduler {
             self.natural_break(away);
         }
 
-        // No input during a call or a fullscreen video doesn't mean the user is away.
-        let idle = !engaged && smart.idle_enabled && away_for >= secs(smart.idle_threshold_secs);
         self.unconfirmed = self.unconfirmed.min(away_for);
-        self.activity = if idle {
-            Activity::Idle
-        } else if busy {
-            Activity::Busy
-        } else {
-            Activity::Active
-        };
+        self.activity = next_activity;
         if idle {
             // The time since the user was last seen was counted while it looked like reading;
             // it was time away.
@@ -962,6 +1082,7 @@ impl Scheduler {
         if self.paused.take().is_some() {
             events.push(Event::Resumed);
         }
+        self.fullscreen_was_held = false;
         self.start_break(kind, self.minimal_now(), now, &mut events);
         Ok(events)
     }
@@ -973,6 +1094,7 @@ impl Scheduler {
             Phase::Working => return Err(CommandError::NothingToEnd),
             Phase::Warning { kind, .. } => {
                 self.phase = Phase::Working;
+                self.sync_activity();
                 self.reset_for(kind);
                 events.push(Event::WarningEnded {
                     kind,
@@ -984,6 +1106,7 @@ impl Scheduler {
                     return Err(CommandError::Strict);
                 }
                 self.finish_break(kind, Outcome::Skipped, &mut events);
+                self.sync_activity();
             }
         }
         Ok(events)
@@ -1000,15 +1123,25 @@ impl Scheduler {
             Phase::Break { kind, .. } => (kind, true),
         };
         self.phase = Phase::Working;
-        self.snoozes = self.snoozes.saturating_add(1);
-        let due_in = secs(self.settings.snooze_secs);
-        let interval = secs(self.reminder(kind).interval_secs);
-        *self.elapsed_mut(kind) = interval.saturating_sub(due_in);
-        if kind == BreakKind::Long {
-            // The long break covers the eye break, so that one waits too. Otherwise an eye break
-            // due at the same time would bring the warning straight back.
-            let latest = secs(self.settings.short_break.interval_secs).saturating_sub(due_in);
-            self.elapsed.short = self.elapsed.short.min(latest);
+        self.sync_activity();
+        self.elapsed.blink = 0;
+        if self.reminder(kind).enabled {
+            if self.snoozed_kind == Some(kind) || (self.snoozed_kind.is_none() && self.snoozes > 0)
+            {
+                self.snoozes = self.snoozes.saturating_add(1);
+            } else {
+                self.snoozes = 1;
+            }
+            self.snoozed_kind = Some(kind);
+            let due_in = secs(self.settings.snooze_secs);
+            let interval = secs(self.reminder(kind).interval_secs);
+            *self.elapsed_mut(kind) = interval.saturating_sub(due_in);
+            if kind == BreakKind::Long {
+                // The long break covers the eye break, so that one waits too. Otherwise an eye break
+                // due at the same time would bring the warning straight back.
+                let latest = secs(self.settings.short_break.interval_secs).saturating_sub(due_in);
+                self.elapsed.short = self.elapsed.short.min(latest);
+            }
         }
         let event = if in_break {
             Event::BreakEnded {
@@ -1049,14 +1182,16 @@ impl Scheduler {
                 self.finish_break(kind, Outcome::Cancelled, &mut events);
             }
         }
-        let until = duration.map(|d| now + d);
+        let until = duration.map(|d| now.saturating_add(d));
         self.paused = Some(until);
+        self.fullscreen_was_held = false;
         events.push(Event::Paused { until });
         Ok(events)
     }
 
     pub fn resume(&mut self) -> Vec<Event> {
         if self.paused.take().is_some() {
+            self.sync_activity();
             vec![Event::Resumed]
         } else {
             Vec::new()
@@ -1139,8 +1274,7 @@ impl Scheduler {
                 .filter(|_| off)
                 .and_then(|local| self.settings.work_hours.next_start_at(local)),
             // Not during a break asked for by hand meanwhile, which closes the screen.
-            minimised_by_snooze: self.snoozed_twice()
-                && !matches!(self.phase, Phase::Break { minimal: false, .. }),
+            minimised_by_snooze: self.snoozed_twice(),
         }
     }
 
@@ -1151,22 +1285,53 @@ impl Scheduler {
     /// line of it beside a fullscreen app on another display is the shell's to know.
     ///
     /// Held reminders (a call, a fullscreen app) wait for the hold to end, so nothing is due
-    /// meanwhile; once they have waited too long they play minimised, and are due again.
+    /// meanwhile; once they have waited too long they play minimised, and are due again. While
+    /// away nothing is due either.
     pub fn light_due_within(&self, within: Millis) -> bool {
         let status = self.status();
         if let Some(current) = status.current {
             return current.phase == PhaseKind::Warning || current.minimal;
         }
-        let held = status.state == State::Busy && status.outlasted.is_none();
-        if held {
+        if status.state == State::Idle
+            || (status.state == State::Busy && status.outlasted.is_none())
+        {
             return false;
         }
+        let margin = secs(self.settings.pre_break_warning_secs) + BLINK_BREAK_MARGIN_MS;
+        let blink_due = status.next_blink_in_ms.is_some_and(|ms| {
+            ms <= within
+                && status
+                    .next_break
+                    .is_none_or(|next| next.in_ms.saturating_sub(ms) > margin)
+        });
         // A break that falls due starts with its warning, or, minimal, with the break itself.
-        status.next_blink_in_ms.is_some_and(|ms| ms <= within)
-            || status.next_break.is_some_and(|next| next.in_ms <= within)
+        blink_due || status.next_break.is_some_and(|next| next.in_ms <= within)
     }
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
+
+    /// Keeps `activity` consistent with `held_by` outside a tick (e.g. when a command leaves a
+    /// break or settings clear a hold).
+    fn sync_activity(&mut self) {
+        if self.held_by.is_some() && self.activity == Activity::Active {
+            self.activity = Activity::Busy;
+        } else if self.held_by.is_none() && self.activity == Activity::Busy {
+            self.activity = Activity::Active;
+        }
+    }
+
+    fn clear_snoozes(&mut self) {
+        self.snoozes = 0;
+        self.snoozed_kind = None;
+    }
+
+    /// Whether the break that [`Self::snoozes`] belongs to is still enabled.
+    fn snooze_target_enabled(&self) -> bool {
+        match self.snoozed_kind {
+            Some(kind) => self.reminder(kind).enabled,
+            None => self.settings.short_break.enabled || self.settings.long_break.enabled,
+        }
+    }
 
     /// Outside the user's work hours at the last tick, by the settings in effect now (so a
     /// change shows at once, and applies from the next tick).
@@ -1189,16 +1354,50 @@ impl Scheduler {
             || (self.settings.smart_pause.calls == RemindPolicy::Minimal && self.on_call)
     }
 
-    /// The break that is coming was snoozed twice in a row, and so takes its minimal form. Never
-    /// in strict mode: there a break that comes closes the screen.
-    fn snoozed_twice(&self) -> bool {
-        self.settings.minimise_on_second_snooze && !self.settings.strict_mode && self.snoozes >= 2
+    /// Whether a break of `kind` was snoozed twice in a row and so takes its minimal form. Never
+    /// in strict mode, and never for a disabled break or an unrelated break kind.
+    fn snoozed_twice_for(&self, kind: BreakKind) -> bool {
+        self.settings.minimise_on_second_snooze
+            && !self.settings.strict_mode
+            && self.snoozes >= 2
+            && self.reminder(kind).enabled
+            && match self.snoozed_kind {
+                None => true,
+                Some(k) if k == kind => true,
+                Some(BreakKind::Short)
+                    if kind == BreakKind::Long && self.settings.short_break.enabled =>
+                {
+                    let short_rem = secs(self.settings.short_break.interval_secs)
+                        .saturating_sub(self.elapsed.short);
+                    let long_rem = secs(self.settings.long_break.interval_secs)
+                        .saturating_sub(self.elapsed.long);
+                    short_rem <= long_rem
+                }
+                _ => false,
+            }
     }
 
-    /// A break that starts by itself now takes its minimal form: as any reminder would
+    /// Whether the break that is coming (or playing minimised) is minimised for having been
+    /// snoozed twice in a row.
+    fn snoozed_twice(&self) -> bool {
+        match self.phase {
+            Phase::Break {
+                kind,
+                minimal: true,
+                ..
+            } => self.snoozed_twice_for(kind),
+            Phase::Break { minimal: false, .. } => false,
+            Phase::Warning { kind, .. } => self.snoozed_twice_for(kind),
+            Phase::Working => self
+                .next_break()
+                .is_some_and(|next| self.snoozed_twice_for(next.kind)),
+        }
+    }
+
+    /// A break of `kind` that starts by itself now takes its minimal form: as any reminder would
     /// ([`Scheduler::minimal_now`]), or because it was snoozed twice.
-    fn break_minimal_now(&self) -> bool {
-        self.minimal_now() || self.snoozed_twice()
+    fn break_minimal_now(&self, kind: BreakKind) -> bool {
+        self.minimal_now() || self.snoozed_twice_for(kind)
     }
 
     fn reminder(&self, kind: BreakKind) -> ReminderSettings {
@@ -1225,16 +1424,22 @@ impl Scheduler {
             .then(|| secs(r.interval_secs).saturating_sub(elapsed))
     }
 
-    /// The soonest enabled break. On a tie the long break wins.
+    /// The soonest enabled break. On a tie, or when the long break is close enough to merge
+    /// with the eye break (see [`Scheduler::due_break`]), the long break wins.
     fn next_break(&self) -> Option<Upcoming> {
         match (
             self.remaining(BreakKind::Long),
             self.remaining(BreakKind::Short),
         ) {
-            (Some(long), Some(short)) if short < long => Some(Upcoming {
-                kind: BreakKind::Short,
-                in_ms: short,
-            }),
+            (Some(long), Some(short)) if short < long => {
+                let merge_window = secs(self.settings.short_break.interval_secs) / 2;
+                let kind = if long - short <= merge_window {
+                    BreakKind::Long
+                } else {
+                    BreakKind::Short
+                };
+                Some(Upcoming { kind, in_ms: short })
+            }
             (Some(long), _) => Some(Upcoming {
                 kind: BreakKind::Long,
                 in_ms: long,
@@ -1285,12 +1490,12 @@ impl Scheduler {
     fn start_warning(&mut self, kind: BreakKind, now: Millis, events: &mut Vec<Event>) {
         let warning = secs(self.settings.pre_break_warning_secs);
         // A minimal break closes nothing, so there is nothing to warn about.
-        let minimal = self.break_minimal_now();
+        let minimal = self.break_minimal_now(kind);
         if warning == 0 || minimal {
             self.start_break(kind, minimal, now, events);
             return;
         }
-        let ends_at = now + warning;
+        let ends_at = now.saturating_add(warning);
         self.phase = Phase::Warning {
             kind,
             started_at: now,
@@ -1310,7 +1515,7 @@ impl Scheduler {
         now: Millis,
         events: &mut Vec<Event>,
     ) {
-        let ends_at = now + secs(self.reminder(kind).duration_secs);
+        let ends_at = now.saturating_add(secs(self.reminder(kind).duration_secs));
         let strict = self.settings.strict_mode;
         self.phase = Phase::Break {
             kind,
@@ -1337,12 +1542,17 @@ impl Scheduler {
     }
 
     /// A long break also covers the short break and blink; a short break covers blink. The
-    /// break is dealt with, so the next one was not snoozed.
+    /// break is dealt with, so the next one of its kind was not snoozed.
     fn reset_for(&mut self, kind: BreakKind) {
-        self.snoozes = 0;
         match kind {
-            BreakKind::Long => self.elapsed = Elapsed::default(),
+            BreakKind::Long => {
+                self.clear_snoozes();
+                self.elapsed = Elapsed::default();
+            }
             BreakKind::Short => {
+                if self.snoozed_kind != Some(BreakKind::Long) {
+                    self.clear_snoozes();
+                }
                 self.elapsed.short = 0;
                 self.elapsed.blink = 0;
             }
@@ -1359,11 +1569,15 @@ impl Scheduler {
         self.elapsed.blink = 0;
         if idle >= secs(self.settings.short_break.duration_secs) {
             self.elapsed.short = 0;
-            self.snoozes = 0;
+            if self.settings.short_break.enabled && self.snoozed_kind != Some(BreakKind::Long) {
+                self.clear_snoozes();
+            }
         }
         if idle >= secs(self.settings.long_break.duration_secs) {
             self.elapsed.long = 0;
-            self.snoozes = 0;
+            if self.settings.long_break.enabled && self.snoozed_kind != Some(BreakKind::Short) {
+                self.clear_snoozes();
+            }
         }
     }
 }

@@ -1,8 +1,8 @@
 #![allow(clippy::field_reassign_with_default)] // tests tweak a few fields of the defaults
 
 use blink_core::{
-    Accelerator, AcceleratorError, BreakKind, CommandError, Event, Outcome, Scheduler, Settings,
-    ShortcutAction, Shortcuts, Signals, State,
+    Accelerator, AcceleratorError, BreakKind, CommandError, Event, Outcome, ReminderStyle,
+    Scheduler, Settings, ShortcutAction, Shortcuts, Signals, State,
 };
 
 fn canonical(text: &str) -> String {
@@ -164,6 +164,29 @@ fn take_break_starts_an_eye_break_or_the_announced_one() {
         }
     );
     assert!(matches!(events[1], Event::BreakStarted { kind, .. } if kind == warned));
+
+    // During a running minimal long break, the TakeBreak shortcut replaces it with a short break,
+    // not another long break.
+    let mut settings = Settings::default();
+    settings.style = ReminderStyle::Minimal;
+    let mut s = Scheduler::new(settings);
+    s.tick(0, Signals::default());
+    s.take_break(BreakKind::Long, 1000).unwrap();
+    let events = ShortcutAction::TakeBreak.run(&mut s, 2000).unwrap();
+    assert_eq!(
+        events[0],
+        Event::BreakEnded {
+            kind: BreakKind::Long,
+            outcome: Outcome::Cancelled
+        }
+    );
+    assert!(matches!(
+        events[1],
+        Event::BreakStarted {
+            kind: BreakKind::Short,
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -107,6 +107,15 @@ pub fn wake(app: &AppHandle) {
     }
 }
 
+/// Resets `Updates::checking` even if the check panics or its future is dropped/cancelled.
+struct CheckingGuard<'a>(&'a AtomicBool);
+
+impl Drop for CheckingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Checks the feed and downloads a newer version if there is one. Returns the resulting status.
 /// A check already running, or an update already downloaded, is left alone.
 pub async fn check(app: &AppHandle) -> Result<UpdateStatus, AppError> {
@@ -119,8 +128,9 @@ pub async fn check(app: &AppHandle) -> Result<UpdateStatus, AppError> {
     if lock(&state.ready).is_some() || state.checking.swap(true, Ordering::SeqCst) {
         return Ok(status(app));
     }
+    let _checking = CheckingGuard(&state.checking);
     let result = check_and_download(app).await;
-    state.checking.store(false, Ordering::SeqCst);
+    drop(_checking);
     match result {
         Ok(()) => Ok(status(app)),
         Err(message) => {

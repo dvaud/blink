@@ -2988,3 +2988,391 @@ fn no_light_is_due_while_paused() {
     ok(sim.s.pause(sim.now, None));
     assert!(!sim.s.light_due_within(LIGHT_AHEAD));
 }
+
+#[test]
+fn no_light_is_due_while_idle_or_when_blink_is_suppressed_before_a_break() {
+    // While idle, overlay light windows should not be kept allocated even when a break is near.
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.smart_pause.idle_threshold_secs = 15;
+    s.short_break.duration_secs = 60;
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN + 40 * SEC);
+    assert!(sim.s.light_due_within(25 * SEC));
+    sim.rest(9 * MIN + 40 * SEC + 20 * SEC);
+    assert_eq!(sim.s.status().state, State::Idle);
+    assert_eq!(sim.s.status().next_break.unwrap().in_ms, 20 * SEC);
+    assert!(!sim.s.light_due_within(25 * SEC));
+
+    // When a blink nudge is within `within` but suppressed by the upcoming break's margin
+    // (`pre_break_warning_secs + 30s = 40s`), `light_due_within` must not report it as due.
+    let mut s = settings();
+    s.blink.interval_secs = 9 * 60 + 25; // due 35 s before the 10-min short break (< 40 s margin)
+    let mut sim = Sim::new(s);
+    sim.work(9 * MIN + 20 * SEC); // blink in 5 s, break in 40 s (in 5 s break is 35 s away)
+    assert!(!sim.s.light_due_within(LIGHT_AHEAD));
+    // Once the break itself is within 15 s, light becomes due for the break.
+    sim.work(9 * MIN + 50 * SEC);
+    assert!(sim.s.light_due_within(LIGHT_AHEAD));
+}
+
+#[test]
+fn warning_expiry_during_unsettled_fullscreen_minimal_starts_minimal_break() {
+    // Fullscreen entered < FULLSCREEN_SETTLES_MS before warning expiry under RemindPolicy::Minimal
+    // must NEVER cover the fullscreen app with a full break.
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    sim.work(10 * MIN + 8 * SEC);
+    assert_eq!(kinds(&sim.take()), ["warning"]);
+    // Enter fullscreen 2 s before the 10 s warning expires (< 4 s FULLSCREEN_SETTLES_MS).
+    sim.run(10 * MIN + 11 * SEC, FULLSCREEN, false);
+    let log = sim.take();
+    assert_eq!(kinds(&log), ["warning-end", "break"]);
+    assert!(matches!(
+        log[0].1,
+        Event::WarningEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Cancelled
+        }
+    ));
+    assert!(matches!(
+        log[1].1,
+        Event::BreakStarted {
+            kind: BreakKind::Short,
+            minimal: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn snooze_resets_the_blink_timer_so_no_nudge_fires_immediately_after() {
+    let mut s = settings();
+    s.blink.interval_secs = 60;
+    let mut sim = Sim::new(s);
+    // Work until the short break warning (at 10 min; the 9:00 blink fired, so blink elapsed
+    // reached 60 s and was suppressed by the break margin).
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    assert!(sim.s.snapshot(now).blink_ms >= 50 * SEC);
+    ok(sim.s.snooze(now));
+    assert_eq!(sim.s.snapshot(now).blink_ms, 0);
+    // No blink fires in the seconds right after snoozing; the next blink comes a full minute later.
+    sim.work(now + 55 * SEC);
+    assert!(sim.take().is_empty());
+    sim.work(now + 61 * SEC);
+    assert_eq!(kinds(&sim.take()), ["blink"]);
+}
+
+#[test]
+fn snoozes_do_not_bleed_across_break_kinds_or_disabled_breaks() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 2 * 60;
+    s.long_break.interval_secs = 4 * 60 + 30;
+    s.long_break.duration_secs = 60;
+    s.snooze_secs = 60;
+    let mut sim = Sim::new(s.clone());
+    let now = work_until_warning(&mut sim, BreakKind::Short, 3 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 2 * MIN);
+    // Push snooze_secs to 5 min so Long comes due next while Short was snoozed twice.
+    let mut s2 = s.clone();
+    s2.snooze_secs = 5 * 60;
+    sim.s.set_settings(s2);
+    ok(sim.s.snooze(now));
+    assert_eq!(snoozes(&sim), 2);
+    // Long is next (due in 90 s) and was never snoozed, so minimised_by_snooze is false and
+    // Long starts with a full warning.
+    assert_eq!(sim.s.status().next_break.unwrap().kind, BreakKind::Long);
+    assert!(!sim.s.status().minimised_by_snooze);
+    let from = sim.now;
+    assert_eq!(work_until_break(&mut sim, from + 3 * MIN), (true, false));
+
+    // Disabling the snoozed break kind clears its snoozes.
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    let now = work_until_warning(&mut sim, BreakKind::Short, 11 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Short, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    assert!(sim.s.status().minimised_by_snooze);
+    s.short_break.enabled = false;
+    sim.s.set_settings(s);
+    assert_eq!(snoozes(&sim), 0);
+    assert!(!sim.s.status().minimised_by_snooze);
+
+    // Snoozing a manually started disabled break does not create phantom snoozes.
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    ok(sim.s.snooze(sim.now));
+    assert_eq!(snoozes(&sim), 0);
+    assert!(!sim.s.status().minimised_by_snooze);
+
+    // Short natural break while short breaks are disabled (or while Long is the snoozed kind)
+    // must not clear Long's snoozes.
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.enabled = false;
+    s.short_break.duration_secs = 20;
+    s.long_break.duration_secs = 5 * 60;
+    let mut sim = Sim::new(s);
+    let now = work_until_warning(&mut sim, BreakKind::Long, 31 * MIN);
+    ok(sim.s.snooze(now));
+    let now = work_until_warning(&mut sim, BreakKind::Long, now + 3 * MIN);
+    ok(sim.s.snooze(now));
+    assert_eq!(snoozes(&sim), 2);
+    sim.rest(now + 90 * SEC);
+    assert_eq!(snoozes(&sim), 2);
+    assert!(sim.s.status().minimised_by_snooze);
+}
+
+#[test]
+fn ending_a_break_after_a_hold_clears_never_leaves_busy_without_held_by() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    // Enter Busy via a call, start a break manually, end the call during the break, and let the
+    // break finish: state must become Working, never Busy with held_by: None.
+    sim.run(2 * MIN, IN_CALL, false);
+    assert_eq!(sim.s.status().state, State::Busy);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    let now = sim.now;
+    ok(sim.s.take_break(BreakKind::Short, now));
+    // Call ends while the break is running.
+    sim.rest(now + 21 * SEC);
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Working);
+    assert_eq!(status.held_by, None);
+
+    // Same when skipping a break after the call ended mid-break.
+    sim.run(sim.now + 2 * MIN, IN_CALL, false);
+    assert_eq!(sim.s.status().state, State::Busy);
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    sim.work(sim.now + 5 * SEC);
+    ok(sim.s.skip(sim.now));
+    let status = sim.s.status();
+    assert_eq!(status.state, State::Working);
+    assert_eq!(status.held_by, None);
+}
+
+#[test]
+fn overdue_long_break_downgrade_fires_eye_break_and_survives_brief_dictation() {
+    // Eye break interval 25 min, long break 30 min: take the eye break at 25 min (short = 0,
+    // long = 25 min), then watch a 10-min fullscreen film so long is overdue while short is only
+    // 10 min (< 25 min). Downgrading must make the eye break fire instead of dropping both.
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 25 * 60;
+    s.long_break.interval_secs = 30 * 60;
+    s.pre_break_warning_secs = 0;
+    let mut sim = Sim::new(s);
+    // Take a manual short break at 20 min so short = 0, long = 20 min.
+    sim.work(20 * MIN);
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    sim.rest(sim.now + 21 * SEC);
+    sim.take();
+    // 12 min fullscreen film: long reaches 30 min (overdue), short is only 12 min (< 25 min).
+    sim.run(sim.now + 12 * MIN, FULLSCREEN, true);
+    assert!(sim.take().is_empty());
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // During the final seconds of FULLSCREEN_LINGERS_MS, brief dictation (< CALL_SETTLES_MS)
+    // preempts Hold::Fullscreen and ends just after lingers expires.
+    let film_end = sim.now;
+    sim.work(film_end + FULLSCREEN_LINGERS_MS - 10 * SEC);
+    sim.run(film_end + FULLSCREEN_LINGERS_MS + 10 * SEC, IN_CALL, false);
+    assert!(sim.take().is_empty());
+    // Dictation ends: the overdue long break still downgrades to an eye break and fires now!
+    sim.work(film_end + FULLSCREEN_LINGERS_MS + 11 * SEC);
+    let log = sim.take();
+    assert!(
+        matches!(
+            log[..],
+            [(
+                _,
+                Event::BreakStarted {
+                    kind: BreakKind::Short,
+                    ..
+                }
+            )]
+        ),
+        "{log:?}"
+    );
+    assert!(sim.s.snapshot(sim.now).long_ms <= SEC);
+}
+
+#[test]
+fn brief_preempting_hold_cannot_reset_or_unoutlast_a_fullscreen_hold() {
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    // Fullscreen has been holding for almost the full MAX_HOLD_MS.
+    sim.run(MAX_HOLD_MS - 30 * SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    // A 5-second dictation preempts Hold::Fullscreen while fullscreen stays active.
+    sim.run(MAX_HOLD_MS - 25 * SEC, FULLSCREEN_CALL, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Call));
+    // Dictation ends; fullscreen's hold timer did NOT reset, so it outlasts on schedule.
+    sim.run(MAX_HOLD_MS + SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Fullscreen));
+    // Skip any minimal break that fired on outlast so we're back in Working, then verify
+    // a brief tour toggle cannot un-outlast the already-outlasted fullscreen hold.
+    if sim.s.current().is_some() {
+        ok(sim.s.skip(sim.now));
+    }
+    let both = Signals {
+        tour: true,
+        ..FULLSCREEN
+    };
+    sim.run(MAX_HOLD_MS + 5 * SEC, both, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+    sim.run(MAX_HOLD_MS + 7 * SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().outlasted, Some(Hold::Fullscreen));
+}
+
+#[test]
+fn idle_resets_hold_timers_and_unattended_or_policy_change_clears_fullscreen_linger() {
+    // A forgotten welcome tour while the user is away must not pre-outlast.
+    let mut sim = Sim::new(blinks_only());
+    sim.run(MAX_HOLD_MS + 30 * MIN, TOUR, true);
+    assert_eq!(sim.s.status().state, State::Idle);
+    assert_eq!(sim.s.status().outlasted, None);
+    // User returns with the tour still open: it gets a fresh hold, not immediately outlasted.
+    sim.run(sim.now + 5 * SEC, TOUR, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Tour));
+    assert_eq!(sim.s.status().outlasted, None);
+
+    // Switching fullscreen policy from Minimal to Never must not trigger a phantom 2-min linger.
+    let mut s = minimal_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    sim.run(10 * SEC, FULLSCREEN, false);
+    sim.work(15 * SEC);
+    s.smart_pause.fullscreen = RemindPolicy::Never;
+    sim.s.set_settings(s);
+    sim.work(16 * SEC);
+    assert_eq!(sim.s.status().held_by, None);
+    assert_eq!(sim.s.status().state, State::Working);
+
+    // Switching fullscreen policy from Never to Minimal clears Hold::Fullscreen immediately.
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s.clone());
+    sim.run(10 * SEC, FULLSCREEN, false);
+    assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
+    s.smart_pause.fullscreen = RemindPolicy::Minimal;
+    sim.s.set_settings(s);
+    assert_eq!(sim.s.status().held_by, None);
+    assert_eq!(sim.s.status().state, State::Working);
+
+    // After MAX_UNATTENDED_MS in fullscreen under Never, fullscreen_at is cleared (no 2-min linger).
+    let mut s = never_in_fullscreen();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    unattended(&mut sim, 0, MAX_UNATTENDED_MS + SEC, FULLSCREEN);
+    assert_eq!(sim.s.status().state, State::Idle);
+    assert_eq!(sim.s.status().held_by, None);
+    // User returns to desktop (not fullscreen): no phantom linger hold.
+    sim.work(sim.now + SEC);
+    assert_eq!(sim.s.status().held_by, None);
+    assert_eq!(sim.s.status().state, State::Working);
+}
+
+#[test]
+fn next_break_announces_long_break_within_merge_window() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    s.short_break.interval_secs = 20 * 60; // merge window = 10 min
+    s.long_break.interval_secs = 28 * 60; // 8 min after short (< 10 min merge window)
+    let mut sim = Sim::new(s);
+    sim.work(5 * MIN);
+    // Short is in 15 min, Long is in 23 min (diff = 8 min <= 10 min merge window).
+    // `due_break()` will launch Long at 20 min, so `next_break` announces Long in 15 min.
+    let next = sim.s.status().next_break.unwrap();
+    assert_eq!(next.kind, BreakKind::Long);
+    assert_eq!(next.in_ms, 15 * MIN);
+}
+
+#[test]
+fn small_backward_clock_step_preserves_unconfirmed_and_clamps_linger_and_in_use() {
+    let mut s = settings();
+    s.blink.enabled = false;
+    let mut sim = Sim::new(s);
+    let start = 10 * MIN;
+    sim.now = start;
+    sim.s = Scheduler::new(sim.s.settings().clone());
+    sim.s.tick(start, Signals::default());
+    // 40 s without input: unconfirmed = 40 s.
+    let last_input = start;
+    let mut screen: i64 = 0;
+    for _ in 0..80 {
+        sim.now += TICK;
+        let out = sim.s.tick(
+            sim.now,
+            Signals {
+                idle_ms: sim.now - last_input,
+                ..Signals::default()
+            },
+        );
+        screen += out.active_ms as i64 - out.retracted_ms as i64;
+    }
+    assert_eq!(screen, (40 * SEC) as i64);
+    // Small 2 s NTP step back while still idle (monotonic idle_ms keeps growing).
+    sim.now -= 2 * SEC;
+    let out = sim.s.tick(
+        sim.now,
+        Signals {
+            idle_ms: 41 * SEC,
+            ..Signals::default()
+        },
+    );
+    assert_eq!(out.retracted_ms, 0);
+    // Cross the 60 s idle threshold: the full 40 s of pre-step unconfirmed time is retracted.
+    sim.now += TICK;
+    let out = sim.s.tick(
+        sim.now,
+        Signals {
+            idle_ms: 60 * SEC,
+            ..Signals::default()
+        },
+    );
+    assert_eq!(out.retracted_ms, 40 * SEC);
+
+    // Small backward NTP step during a break clamps `in_use_until` so subsequent typing counts.
+    let mut s = one_break(BreakKind::Short, ReminderStyle::Minimal);
+    s.short_break.duration_secs = 10;
+    let mut sim = Sim::new(s);
+    sim.now = 10 * MIN;
+    sim.s = Scheduler::new(sim.s.settings().clone());
+    sim.s.tick(sim.now, Signals::default());
+    ok(sim.s.take_break(BreakKind::Short, sim.now));
+    // Active at t+3s, then NTP steps back 2s to t+1s, then continuous typing until break ends.
+    let start = sim.now;
+    sim.s.tick(start + 3 * SEC, Signals::default());
+    sim.now = start + SEC;
+    sim.s.tick(sim.now, Signals::default());
+    sim.work(start + 10 * SEC);
+    assert!(matches!(
+        sim.take()[..],
+        [(
+            _,
+            Event::BreakEnded {
+                outcome: Outcome::WorkedThrough,
+                ..
+            }
+        )]
+    ));
+
+    // Snapshot with huge elapsed values doesn't overflow on tick, and huge pause saturates.
+    let snap = Snapshot {
+        saved_at: 1000,
+        blink_ms: u64::MAX,
+        short_ms: u64::MAX,
+        long_ms: u64::MAX,
+        ..Snapshot::default()
+    };
+    let mut s = Scheduler::restore(settings(), snap, 1000);
+    s.tick(1000, Signals::default());
+    s.tick(1500, Signals::default());
+    assert!(s.pause(u64::MAX - 10, Some(100)).is_ok());
+}

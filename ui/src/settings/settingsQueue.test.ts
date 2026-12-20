@@ -42,11 +42,50 @@ describe("SettingsQueue", () => {
     expect(calls.at(-1)).toEqual({ a: 1, b: true, c: "y" });
     expect(queue.state.saved).toEqual({ a: 1, b: true, c: "y" });
     expect(queue.state.draft).toEqual({ a: 1, b: true, c: "y" });
-    // The reason stays on screen until the user changes something else.
+    // The later valid change succeeded, clearing the earlier rejection error.
+    expect(queue.state.error).toBeNull();
+  });
+
+  it("keeps a rejection error until the user changes something else", async () => {
+    const { queue } = setup();
+    queue.change((s) => ({ ...s, a: 0 })); // rejected
+    await queue.settled();
     expect(queue.state.error).toMatchObject({ code: "invalidSettings" });
     queue.change((s) => ({ ...s, c: "z" }));
     expect(queue.state.error).toBeNull();
     await queue.settled();
+  });
+
+  it("clears error when a queued valid patch succeeds after an earlier in-flight patch rejects", async () => {
+    let rejectFirst!: (err: unknown) => void;
+    let call = 0;
+    const save = (s: S) => {
+      call += 1;
+      if (call === 1) {
+        return new Promise<S>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return Promise.resolve(s);
+    };
+    const queue = new SettingsQueue<S>(start, save, () => {});
+
+    const first = queue.change((s) => ({ ...s, a: 0 })); // in-flight
+    const second = queue.change((s) => ({ ...s, a: 5 })); // queued while first is in-flight
+    rejectFirst({ code: "invalidSettings", fields: [{ field: "a" }] });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([false, true]);
+    expect(queue.state.saved).toEqual({ a: 5, b: false, c: "x" });
+    expect(queue.state.error).toBeNull();
+
+    // Also clears error when the queued patch matches `saved` (reverts back to saved).
+    call = 0;
+    const third = queue.change((s) => ({ ...s, a: 0 })); // in-flight
+    const revert = queue.change((s) => ({ ...s, a: 5 })); // matches saved
+    rejectFirst({ code: "invalidSettings", fields: [{ field: "a" }] });
+
+    await expect(Promise.all([third, revert])).resolves.toEqual([false, true]);
+    expect(queue.state.error).toBeNull();
   });
 
   it("tells each change whether it is in effect", async () => {

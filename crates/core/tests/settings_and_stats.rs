@@ -510,6 +510,71 @@ fn stats_take_back_time_that_turned_out_to_be_away() {
 }
 
 #[test]
+fn stats_retract_carries_remainder_across_midnight_and_calendar_boundaries() {
+    // Ordinary midnight crossing: 20 s counted today, 40 s counted yesterday.
+    let mut stats = Stats::default();
+    stats.add_active("2026-11-30", 5 * 60_000);
+    stats.add_active("2026-12-01", 20_000);
+    stats.retract_active("2026-12-01", 60_000);
+    assert_eq!(stats.day("2026-12-01").active_ms, 0);
+    assert_eq!(stats.day("2026-11-30").active_ms, 5 * 60_000 - 40_000);
+
+    // Leap day boundary (2024-03-01 -> 2024-02-29) and non-leap (2026-03-01 -> 2026-02-28).
+    let mut stats = Stats::default();
+    stats.add_active("2024-02-29", 10_000);
+    stats.retract_active("2024-03-01", 4_000);
+    assert_eq!(stats.day("2024-02-29").active_ms, 6_000);
+    assert!(!stats.days.contains_key("2024-03-01"));
+
+    let mut stats = Stats::default();
+    stats.add_active("2026-02-28", 10_000);
+    stats.retract_active("2026-03-01", 4_000);
+    assert_eq!(stats.day("2026-02-28").active_ms, 6_000);
+
+    // Year boundary (2026-01-01 -> 2025-12-31).
+    let mut stats = Stats::default();
+    stats.add_active("2025-12-31", 10_000);
+    stats.add_active("2026-01-01", 1_000);
+    stats.retract_active("2026-01-01", 6_000);
+    assert_eq!(stats.day("2026-01-01").active_ms, 0);
+    assert_eq!(stats.day("2025-12-31").active_ms, 5_000);
+}
+
+#[test]
+fn stats_record_does_not_create_empty_days_for_non_counting_events() {
+    let mut stats = Stats::default();
+    let day = "2026-12-01";
+    for event in [
+        Event::Paused { until: None },
+        Event::Resumed,
+        Event::WarningStarted {
+            kind: BreakKind::Short,
+            started_at: 0,
+            ends_at: 10,
+        },
+        Event::WarningEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Started,
+        },
+        Event::BreakStarted {
+            kind: BreakKind::Short,
+            started_at: 10,
+            ends_at: 30,
+            strict: false,
+            minimal: false,
+        },
+        Event::BreakEnded {
+            kind: BreakKind::Short,
+            outcome: Outcome::Cancelled,
+        },
+    ] {
+        stats.record(day, &event);
+    }
+    assert!(!stats.days.contains_key(day));
+    assert_eq!(stats.first_day(), None);
+}
+
+#[test]
 fn stats_prune_keeps_recent_days() {
     let mut stats = Stats::default();
     for day in ["2026-11-28", "2026-11-29", "2026-11-30"] {

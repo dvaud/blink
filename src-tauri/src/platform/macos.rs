@@ -7,6 +7,7 @@ use blink_core::microphone::{self, DeviceKind, InputDevice};
 use blink_core::{DesktopApp, Fullscreen};
 use core_foundation::{
     base::{CFType, TCFType},
+    boolean::CFBoolean,
     dictionary::{CFDictionary, CFDictionaryRef},
     number::CFNumber,
     string::{CFString, CFStringRef},
@@ -18,7 +19,11 @@ use core_graphics::{
         kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
     },
 };
-use objc2::{msg_send, runtime::NSObjectProtocol, sel};
+use objc2::{
+    class, msg_send,
+    runtime::{NSObject, NSObjectProtocol},
+    sel,
+};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSApplicationActivationPolicy, NSNormalWindowLevel,
     NSRunningApplication, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
@@ -27,11 +32,12 @@ use objc2_app_kit::{
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(source_state: i32, event_type: u32) -> f64;
+    fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
 }
 
 #[repr(C)]
@@ -74,6 +80,37 @@ pub fn idle_ms() -> u64 {
     }
 }
 
+/// Whether the Quartz window-server session is locked or switched off the console.
+fn session_locked_or_off_console() -> bool {
+    // SAFETY: plain C call returning an owned CFDictionaryRef or null.
+    let raw = unsafe { CGSessionCopyCurrentDictionary() };
+    if raw.is_null() {
+        return false;
+    }
+    // SAFETY: `CGSessionCopyCurrentDictionary` follows the Copy rule and returns a dictionary
+    // with CFString keys; `wrap_under_create_rule` takes ownership and releases it on drop.
+    let dict: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(raw) };
+    let flag = |name: &'static str| -> Option<bool> {
+        let value = dict.find(CFString::from_static_string(name))?;
+        if let Some(b) = value.downcast::<CFBoolean>() {
+            return Some(bool::from(b));
+        }
+        value
+            .downcast::<CFNumber>()
+            .and_then(|n| n.to_i64())
+            .map(|n| n != 0)
+    };
+    let locked = flag("CGSSessionScreenIsLocked").unwrap_or(false);
+    let on_console = flag("kCGSSessionOnConsoleKey").unwrap_or(true);
+    locked || !on_console
+}
+
+/// True while the display is asleep (clamshell, DarkWake), the screen is locked, or the session
+/// is no longer on the console.
+pub fn screen_asleep() -> bool {
+    CGDisplay::main().is_asleep() || session_locked_or_off_console()
+}
+
 /// The process id of the app in front (the one whose menus are in the menu bar).
 fn front_app() -> Option<i64> {
     // The ticker thread has no autorelease pool of its own; without one, what AppKit hands out
@@ -94,16 +131,18 @@ static LAST_IN_FRONT: Mutex<Option<(i32, Instant)>> = Mutex::new(None);
 /// seconds, and may have looked between the click and the command it sent.
 const JUST_IN_FRONT: Duration = Duration::from_secs(3);
 
-/// Remembers the app in front before a break takes the keyboard (none if it is Blink itself).
+/// Remembers the app in front before a break takes the keyboard. Leaves any remembered app alone
+/// if Blink is already in front (e.g. a break webview reloaded mid-break, or settings opened
+/// during a long break's open lead-in) or if no front app is reported.
 pub fn remember_front_app() {
-    let front = front_app().filter(|&pid| pid != i64::from(std::process::id()));
-    *BEFORE_BREAK.lock().unwrap_or_else(PoisonError::into_inner) = front.map(|pid| pid as i32);
+    if let Some(pid) = front_app().filter(|&pid| pid > 0 && pid != i64::from(std::process::id())) {
+        *BEFORE_BREAK.lock().unwrap_or_else(PoisonError::into_inner) = Some(pid as i32);
+    }
 }
 
-/// Once the break screens are closed: gives the keyboard back to the app that was in front before
-/// the break (when `give_back`; not when the user has moved to the settings window). Activating
-/// Blink for the break brought all its windows forward; without this, an open settings window
-/// would stay in front of the user's work.
+/// Gives the keyboard back to the app that was in front before the break (when `give_back`; not
+/// when the user has moved to the settings window). Called before hiding/destroying break windows
+/// so AppKit never promotes an open Settings window on Desktop 1 and yanks the Space away.
 pub fn return_to_front_app(app: &tauri::AppHandle, give_back: bool) {
     let before = BEFORE_BREAK
         .lock()
@@ -114,13 +153,42 @@ pub fn return_to_front_app(app: &tauri::AppHandle, give_back: bool) {
     }
 }
 
-/// Brings the app with this process id to the front.
-fn activate(app: &tauri::AppHandle, pid: i32) {
-    let _ = app.run_on_main_thread(move || {
-        if let Some(front) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-            front.activateWithOptions(NSApplicationActivationOptions::empty());
+/// Activates `pid` on the main thread, yielding cooperative activation first on macOS 14+.
+fn activate_on_main(pid: i32) {
+    objc2::rc::autoreleasepool(|_| {
+        let Some(front) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+            return;
+        };
+        // SAFETY: `sharedApplication` returns the singleton NSApplication on the main thread.
+        let ns_app: Option<objc2::rc::Retained<NSObject>> =
+            unsafe { msg_send![class!(NSApplication), sharedApplication] };
+        if let Some(ns_app) = ns_app
+            && ns_app.respondsToSelector(sel!(yieldActivationToApplication:))
+        {
+            // SAFETY: `ns_app` responds to `yieldActivationToApplication:` (macOS 14+).
+            let () = unsafe { msg_send![&*ns_app, yieldActivationToApplication: &*front] };
         }
+        front.activateWithOptions(NSApplicationActivationOptions::empty());
     });
+}
+
+/// Brings the app with this process id to the front, synchronously on the main thread so callers
+/// that hide break windows immediately afterwards don't race AppKit's window promotion.
+fn activate(app: &tauri::AppHandle, pid: i32) {
+    if objc2::MainThreadMarker::new().is_some() {
+        activate_on_main(pid);
+        return;
+    }
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    if app
+        .run_on_main_thread(move || {
+            activate_on_main(pid);
+            let _ = done_tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = done_rx.recv_timeout(Duration::from_secs(1));
+    }
 }
 
 /// Keeps a click on `window` (the warning pill) from making Blink the app in front. The pill
@@ -140,8 +208,14 @@ pub fn never_activate(window: &WebviewWindow) {
 }
 
 /// After a click on the warning pill: if it did make Blink the app in front, the app the user was
-/// in comes back. Not when they were in the settings window, for longer than a moment.
+/// in comes back. Not when they are focused in the settings window.
 pub fn give_back_front(app: &tauri::AppHandle) {
+    if app
+        .get_webview_window(crate::surfaces::SETTINGS)
+        .is_some_and(|w| w.is_focused().unwrap_or(false))
+    {
+        return;
+    }
     let before = *LAST_IN_FRONT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((pid, seen)) = before
         && seen.elapsed() < JUST_IN_FRONT
@@ -212,7 +286,7 @@ fn screen_windows() -> Vec<ScreenWindow> {
 /// counts is decided in `blink_core::layout`, where it is tested against real window lists.
 /// Blink in front is never "a fullscreen app", and nothing is while the display sleeps.
 pub fn fullscreen() -> Fullscreen {
-    if CGDisplay::main().is_asleep() {
+    if screen_asleep() {
         return Fullscreen::default();
     }
     let own_pid = i64::from(std::process::id());
@@ -312,9 +386,12 @@ const DEFAULT_INPUT_DEVICE: u32 = fourcc(b"dIn ");
 const DEVICE_IS_RUNNING_SOMEWHERE: u32 = fourcc(b"gone");
 const DEVICE_STREAMS: u32 = fourcc(b"stm#");
 const DEVICE_TRANSPORT_TYPE: u32 = fourcc(b"tran");
-/// The processes that use audio, and whether one of them records: macOS 14.2 and later.
+/// The processes that use audio, whether one of them records, and which devices it records from:
+/// macOS 14.2 and later.
 const PROCESSES: u32 = fourcc(b"prs#");
 const PROCESS_IS_RUNNING_INPUT: u32 = fourcc(b"piri");
+const PROCESS_DEVICES: u32 = fourcc(b"pdv#");
+const BAD_PROPERTY_SIZE: i32 = fourcc(b"!siz") as i32;
 const SCOPE_GLOBAL: u32 = fourcc(b"glob");
 const SCOPE_INPUT: u32 = fourcc(b"inpt");
 const SCOPE_OUTPUT: u32 = fourcc(b"outp");
@@ -356,67 +433,96 @@ fn audio_size(object: u32, address: &AudioObjectPropertyAddress) -> Option<u32> 
 }
 
 /// A property that is a list of audio objects (devices, processes).
-fn audio_objects(object: u32, selector: u32) -> Option<Vec<u32>> {
-    let address = audio_address(selector, SCOPE_GLOBAL);
-    let mut size = audio_size(object, &address)?;
-    let mut objects = vec![0_u32; size as usize / size_of::<u32>()];
-    size = (objects.len() * size_of::<u32>()) as u32;
-    // SAFETY: `objects` has room for `size` bytes; the call writes at most that many and says in
-    // `size` how many it wrote.
-    let status = unsafe {
-        AudioObjectGetPropertyData(
-            object,
-            &address,
-            0,
-            std::ptr::null(),
-            &mut size,
-            objects.as_mut_ptr().cast(),
-        )
-    };
-    // The list may have got shorter between the two calls.
-    objects.truncate(size as usize / size_of::<u32>());
-    (status == 0).then_some(objects)
+fn audio_objects(object: u32, selector: u32, scope: u32) -> Option<Vec<u32>> {
+    let address = audio_address(selector, scope);
+    for attempt in 0..2 {
+        let mut size = audio_size(object, &address)?;
+        if size == 0 {
+            return Some(Vec::new());
+        }
+        let mut objects = vec![0_u32; size as usize / size_of::<u32>()];
+        size = (objects.len() * size_of::<u32>()) as u32;
+        // SAFETY: `objects` has room for `size` bytes; the call writes at most that many and says
+        // in `size` how many it wrote.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                object,
+                &address,
+                0,
+                std::ptr::null(),
+                &mut size,
+                objects.as_mut_ptr().cast(),
+            )
+        };
+        if status == 0 {
+            // The list may have got shorter between the two calls.
+            objects.truncate(size as usize / size_of::<u32>());
+            return Some(objects);
+        }
+        // A device or process may have been added between the size and data queries.
+        if status != BAD_PROPERTY_SIZE || attempt == 1 {
+            return None;
+        }
+    }
+    None
 }
 
-/// The microphones somebody is using. A device that doesn't run is not looked at any further:
-/// this is asked every two seconds.
-fn running_inputs() -> Vec<InputDevice> {
+/// The microphones somebody is using, paired with their CoreAudio object ids. A device that
+/// doesn't run is not looked at any further: this is asked every two seconds.
+fn running_inputs() -> Vec<(u32, InputDevice)> {
     let default = audio_u32(SYSTEM_OBJECT, DEFAULT_INPUT_DEVICE).filter(|&device| device != 0);
     let has_streams = |device: u32, scope: u32| {
         audio_size(device, &audio_address(DEVICE_STREAMS, scope)).is_some_and(|size| size > 0)
     };
-    audio_objects(SYSTEM_OBJECT, DEVICES)
+    audio_objects(SYSTEM_OBJECT, DEVICES, SCOPE_GLOBAL)
         // Without the list, the default input is still known.
         .unwrap_or_else(|| default.into_iter().collect())
         .into_iter()
         .filter(|&d| audio_u32(d, DEVICE_IS_RUNNING_SOMEWHERE).is_some_and(|running| running != 0))
         .filter(|&d| Some(d) == default || has_streams(d, SCOPE_INPUT))
-        .map(|d| InputDevice {
-            kind: match audio_u32(d, DEVICE_TRANSPORT_TYPE).map(u32::to_be_bytes) {
-                Some([b'b', b'l', b't', b'n']) => DeviceKind::BuiltIn,
-                Some([b'b', b'l', b'u', b'e'] | [b'b', b'l', b'e', b'a']) => DeviceKind::Bluetooth,
-                Some([b'u', b's', b'b', b' ']) => DeviceKind::Usb,
-                // Virtual, aggregate and auto-aggregate.
-                Some(
-                    [b'v', b'i', b'r', b't'] | [b'g', b'r', b'u', b'p'] | [b'f', b'g', b'r', b'p'],
-                ) => DeviceKind::Virtual,
-                _ => DeviceKind::Other,
-            },
-            default: Some(d) == default,
-            plays: has_streams(d, SCOPE_OUTPUT),
-            running: true,
+        .map(|d| {
+            (
+                d,
+                InputDevice {
+                    kind: match audio_u32(d, DEVICE_TRANSPORT_TYPE).map(u32::to_be_bytes) {
+                        Some([b'b', b'l', b't', b'n']) => DeviceKind::BuiltIn,
+                        Some([b'b', b'l', b'u', b'e'] | [b'b', b'l', b'e', b'a']) => {
+                            DeviceKind::Bluetooth
+                        }
+                        Some([b'u', b's', b'b', b' ']) => DeviceKind::Usb,
+                        // Virtual, aggregate and auto-aggregate.
+                        Some(
+                            [b'v', b'i', b'r', b't']
+                            | [b'g', b'r', b'u', b'p']
+                            | [b'f', b'g', b'r', b'p'],
+                        ) => DeviceKind::Virtual,
+                        _ => DeviceKind::Other,
+                    },
+                    default: Some(d) == default,
+                    plays: has_streams(d, SCOPE_OUTPUT),
+                    running: true,
+                },
+            )
         })
         .collect()
 }
 
-/// Whether any process is recording; `None` where macOS can't tell (before 14.2, or when it
-/// answers for none of them).
-fn recording() -> Option<bool> {
-    let answers: Vec<u32> = audio_objects(SYSTEM_OBJECT, PROCESSES)?
-        .into_iter()
-        .filter_map(|process| audio_u32(process, PROCESS_IS_RUNNING_INPUT))
-        .collect();
-    (!answers.is_empty()).then(|| answers.iter().any(|&running| running != 0))
+/// The CoreAudio device ids currently being recorded from by any process (macOS 14.2 and later).
+/// Returns `None` where macOS can't tell (before 14.2, or a CoreAudio error), and `Some(vec![])`
+/// when macOS answered and no process is recording.
+fn recording_devices() -> Option<Vec<u32>> {
+    let processes = audio_objects(SYSTEM_OBJECT, PROCESSES, SCOPE_GLOBAL)?;
+    let mut devices = Vec::new();
+    for process in processes {
+        if audio_u32(process, PROCESS_IS_RUNNING_INPUT).is_some_and(|running| running != 0)
+            && let Some(used) = audio_objects(process, PROCESS_DEVICES, SCOPE_INPUT)
+        {
+            devices.extend(used);
+        }
+    }
+    devices.sort_unstable();
+    devices.dedup();
+    Some(devices)
 }
 
 /// True while somebody is using a microphone, whichever it is (`blink_core::microphone`, with
@@ -425,8 +531,12 @@ fn recording() -> Option<bool> {
 pub fn microphone_in_use() -> bool {
     let devices = running_inputs();
     // Who records matters only for a device that also plays, and there are many to ask.
-    let recording = devices.iter().any(|d| d.plays).then(recording).flatten();
-    let device = microphone::in_use(&devices, recording);
+    let recording = devices
+        .iter()
+        .any(|(_, d)| d.plays)
+        .then(recording_devices)
+        .flatten();
+    let device = microphone::in_use_on(&devices, recording.as_deref()).copied();
     log_microphone(device);
     device.is_some()
 }
@@ -536,6 +646,7 @@ pub fn prepare_overlay(window: &WebviewWindow) {
 /// to an ordinary window. The break screens sit at the screen saver level, far above what
 /// "always on top" (the floating level) reaches.
 pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
+    let focused = !above && window.is_focused().unwrap_or(false);
     with_ns_window(window, move |ns| {
         if above {
             ns.setLevel(NSScreenSaverWindowLevel + 1);
@@ -546,7 +657,11 @@ pub fn set_above_overlays(window: &WebviewWindow, above: bool) {
             ns.orderFrontRegardless();
         } else {
             ns.setLevel(NSNormalWindowLevel);
-            ns.setCollectionBehavior(NSWindowCollectionBehavior::Default);
+            // Keep `FullScreenAuxiliary` while focused (e.g. Settings opened over a break on a
+            // fullscreen Space) so AppKit doesn't immediately evict it back to Desktop 1.
+            if !focused && !ns.isKeyWindow() {
+                ns.setCollectionBehavior(NSWindowCollectionBehavior::Default);
+            }
         }
     });
 }

@@ -553,10 +553,12 @@ pub fn refresh(app: &AppHandle) {
             .update
             .set_text(format!("Restart to update to {version}"));
     }
+    let mut ok = true;
     if before.as_ref().map(Shown::layout) != Some(shown.layout())
         && let Err(err) = tray.arrange(&shown)
     {
         log::warn!("could not arrange the menu: {err}");
+        ok = false;
     }
     if let Some(tray_icon) = app.tray_by_id(TRAY_ID) {
         if changed(|s| s.icon) {
@@ -564,7 +566,10 @@ pub fn refresh(app: &AppHandle) {
                 // In the log, where a tester who can't find the icon will look.
                 Ok(()) if shown.icon => log::info!("tray icon: shown"),
                 Ok(()) => log::info!("tray icon: hidden; opening Blink again shows its settings"),
-                Err(err) => log::warn!("could not show or hide the tray icon: {err}"),
+                Err(err) => {
+                    log::warn!("could not show or hide the tray icon: {err}");
+                    ok = false;
+                }
             }
         }
         let _ = tray_icon.set_tooltip(Some(format!("Blink: {}", shown.text)));
@@ -591,5 +596,9 @@ pub fn refresh(app: &AppHandle) {
             }
         }
     }
-    *last = Some(shown);
+    if ok {
+        *last = Some(shown);
+    } else {
+        *last = before;
+    }
 }

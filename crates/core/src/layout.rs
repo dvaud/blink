@@ -255,6 +255,9 @@ const OPAQUE_ALPHA: f64 = 0.95;
 const NOTCH_STRIP: f64 = 50.0;
 /// Windows smaller than this in either direction are helpers, not something to look at.
 const HELPER_SIZE: f64 = 64.0;
+/// The highest elevated window level that fullscreen apps use on macOS (`kCGScreenSaverWindowLevel`,
+/// used by games; Keynote and PowerPoint use 25, IINA/VLC legacy fullscreen sit in between).
+const ELEVATED_MAX_LAYER: i64 = 1000;
 /// Window and display edges count as the same within this many desktop units.
 const EDGE_SLACK: f64 = 2.0;
 
@@ -289,6 +292,15 @@ fn to_look_at(w: &ScreenWindow) -> bool {
         && w.rect.height >= HELPER_SIZE
 }
 
+/// An opaque elevated-layer window belonging to an app that fills `display` (e.g. Keynote slides,
+/// PowerPoint, IINA/VLC legacy fullscreen, or a game at `kCGScreenSaverWindowLevel`).
+fn elevated_fullscreen(w: &ScreenWindow, display: Rect) -> bool {
+    w.layer > NORMAL_LAYER
+        && w.layer <= ELEVATED_MAX_LAYER
+        && w.alpha >= OPAQUE_ALPHA
+        && fills(w.rect, display, 0.0)
+}
+
 /// A window of the size of `display` on `layer`.
 fn backed_by(layer: i64, display: Rect, windows: &[ScreenWindow]) -> bool {
     windows
@@ -296,27 +308,45 @@ fn backed_by(layer: i64, display: Rect, windows: &[ScreenWindow]) -> bool {
         .any(|w| w.layer == layer && fills(w.rect, display, 0.0))
 }
 
-/// `display` shows a fullscreen Space, by macOS's own word: its backdrop is there and the desktop
-/// is not.
+/// A fullscreen Space's backdrop is sliding horizontally across `display` during a Space
+/// enter/exit/swipe transition (its height and top edge match `display`, and it overlaps
+/// horizontally).
+fn backdrop_sliding(display: Rect, windows: &[ScreenWindow]) -> bool {
+    windows.iter().any(|w| {
+        w.layer == FULLSCREEN_BACKDROP_LAYER
+            && (w.rect.height - display.height).abs() < EDGE_SLACK
+            && (w.rect.y - display.y).abs() < EDGE_SLACK
+            && w.rect.x < display.x + display.width - EDGE_SLACK
+            && w.rect.x + w.rect.width > display.x + EDGE_SLACK
+    })
+}
+
+/// `display` shows a fullscreen Space, by macOS's own word: its backdrop is there (or sliding
+/// across the display during a transition) and the desktop is not.
 fn fullscreen_space(display: Rect, windows: &[ScreenWindow]) -> bool {
-    backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows)
+    (backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows) || backdrop_sliding(display, windows))
         && !backed_by(DESKTOP_ICON_LAYER, display, windows)
 }
 
-/// Two windows share `display` side by side, from its left edge to its right one (Split View),
-/// and none spans it.
+/// Two apps' windows share `display` side by side, from its left edge to its right one (Split
+/// View), and none spans it. Windows of the same app (e.g. side panels) never count as Split View.
 fn split(display: Rect, windows: &[ScreenWindow]) -> bool {
-    let mut tall = windows
-        .iter()
-        .filter(|w| to_look_at(w) && is_on(w.rect, display))
-        .filter(|w| w.alpha >= OPAQUE_ALPHA && w.rect.height > display.height / 2.0)
-        .map(|w| {
-            let left = w.rect.x < display.x + EDGE_SLACK;
-            let right = w.rect.x + w.rect.width > display.x + display.width - EDGE_SLACK;
-            (left, right)
-        });
-    let spanned = tall.clone().any(|edges| edges == (true, true));
-    !spanned && tall.clone().any(|(left, _)| left) && tall.any(|(_, right)| right)
+    let tall = || {
+        windows
+            .iter()
+            .filter(|w| to_look_at(w) && is_on(w.rect, display))
+            .filter(|w| w.alpha >= OPAQUE_ALPHA && w.rect.height > display.height / 2.0)
+            .map(|w| {
+                let left = w.rect.x < display.x + EDGE_SLACK;
+                let right = w.rect.x + w.rect.width > display.x + display.width - EDGE_SLACK;
+                (w.owner, left, right)
+            })
+    };
+    let spanned = tall().any(|(_, left, right)| left && right);
+    !spanned
+        && tall()
+            .filter(|(_, left, _)| *left)
+            .any(|(lo, _, _)| tall().any(|(ro, _, right)| right && ro != lo))
 }
 
 /// What makes a display's app a fullscreen one.
@@ -349,14 +379,22 @@ fn cover_on(display: Rect, windows: &[ScreenWindow], front_app: Option<i64>) -> 
     if fullscreen_space(display, windows) {
         return (!split(display, windows)).then_some(Cover::Space);
     }
-    let mut seen = windows
-        .iter()
-        .filter(|w| to_look_at(w) && is_on(w.rect, display));
+    if let Some(front) = front_app
+        && windows
+            .iter()
+            .any(|w| w.owner == front && elevated_fullscreen(w, display))
+    {
+        return Some(Cover::App(front));
+    }
+    let mut seen = windows.iter().filter(|w| {
+        to_look_at(w)
+            && is_on(w.rect, display)
+            && (Some(w.owner) == front_app || w.alpha >= OPAQUE_ALPHA)
+    });
     let app = seen.clone().next()?.owner;
-    let solid = |w: &ScreenWindow| Some(app) == front_app || w.alpha >= OPAQUE_ALPHA;
     let covers = |strip: f64| {
         seen.clone()
-            .any(|w| w.owner == app && solid(w) && fills(w.rect, display, strip))
+            .any(|w| w.owner == app && fills(w.rect, display, strip))
     };
     if covers(0.0) {
         return Some(Cover::App(app));
@@ -385,8 +423,12 @@ pub fn fullscreen(
         .iter()
         .map(|&d| cover_on(d, windows, front_app))
         .collect();
-    let front_window =
-        front_app.and_then(|front| windows.iter().find(|w| w.owner == front && to_look_at(w)));
+    let front_window = front_app.and_then(|front| {
+        windows
+            .iter()
+            .find(|w| w.owner == front && displays.iter().any(|&d| elevated_fullscreen(w, d)))
+            .or_else(|| windows.iter().find(|w| w.owner == front && to_look_at(w)))
+    });
     let front_at = front_window.and_then(|w| displays.iter().position(|&d| is_on(w.rect, d)));
     let in_front = match (front_app, front_at) {
         (Some(front), Some(at)) => match covers[at] {
@@ -484,7 +526,8 @@ pub fn near_miss(
         of_front_app: Some(owner) == front_app,
         fills: as_large.is_some(),
         desktop_behind,
-        backdrop: backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows),
+        backdrop: backed_by(FULLSCREEN_BACKDROP_LAYER, display, windows)
+            || backdrop_sliding(display, windows),
         others: on(display).filter(|w| w.owner != owner).copied().collect(),
     })
 }
@@ -603,18 +646,24 @@ pub fn fullscreen_on_top(
 pub struct FullscreenApps {
     /// Each window handle Windows vouched for while it spanned its display.
     known: Vec<isize>,
+    /// Whether the previous reading had the user in a fullscreen app.
+    was_in_front: bool,
 }
 
 impl FullscreenApps {
     pub const fn new() -> Self {
-        Self { known: Vec::new() }
+        Self {
+            known: Vec::new(),
+            was_in_front: false,
+        }
     }
 
     /// `seen` is what this reading alone says ([`fullscreen_on_top`]), `windows` the other
     /// programs' windows on view, front to back, `front` the window in front, if it is known.
     ///
     /// With one of Windows' own windows in front, the user is still in the app behind it: when
-    /// that is a fullscreen one, so is what they are in.
+    /// that is a fullscreen one (on the same monitor, or on another monitor when the user was
+    /// just in a fullscreen app), so is what they are in.
     pub fn follow(
         &mut self,
         displays: &[Rect],
@@ -635,21 +684,32 @@ impl FullscreenApps {
             })
         });
         let known = |w: &ViewedWindow| self.known.contains(&w.id);
+        let top_known = |d: Rect| {
+            windows
+                .iter()
+                .find(|w| (w.app || known(w)) && is_on(w.rect, d))
+                .is_some_and(known)
+        };
         let mut now = Fullscreen {
             open: seen.open || !self.known.is_empty(),
             ..seen
         };
-        if let Some(display) = front.filter(|f| f.shell).and_then(|f| display_of(f.rect))
-            && windows
-                .iter()
-                .find(|w| (w.app || known(w)) && is_on(w.rect, display))
-                .is_some_and(known)
-        {
-            now.in_front = true;
-            if !now.displays.contains(&display) {
-                now.displays.push(display);
+        if let Some(f) = front.filter(|f| f.shell) {
+            let behind_shell = display_of(f.rect).is_some_and(top_known);
+            let other_display = self.was_in_front && displays.iter().any(|&d| top_known(d));
+            if behind_shell || other_display {
+                now.in_front = true;
             }
         }
+        for &d in displays {
+            if top_known(d)
+                && (now.in_front || now.front_display.is_none_or(|f| !is_on(f, d)))
+                && !now.displays.contains(&d)
+            {
+                now.displays.push(d);
+            }
+        }
+        self.was_in_front = now.in_front;
         now
     }
 }

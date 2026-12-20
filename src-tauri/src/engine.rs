@@ -9,8 +9,9 @@
 
 use crate::{persist, platform, surfaces, tray};
 use blink_core::{
-    AppError, CommandError, Event, Form, Fullscreen, Hold, Millis, Outcome, PhaseKind, Scheduler,
-    Signals, State, Stats, Status, TickOutput, layout,
+    AppError, BreakKind, CommandError, Event, Form, Fullscreen, Hold, Millis, Outcome, PhaseKind,
+    Rect, RemindPolicy, ReminderStyle, Scheduler, Signals, State, Stats, Status, TickOutput,
+    layout,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
@@ -28,8 +29,14 @@ const STATS_DAYS_KEPT: usize = 400;
 const OVERLAY_ANSWER: Duration = Duration::from_secs(4);
 /// How long freshly created nudge overlays may take to load.
 const OVERLAY_LOAD: Duration = Duration::from_secs(15);
-/// How long the break screens stay after a break, so their fade-out can finish.
-const BREAK_OUTRO: Duration = Duration::from_millis(1500);
+/// Maximum age of a delayed blink nudge before it is dropped instead of replayed late.
+const NUDGE_REPLAY_MAX_AGE: Duration = Duration::from_secs(10);
+/// Window before a warning expires during which fullscreen is re-probed on every tick.
+const WARNING_REFRESH_WINDOW_MS: Millis = 1500;
+/// How long the break screens stay after an eye break, so its fade-out can finish.
+const SHORT_BREAK_OUTRO: Duration = Duration::from_millis(1700);
+/// How long the break screens stay after a long break (`LONG_OUT_MS = 1950 ms` + IPC margin).
+const LONG_BREAK_OUTRO: Duration = Duration::from_millis(2100);
 /// Extra time a hidden break screen stays alive after a completed break so the chime's tail
 /// finishes ringing before the webview is destroyed.
 const BREAK_CHIME_TAIL: Duration = Duration::from_millis(2500);
@@ -50,7 +57,8 @@ pub struct Engine {
     /// (`State::Excluded`); `None` while none is.
     pub excluded_app: Option<String>,
     stats_dirty: bool,
-    outbox: Sender<Event>,
+    stats_revision: u64,
+    outbox: Sender<(Event, Fullscreen)>,
 }
 
 pub struct Shared(Mutex<Engine>);
@@ -79,21 +87,28 @@ impl Engine {
         self.stats.add_active(&day, active_ms);
         self.stats.retract_active(&day, retracted_ms);
         self.stats_dirty = true;
+        self.stats_revision = self.stats_revision.wrapping_add(1);
         for event in events {
             self.stats.record(&day, &event);
             // The receiver lives as long as the app; a send can only fail while it exits.
-            let _ = self.outbox.send(event);
+            let _ = self.outbox.send((event, self.fullscreen.clone()));
         }
     }
 
-    /// Stats to write, if they changed since the last save.
-    fn take_dirty_stats(&mut self) -> Option<Stats> {
+    /// Stats to write, if they changed since the last successful save, alongside their revision.
+    fn dirty_stats(&mut self) -> Option<(Stats, u64)> {
         if !self.stats_dirty {
             return None;
         }
-        self.stats_dirty = false;
         self.stats.prune(STATS_DAYS_KEPT);
-        Some(self.stats.clone())
+        Some((self.stats.clone(), self.stats_revision))
+    }
+
+    /// Marks stats clean after a successful write, unless newer changes arrived in the meantime.
+    fn mark_stats_clean(&mut self, revision: u64) {
+        if self.stats_revision == revision {
+            self.stats_dirty = false;
+        }
     }
 }
 
@@ -132,6 +147,7 @@ pub fn start(app: &AppHandle, scheduler: Scheduler, stats: Stats) {
         fullscreen_elsewhere: false,
         excluded_app: None,
         stats_dirty: false,
+        stats_revision: 0,
         outbox,
     })));
     spawn("blink-dispatch", {
@@ -244,20 +260,30 @@ fn log_snoozed(logged: &mut bool, status: &Status) {
 
 /// Whether a fullscreen app shows on a display the user is not working on, where reminders step
 /// back (`layout::aside`), and a line in the log when that changes: a tester who got a break
-/// screen on one display only finds the reason there. The displays are asked for only when the
-/// reading changed, and only while there is such an app.
-fn elsewhere(app: &AppHandle, seen: &mut Option<(Fullscreen, bool)>, now: &Fullscreen) -> bool {
-    if let Some((before, elsewhere)) = seen
-        && before == now
+/// screen on one display only finds the reason there. The displays are asked for only while there
+/// is such an app, and compared alongside the fullscreen reading so hotplugging updates it.
+fn elsewhere(
+    app: &AppHandle,
+    seen: &mut Option<(Fullscreen, Vec<Rect>, bool)>,
+    now: &Fullscreen,
+) -> bool {
+    let displays = if now.in_front || now.displays.is_empty() {
+        Vec::new()
+    } else {
+        surfaces::displays(app)
+    };
+    let rects: Vec<Rect> = displays.iter().map(|d| d.rect).collect();
+    if let Some((before_fs, before_rects, elsewhere)) = seen
+        && before_fs == now
+        && *before_rects == rects
     {
         return *elsewhere;
     }
-    let elsewhere = !now.in_front
-        && !now.displays.is_empty()
-        && !layout::aside(&surfaces::displays(app), now).is_empty();
+    let elsewhere =
+        !now.in_front && !now.displays.is_empty() && !layout::aside(&displays, now).is_empty();
     if seen
         .as_ref()
-        .is_some_and(|(_, before)| *before != elsewhere)
+        .is_some_and(|(_, _, before)| *before != elsewhere)
         || (seen.is_none() && elsewhere)
     {
         if elsewhere {
@@ -269,15 +295,17 @@ fn elsewhere(app: &AppHandle, seen: &mut Option<(Fullscreen, bool)>, now: &Fulls
             log::info!("fullscreen: no fullscreen app on another display any more");
         }
     }
-    *seen = Some((now.clone(), elsewhere));
+    *seen = Some((now.clone(), rects, elsewhere));
     elsewhere
 }
 
 /// Runs one step of a loop that must outlive anything going wrong in it. A panic (it is logged,
 /// see `lib::log_panics`) ends this step only: without this, one bad tick would end the thread,
 /// and Blink would sit in the tray for good without ever reminding again.
-fn survive(step: impl FnOnce()) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(step));
+fn survive(what: &str, step: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)).is_err() {
+        log::error!("{what} step panicked; continuing");
+    }
 }
 
 fn run_ticker(app: &AppHandle) {
@@ -286,20 +314,66 @@ fn run_ticker(app: &AppHandle) {
     let mut logged: Logged = None;
     let mut logged_excluded: Option<String> = None;
     let mut logged_snoozed = false;
-    let mut seen_fullscreen: Option<(Fullscreen, bool)> = None;
+    let mut seen_fullscreen: Option<(Fullscreen, Vec<Rect>, bool)> = None;
+    let mut was_asleep = false;
     // The last offset the OS gave, kept if it can't give one: a wrong one would shift the hours.
     let mut offset: Option<i64> = None;
     loop {
         std::thread::sleep(TICK);
-        survive(|| {
-            // The apps that pause Blink while open. Which apps are open is asked outside the
-            // engine lock, like the rest of the sample.
-            let excluded = lock(app).scheduler.settings().excluded_apps.clone();
+        survive("ticker", || {
+            if platform::screen_asleep() {
+                if !was_asleep {
+                    was_asleep = true;
+                    log::info!("display is asleep or locked; pausing reminders");
+                }
+                // Withdraw an active warning so the pill doesn't sit on a lock screen.
+                let mut engine = lock(app);
+                if engine
+                    .scheduler
+                    .current()
+                    .is_some_and(|c| c.phase == PhaseKind::Warning)
+                {
+                    let now = now_ms();
+                    if let Some(o) = utc_offset_ms(now) {
+                        offset = Some(o);
+                    }
+                    let withdraw = Signals {
+                        idle_ms: engine.signals.idle_ms,
+                        excluded_app: true,
+                        ..Signals::default()
+                    };
+                    let out = engine
+                        .scheduler
+                        .tick_local(now, offset.unwrap_or(0), withdraw);
+                    engine.absorb(out);
+                }
+                return;
+            }
+            if was_asleep {
+                was_asleep = false;
+                log::info!("display is awake");
+            }
+            // The apps that pause Blink while open, and whether a warning is about to turn into
+            // a break. Probes run outside the engine lock.
+            let (excluded, warning_expiring) = {
+                let engine = lock(app);
+                let now = now_ms();
+                let expiring = engine.scheduler.current().is_some_and(|c| {
+                    c.phase == PhaseKind::Warning
+                        && c.ends_at.saturating_sub(now) <= WARNING_REFRESH_WINDOW_MS
+                });
+                (engine.scheduler.settings().excluded_apps.clone(), expiring)
+            };
             let platform::Sample {
-                signals,
+                mut signals,
                 excluded_app,
-                fullscreen,
+                mut fullscreen,
             } = sampler.sample(&excluded);
+            if warning_expiring {
+                fullscreen = sampler.refresh_fullscreen();
+                signals.fullscreen = fullscreen.in_front;
+                signals.fullscreen_open = fullscreen.open;
+            }
             // Asked outside the engine lock as well: it may ask for the displays.
             let fullscreen_elsewhere = elsewhere(app, &mut seen_fullscreen, &fullscreen);
             let signals = Signals {
@@ -353,13 +427,13 @@ fn run_ticker(app: &AppHandle) {
     }
 }
 
-fn run_dispatcher(app: &AppHandle, inbox: Receiver<Event>) {
-    while let Ok(event) = inbox.recv() {
-        survive(|| dispatch(app, event));
-        while let Ok(event) = inbox.try_recv() {
-            survive(|| dispatch(app, event));
+fn run_dispatcher(app: &AppHandle, inbox: Receiver<(Event, Fullscreen)>) {
+    while let Ok((event, fullscreen)) = inbox.recv() {
+        survive("dispatch", || dispatch(app, event, &fullscreen));
+        while let Ok((event, fullscreen)) = inbox.try_recv() {
+            survive("dispatch", || dispatch(app, event, &fullscreen));
         }
-        survive(|| tray::refresh(app));
+        survive("tray", || tray::refresh(app));
     }
 }
 
@@ -381,13 +455,21 @@ pub fn command(
 /// Opens and closes windows for one event and forwards it to the pages. What starts a reminder
 /// first decides how it is laid out over the displays (`surfaces::plan_reminder`): on a display
 /// with a fullscreen app the user is not in, it is only its line of light, or nothing.
-fn dispatch(app: &AppHandle, event: Event) {
+fn dispatch(app: &AppHandle, event: Event, fullscreen: &Fullscreen) {
     log::info!("event: {event:?}");
     // The overlays count as built from here, so one that loads at once is not missed.
     let asked = Instant::now();
     match &event {
-        Event::BlinkNudge { .. } => {
-            surfaces::plan_reminder(app);
+        Event::BlinkNudge { duration_ms, .. } => {
+            // Don't overwrite the active break's display plan if `test_blink` is triggered during
+            // a warning or break.
+            if lock(app).scheduler.current().is_none() {
+                surfaces::plan_reminder(app, fullscreen);
+            }
+            surfaces::hold_light_for(
+                app,
+                Duration::from_millis(*duration_ms).saturating_add(Duration::from_secs(5)),
+            );
             let loading = surfaces::ensure_nudges(app);
             watch_overlays(app, asked, loading, Some(event.clone()));
             if loading {
@@ -396,7 +478,7 @@ fn dispatch(app: &AppHandle, event: Event) {
             }
         }
         Event::WarningStarted { .. } => {
-            surfaces::plan_reminder(app);
+            surfaces::plan_reminder(app, fullscreen);
             // The nudge overlays draw the warning's light. Ones created here ask for the
             // running warning as soon as they have loaded.
             let loading = surfaces::ensure_nudges(app);
@@ -416,13 +498,13 @@ fn dispatch(app: &AppHandle, event: Event) {
             // A minimal break is drawn by the nudge overlays, which stay click-through: no
             // break screens. Break screens built for a warning that was withdrawn go now.
             // Overlays created here ask for the running break as soon as they have loaded.
-            surfaces::plan_reminder(app);
+            surfaces::plan_reminder(app, fullscreen);
             surfaces::close_breaks(app);
             let loading = surfaces::ensure_nudges(app);
             watch_overlays(app, asked, loading, None);
         }
         Event::BreakStarted { .. } => {
-            let plan = surfaces::plan_reminder(app);
+            let plan = surfaces::plan_reminder(app, fullscreen);
             surfaces::ensure_breaks(app);
             if plan.aside_form() == Some(Form::Minimal) {
                 // On a display with a fullscreen app the break is its line, which the nudge
@@ -432,13 +514,17 @@ fn dispatch(app: &AppHandle, event: Event) {
                 watch_overlays(app, asked, loading, None);
             }
         }
-        Event::BreakEnded { outcome, .. } => {
+        Event::BreakEnded { kind, outcome } => {
+            let outro = match kind {
+                BreakKind::Short => SHORT_BREAK_OUTRO,
+                BreakKind::Long => LONG_BREAK_OUTRO,
+            };
             let chime_tail = if matches!(outcome, Outcome::Completed | Outcome::WorkedThrough) {
                 BREAK_CHIME_TAIL
             } else {
                 Duration::ZERO
             };
-            surfaces::close_breaks_later(app, BREAK_OUTRO, chime_tail);
+            surfaces::close_breaks_later(app, outro, chime_tail);
         }
         // A pause must not be lost to a crash or a forced shutdown.
         Event::Paused { .. } | Event::Resumed => save_state(app),
@@ -456,43 +542,80 @@ fn dispatch(app: &AppHandle, event: Event) {
 fn watch_overlays(app: &AppHandle, asked: Instant, loading: bool, nudge: Option<Event>) {
     let app = app.clone();
     let watch = move || {
-        surfaces::checking(&app, || {
-            let listening = if loading {
-                surfaces::nudges_alive(&app, asked, OVERLAY_LOAD)
-            } else {
-                let pinged = Instant::now();
-                surfaces::ping_nudges(&app);
-                surfaces::nudges_alive(&app, pinged, OVERLAY_ANSWER)
-            };
-            if listening && !loading {
-                return; // they heard the reminder when it was sent
-            }
-            if !listening {
-                log::error!("a light overlay is not responding; building new ones");
-                let rebuilt = Instant::now();
-                surfaces::rebuild_nudges(&app);
-                if !surfaces::nudges_alive(&app, rebuilt, OVERLAY_LOAD) {
-                    log::error!("the new light overlays did not load; this reminder is not shown");
-                    return;
+        survive("overlays", || {
+            surfaces::checking(&app, || {
+                let listening = if loading {
+                    // An overlay that finished loading just before `asked` won't announce itself
+                    // again on its own; ping it so multi-monitor loads don't stall for 15 s.
+                    surfaces::ping_nudges(&app);
+                    surfaces::nudges_alive(&app, asked, OVERLAY_LOAD)
+                } else {
+                    let pinged = Instant::now();
+                    surfaces::ping_nudges(&app);
+                    surfaces::nudges_alive(&app, pinged, OVERLAY_ANSWER)
+                };
+                if listening && !loading {
+                    return; // they heard the reminder when it was sent
                 }
-            }
-            if let Some(Event::BlinkNudge {
-                duration_ms,
-                minimal,
-                ..
-            }) = nudge
-            {
-                emit(
-                    &app,
-                    &Event::BlinkNudge {
-                        started_at: now_ms(),
-                        duration_ms,
-                        minimal,
-                    },
-                );
-            }
-            // What they were sent plays from now: they stay for it.
-            surfaces::light_used(&app);
+                if !listening {
+                    log::error!("a light overlay is not responding; building new ones");
+                    let rebuilt = Instant::now();
+                    surfaces::rebuild_nudges(&app);
+                    if !surfaces::nudges_alive(&app, rebuilt, OVERLAY_LOAD) {
+                        log::error!(
+                            "the new light overlays did not load; this reminder is not shown"
+                        );
+                        return;
+                    }
+                }
+                if let Some(Event::BlinkNudge { duration_ms, .. }) = nudge {
+                    if asked.elapsed() >= NUDGE_REPLAY_MAX_AGE {
+                        log::info!(
+                            "dropping stale blink nudge replay ({} ms old)",
+                            asked.elapsed().as_millis()
+                        );
+                        return;
+                    }
+                    if surfaces::tour_showing(&app) {
+                        log::info!("dropping delayed blink nudge replay: welcome tour is showing");
+                        return;
+                    }
+                    let replay = {
+                        let engine = lock(&app);
+                        let status = engine.scheduler.status();
+                        let settings = engine.scheduler.settings();
+                        let blocked_fullscreen = settings.smart_pause.fullscreen
+                            == RemindPolicy::Never
+                            && (engine.signals.fullscreen || engine.signals.fullscreen_open);
+                        if status.current.is_some()
+                            || status.state != State::Working
+                            || blocked_fullscreen
+                        {
+                            None
+                        } else {
+                            let minimal = settings.style == ReminderStyle::Minimal
+                                || status.outlasted.is_some()
+                                || (settings.smart_pause.fullscreen == RemindPolicy::Minimal
+                                    && engine.signals.fullscreen)
+                                || (settings.smart_pause.calls == RemindPolicy::Minimal
+                                    && engine.signals.in_call);
+                            Some(Event::BlinkNudge {
+                                started_at: now_ms(),
+                                duration_ms,
+                                minimal,
+                            })
+                        }
+                    };
+                    if let Some(event) = replay {
+                        emit(&app, &event);
+                    } else {
+                        log::info!("dropping delayed blink nudge replay: state changed");
+                        return;
+                    }
+                }
+                // What they were sent plays from now: they stay for it.
+                surfaces::light_used(&app);
+            });
         });
     };
     if let Err(err) = std::thread::Builder::new()
@@ -520,11 +643,12 @@ fn emit(app: &AppHandle, event: &Event) {
 
 /// Writes the stats (if they changed) and the timers to disk.
 pub fn save(app: &AppHandle) {
-    let stats = lock(app).take_dirty_stats();
-    if let Some(stats) = stats
-        && let Err(err) = persist::save_stats(app, &stats)
-    {
-        log::error!("could not save stats: {err}");
+    let stats = lock(app).dirty_stats();
+    if let Some((stats, revision)) = stats {
+        match persist::save_stats(app, &stats) {
+            Ok(()) => lock(app).mark_stats_clean(revision),
+            Err(err) => log::error!("could not save stats: {err}"),
+        }
     }
     save_state(app);
 }

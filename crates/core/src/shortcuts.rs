@@ -6,7 +6,7 @@
 //! `Control`, lower case) and [`Accelerator`]'s `Display` writes the canonical form the
 //! settings window produces, so equal shortcuts compare equal.
 
-use crate::scheduler::{BreakKind, CommandError, Event, Millis, Scheduler, State};
+use crate::scheduler::{BreakKind, CommandError, Event, Millis, PhaseKind, Scheduler, State};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -80,8 +80,12 @@ impl ShortcutAction {
     pub fn run(self, scheduler: &mut Scheduler, now: Millis) -> Result<Vec<Event>, CommandError> {
         match self {
             ShortcutAction::TakeBreak => {
-                // During a warning, start the break it announces ("Start now").
-                let kind = scheduler.current().map_or(BreakKind::Short, |c| c.kind);
+                // During a warning, start the break it announces ("Start now"). Otherwise start
+                // an eye break (including when replacing a minimal long break).
+                let kind = scheduler
+                    .current()
+                    .filter(|c| c.phase == PhaseKind::Warning)
+                    .map_or(BreakKind::Short, |c| c.kind);
                 scheduler.take_break(kind, now)
             }
             ShortcutAction::TogglePause => {

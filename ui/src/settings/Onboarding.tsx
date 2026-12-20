@@ -166,7 +166,7 @@ export function Onboarding(props: {
     if (!host) return;
     const canvas = document.createElement("canvas");
     host.append(canvas);
-    const aurora = new OnboardingAurora(canvas);
+    const aurora = new OnboardingAurora(canvas, () => setNoWebgl(true));
     auroraRef.current = aurora;
     setNoWebgl(!aurora.webgl);
     aurora.start();
@@ -226,10 +226,10 @@ export function Onboarding(props: {
       log.info(`welcome tour fades in: ${openingFallbackReason(signals)}`);
       auroraRef.current?.awaken(AWAKENING_TIMING.veilDelayMs);
       setOpening("fading");
+      shownRef.current();
       timer = window.setTimeout(() => {
         if (cancelled) return;
         setOpening(null);
-        shownRef.current();
       }, OPENING.fadeMs);
     };
 
@@ -618,8 +618,20 @@ export function OnboardingCurtain({
     let apexCalled = false;
     let doneCalled = false;
     let raf = 0;
+    let fallbackTimer = 0;
+
+    const schedule = () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(fallbackTimer);
+      raf = window.requestAnimationFrame(step);
+      fallbackTimer = window.setTimeout(() => step(performance.now()), 100);
+    };
 
     const step = (now: number) => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(fallbackTimer);
+      raf = 0;
+      fallbackTimer = 0;
       const elapsed = Math.max(0, now - start);
       const state = curtainFrame(run.mode, elapsed, false);
       const drawn = webgl && layer.render(state.frame, elapsed);
@@ -643,11 +655,14 @@ export function OnboardingCurtain({
         }
         return;
       }
-      raf = window.requestAnimationFrame(step);
+      schedule();
     };
 
     step(start);
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(fallbackTimer);
+    };
   }, [run]);
 
   return (

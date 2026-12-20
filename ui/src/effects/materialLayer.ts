@@ -30,6 +30,9 @@ export class MaterialLayer {
   private canvas: HTMLCanvasElement;
   private material: Material | null = null;
   private failed = false;
+  private sleeping = false;
+  private contextLost = false;
+  private lastRoles: Roles | null = null;
   private readonly resolution: number;
   private readonly maxPixels: number;
   /** The still frame that is on the canvas, if any, and when it was drawn. */
@@ -37,8 +40,29 @@ export class MaterialLayer {
   private drawnAt = 0;
 
   private readonly onResize = () => {
+    if (this.sleeping) return;
     this.material?.resize(); // a new size clears the canvas
     this.drawn = null;
+  };
+
+  private readonly onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.drawn = null;
+    log.warn("material WebGL context lost");
+  };
+
+  private readonly onContextRestored = () => {
+    this.contextLost = false;
+    this.failed = false;
+    this.drawn = null;
+    this.material = null;
+    if (this.lastRoles && !this.sleeping) {
+      const mat = this.initMaterial(this.lastRoles);
+      mat?.resize();
+      mat?.render(OFF, 0);
+    }
+    log.info("material WebGL context restored");
   };
 
   /** `resolution`, `maxPixels`: see `createMaterial`. */
@@ -46,7 +70,28 @@ export class MaterialLayer {
     this.canvas = canvas;
     this.resolution = resolution;
     this.maxPixels = maxPixels;
+    this.attachCanvasListeners(this.canvas);
     window.addEventListener("resize", this.onResize);
+  }
+
+  private attachCanvasListeners(canvas: HTMLCanvasElement): void {
+    canvas.addEventListener("webglcontextlost", this.onContextLost);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+  }
+
+  private detachCanvasListeners(canvas: HTMLCanvasElement): void {
+    canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
+  }
+
+  private initMaterial(roles: Roles): Material | null {
+    try {
+      this.material = createMaterial(this.canvas, roles, this.resolution, this.maxPixels);
+    } catch (err) {
+      if (!this.contextLost) this.failed = true; // don't recompile (and log) on every reminder
+      log.error(`material shader: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return this.material;
   }
 
   /**
@@ -55,6 +100,7 @@ export class MaterialLayer {
    * resizes it back before drawing.
    */
   sleep(): void {
+    this.sleeping = true;
     if (this.canvas.width !== 1 || this.canvas.height !== 1) {
       this.canvas.width = 1;
       this.canvas.height = 1;
@@ -69,6 +115,7 @@ export class MaterialLayer {
    */
   destroy(): void {
     window.removeEventListener("resize", this.onResize);
+    this.detachCanvasListeners(this.canvas);
     this.material?.destroy();
     this.material = null;
     this.canvas.remove();
@@ -79,22 +126,23 @@ export class MaterialLayer {
    * available or the shader failed, so the page can fall back to CSS.
    */
   prepare(roles: Roles): boolean {
-    if (this.material?.isLost()) {
-      this.material.destroy();
+    this.sleeping = false;
+    this.lastRoles = roles;
+    if (this.contextLost || this.material?.isLost()) {
+      this.material?.destroy();
       this.material = null;
+      this.detachCanvasListeners(this.canvas);
       const fresh = this.canvas.cloneNode(false) as HTMLCanvasElement;
       this.canvas.replaceWith(fresh);
       this.canvas = fresh;
+      this.attachCanvasListeners(this.canvas);
+      this.contextLost = false;
+      this.failed = false;
     }
     if (this.material) {
       this.material.setRoles(roles);
     } else if (!this.failed) {
-      try {
-        this.material = createMaterial(this.canvas, roles, this.resolution, this.maxPixels);
-      } catch (err) {
-        this.failed = true; // don't recompile (and log) on every reminder
-        log.error(`material shader: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      this.initMaterial(roles);
     }
     this.material?.resize();
     this.material?.render(OFF, 0);
@@ -109,7 +157,8 @@ export class MaterialLayer {
    * reminder plays), so the page can show its CSS fallback for the rest of it.
    */
   render(frame: Frame, elapsedMs: number): boolean {
-    if (!this.material || this.material.isLost()) return false;
+    this.sleeping = false;
+    if (this.contextLost || !this.material || this.material.isLost()) return false;
     this.canvas.style.opacity = frame.fade >= 1 ? "" : String(frame.fade);
     if (!frame.still) {
       this.drawn = null;

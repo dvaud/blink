@@ -48,9 +48,14 @@ const NUDGE_TOO_LATE_MS = 10_000;
 /** Fewer frames per second than this, and the log says the overlay was probably not on screen. */
 const FEW_FRAMES_PER_SEC = 10;
 /**
- * Once a minimal break has arrived, what moves in it moves slowly: draw it at ~12 fps (still
- * above `FEW_FRAMES_PER_SEC`, and a clean divisor of 60/120 Hz). It may run for minutes over a
- * film or a game, and should cost them next to nothing.
+ * Minimal breaks intentionally sleep `CALM_FRAME_MS - 5` ms between draws (~10 fps with rAF
+ * jitter), so warn only when the rate drops well below that (e.g. an occluded 1-fps overlay).
+ */
+const FEW_MINIMAL_FRAMES_PER_SEC = 5;
+/**
+ * Once a minimal break has arrived, what moves in it moves slowly: draw it at ~12 fps (a clean
+ * divisor of 60/120 Hz). It may run for minutes over a film or a game, and should cost them next
+ * to nothing.
  */
 const CALM_FRAME_MS = 83;
 
@@ -103,6 +108,8 @@ interface TourPlay {
   frames: number;
   /** The `intro`'s last cue to the settings window; `closed` and `skipped` are final. */
   cue: TourCue | null;
+  /** Whether the late closed-lid warning has already been logged for this `intro`. */
+  lateLogged: boolean;
 }
 
 let nudge: Nudge | null = null;
@@ -110,6 +117,7 @@ let warning: Warning | null = null;
 let rest: Rest | null = null;
 let tour: TourPlay | null = null;
 let info: SurfaceInfo | null = null;
+let pendingInfo: Promise<void> | null = null;
 let running = false;
 let drawnAt = 0;
 /** `Settings::powerSaving`, read again whenever something starts playing. */
@@ -148,7 +156,7 @@ function reportRest(played: Rest, now: number) {
   const secs = Math.round((now - played.startedAt) / 1000);
   const line = `minimal ${played.kind === "long" ? "long" : "eye"} break played for ${secs} s: ${played.frames} frames`;
   // A window that gets no animation frames is still drawn about once a second (`animate`).
-  if (played.frames < secs * FEW_FRAMES_PER_SEC) log.warn(`${line}; the overlay was probably not on screen`);
+  if (played.frames < secs * FEW_MINIMAL_FRAMES_PER_SEC) log.warn(`${line}; the overlay was probably not on screen`);
   else log.info(line);
 }
 
@@ -199,8 +207,10 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
       warning.kind,
       reduced,
     );
-    if (frame.done) warning = null;
-    else {
+    if (frame.done) {
+      warning = null;
+      if (nudge) prepare();
+    } else {
       // Only one monitor has the pill.
       if (!info?.lead) frame.u.leak = 0;
       light = { frame, since: warning.startedAt };
@@ -226,6 +236,11 @@ function frameAt(now: number, onScreen: boolean): Shown | null {
       if (light && !reduced) {
         frame.u.edge = Math.max(frame.u.edge, light.frame.u.edge);
         frame.u.leak = light.frame.u.leak;
+        if (light.frame.u.silk > 0) {
+          frame.u.silk = light.frame.u.silk;
+          frame.u.pre = light.frame.u.pre;
+          frame.u.sway = light.frame.u.sway;
+        }
       }
       return { frame, since: light?.since ?? now - ms };
     }
@@ -244,7 +259,7 @@ function draw(now: number, onScreen = true): boolean | number {
     if (wait !== null) return wait;
   }
   if (rest && onScreen) rest.frames += 1;
-  drawnAt = now;
+  if (onScreen) drawnAt = now;
   const state = frameAt(now, onScreen);
   const frame = state?.frame ?? { u: OFF, fade: 1, still: false };
   // A GPU context lost while something plays (it happens over minutes of a minimal break): the
@@ -323,9 +338,12 @@ function drawTour(now: number, onScreen = true): boolean {
   }
   // Drawn closed: the settings window may swap its page now. A frame that came too late to
   // leave it time (no animation frames for a while) says so instead, and the tour fades in.
-  if (onScreen && ms >= TOUR_LID.closedMs) {
+  if (onScreen && tour.effect === "intro" && tour.cue !== "closed" && tour.cue !== "skipped" && ms >= TOUR_LID.closedMs) {
     const inTime = ms <= TOUR_LID.openMs - TOUR_LID.cueMarginMs;
-    if (!inTime && tour.cue !== "closed") log.warn(`tour intro: the lids' closed frame came ${Math.round(ms - TOUR_LID.closedMs)} ms late`);
+    if (!inTime && !tour.lateLogged) {
+      tour.lateLogged = true;
+      log.warn(`tour intro: the lids' closed frame came ${Math.round(ms - TOUR_LID.closedMs)} ms late`);
+    }
     tourCue(tour, inTime ? "closed" : "skipped");
   }
   return true;
@@ -336,7 +354,15 @@ async function play() {
   if (running) return;
   running = true;
   try {
-    info ??= await api.surfaceInfo();
+    if (pendingInfo) {
+      const pending = pendingInfo;
+      pendingInfo = null;
+      await pending;
+    }
+    info ??= await api.surfaceInfo().catch((err) => {
+      log.warn(`surface info for the light: ${errorMessage(err)}`);
+      return null;
+    });
     if (!info) {
       log.warn("no surface info for this window; skipping the reminder light");
       nudge = warning = rest = null;
@@ -354,7 +380,11 @@ async function play() {
         drawnAt = 0;
         document.body.classList.toggle("no-webgl", !prepare());
         draw(Date.now(), false);
-        await api.showSurface(false);
+        try {
+          await api.showSurface(false);
+        } catch (err) {
+          log.warn(`showing the light overlay: ${errorMessage(err)}`);
+        }
         try {
           await animate((now) => draw(now), undefined, waker);
         } catch (err) {
@@ -363,7 +393,11 @@ async function play() {
           nudge = warning = rest = null;
           resetReminderVisuals();
         } finally {
-          await api.hideSurface();
+          try {
+            await api.hideSurface();
+          } catch (err) {
+            log.warn(`hiding the light overlay: ${errorMessage(err)}`);
+          }
           layer.sleep();
         }
       } else if (tour) {
@@ -385,7 +419,11 @@ async function play() {
         }
         resetReminderVisuals();
         drawTour(Date.now(), false);
-        await api.showSurface(false);
+        try {
+          await api.showSurface(false);
+        } catch (err) {
+          log.warn(`showing the tour overlay: ${errorMessage(err)}`);
+        }
         try {
           await animate((now) => drawTour(now));
         } catch (err) {
@@ -394,7 +432,11 @@ async function play() {
           tour = null;
         } finally {
           tourOverlay.destroy();
-          await api.hideSurface();
+          try {
+            await api.hideSurface();
+          } catch (err) {
+            log.warn(`hiding the tour overlay: ${errorMessage(err)}`);
+          }
         }
       }
     }
@@ -409,19 +451,23 @@ function startWarning(next: Omit<Warning, "ended">) {
   warning = { ...next, ended: null };
   // Which monitor has the pill is decided for each warning: the primary one, unless a fullscreen
   // app keeps the warning off it.
-  void api
+  const refresh = api
     .surfaceInfo()
     .then((fresh) => {
-      if (fresh) info = fresh;
+      if (!fresh) return;
+      const changed = info?.lead !== fresh.lead || info?.primary !== fresh.primary;
+      info = fresh;
+      if (changed) waker.wake();
     })
     .catch(() => {});
+  pendingInfo = refresh;
   // A nudge that is playing goes on in the warning's colours.
   if (running) prepare();
   void play();
 }
 
 function startRest(next: Pick<Rest, "kind" | "startedAt" | "endsAt">) {
-  if (rest?.startedAt === next.startedAt) return;
+  if (rest?.startedAt === next.startedAt && rest.leavingAt === null) return;
   cancelTour();
   rest = { kind: next.kind, startedAt: next.startedAt, endsAt: next.endsAt, leavingAt: null, frames: 0 };
   // The break takes the overlay over: a nudge, or the last of a withdrawn warning's light, goes.
@@ -436,6 +482,7 @@ function endRest() {
 }
 
 async function init() {
+  const bootstrap = { sawWarning: false, sawBreak: false };
   // Listen first, then ask: this window may be created when a warning or a minimal break has
   // already started.
   await onBlinkEvent((event) => {
@@ -446,12 +493,24 @@ async function init() {
       nudge = { startedAt, durationMs, minimal, shownAt: null, frames: 0, lastFrameAt: 0, longestGapMs: 0 };
       void play();
     }
-    if (event.type === "warningStarted") startWarning(event);
-    if (event.type === "warningEnded" && warning && !warning.ended) {
-      warning.ended = { at: Date.now(), breakFollows: event.outcome === "started" };
+    if (event.type === "warningStarted") {
+      bootstrap.sawWarning = true;
+      startWarning(event);
     }
-    if (event.type === "breakStarted" && event.minimal) startRest(event);
-    if (event.type === "breakEnded") endRest();
+    if (event.type === "warningEnded") {
+      bootstrap.sawWarning = true;
+      if (warning && !warning.ended) {
+        warning.ended = { at: Date.now(), breakFollows: event.outcome === "started" };
+      }
+    }
+    if (event.type === "breakStarted") {
+      bootstrap.sawBreak = true;
+      if (event.minimal) startRest(event);
+    }
+    if (event.type === "breakEnded") {
+      bootstrap.sawBreak = true;
+      endRest();
+    }
     waker.wake();
   });
   await onTourEffect((payload) => {
@@ -462,6 +521,7 @@ async function init() {
       startedAt: null,
       frames: 0,
       cue: null,
+      lateLogged: false,
     };
     // Real reminders always take precedence over tour effects.
     if (rest || warning || nudge || prefersReducedMotion()) {
@@ -478,8 +538,8 @@ async function init() {
   await onPing(() => void api.surfaceAlive().catch(() => {}));
   try {
     const phase = await api.currentPhase();
-    if (phase?.phase === "warning") startWarning(phase);
-    if (phase?.phase === "break" && phase.minimal) startRest(phase);
+    if (phase?.phase === "warning" && !bootstrap.sawWarning) startWarning(phase);
+    if (phase?.phase === "break" && phase.minimal && !bootstrap.sawBreak) startRest(phase);
   } catch (err) {
     // Still listening for what comes next, so say so below all the same.
     log.error(`could not ask what is running: ${err instanceof Error ? err.message : String(err)}`);
@@ -495,4 +555,4 @@ async function init() {
   }
 }
 
-void init();
+void init().catch((err) => log.error(`nudge page init failed: ${errorMessage(err)}`));

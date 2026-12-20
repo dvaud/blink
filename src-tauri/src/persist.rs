@@ -28,12 +28,25 @@ fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Returns the saved settings and whether this is the first run (no settings file yet).
+/// Non-`NotFound` I/O errors return `first_run = false` so transient read errors never overwrite
+/// an existing `settings.json` with defaults.
 pub fn load_settings(app: &AppHandle) -> (Settings, bool) {
-    let Some(json) = settings_path(app)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-    else {
-        return (Settings::default(), true);
+    let path = match settings_path(app) {
+        Ok(path) => path,
+        Err(err) => {
+            log::error!("could not locate settings file ({err}); using defaults");
+            return (Settings::default(), false);
+        }
+    };
+    let json = match std::fs::read_to_string(&path) {
+        Ok(json) => json,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return (Settings::default(), true);
+        }
+        Err(err) => {
+            log::error!("could not read settings file ({err}); using defaults");
+            return (Settings::default(), false);
+        }
     };
     let settings = Settings::from_json(&json).unwrap_or_else(|err| {
         log::warn!("settings file is not valid JSON ({err}); using defaults");
@@ -47,14 +60,24 @@ pub fn save_settings(app: &AppHandle, settings: &Settings) -> Result<(), String>
 }
 
 pub fn load_stats(app: &AppHandle) -> Stats {
-    let Some(json) = stats_path(app)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-    else {
+    let Ok(path) = stats_path(app) else {
+        return Stats::default();
+    };
+    let Ok(json) = std::fs::read_to_string(&path) else {
         return Stats::default();
     };
     serde_json::from_str(&json).unwrap_or_else(|err| {
-        log::warn!("stats file unreadable ({err}); starting fresh");
+        let backup = path.with_extension("json.bak");
+        if let Err(bak_err) = std::fs::rename(&path, &backup) {
+            log::warn!(
+                "stats file unreadable ({err}); could not back it up ({bak_err}); starting fresh"
+            );
+        } else {
+            log::warn!(
+                "stats file unreadable ({err}); moved corrupt file to {} and starting fresh",
+                backup.display()
+            );
+        }
         Stats::default()
     })
 }
@@ -77,8 +100,10 @@ pub fn save_state(app: &AppHandle, state: &Snapshot) -> Result<(), String> {
     write_atomic(&state_path(app)?, &json)
 }
 
-/// Writes to a temporary file and renames it, so a crash never leaves a half-written file.
+/// Writes to a temporary file, flushes it to disk, and renames it, so a crash never leaves a
+/// half-written file.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    use std::io::Write;
     // One write at a time: the ticker and the dispatcher may save the same file.
     static WRITING: Mutex<()> = Mutex::new(());
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -86,6 +111,11 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, contents).map_err(|e| e.to_string())?;
+    {
+        let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(contents.as_bytes())
+            .map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }

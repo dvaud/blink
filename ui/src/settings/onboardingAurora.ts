@@ -371,6 +371,7 @@ export class OnboardingAurora {
   readonly webgl: boolean;
 
   private readonly canvas: HTMLCanvasElement;
+  private readonly onContextLostCallback?: () => void;
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private vs: WebGLShader | null = null;
@@ -420,6 +421,19 @@ export class OnboardingAurora {
     }
   };
 
+  private readonly onContextLost = (e: Event) => {
+    e.preventDefault();
+    if (this.destroyed) return;
+    if (typeof window !== "undefined") {
+      window.cancelAnimationFrame(this.raf);
+      window.clearInterval(this.stillTimer);
+    }
+    this.raf = 0;
+    this.stillTimer = 0;
+    this.started = false;
+    this.onContextLostCallback?.();
+  };
+
   private readonly tick = (now: number) => {
     this.raf = 0;
     if (this.destroyed || document.hidden) return;
@@ -429,8 +443,10 @@ export class OnboardingAurora {
     }
   };
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, onContextLost?: () => void) {
     this.canvas = canvas;
+    this.onContextLostCallback = onContextLost;
+    this.canvas.addEventListener("webglcontextlost", this.onContextLost);
     this.webgl = this.initWebGL();
   }
 
@@ -554,6 +570,7 @@ export class OnboardingAurora {
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibility);
     }
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
     this.raf = 0;
     this.stillTimer = 0;
 

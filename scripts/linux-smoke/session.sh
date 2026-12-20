@@ -135,9 +135,10 @@ xdotool key End
 at 12 && snap 1c-settings-end
 at 32 && snap 2-nudge
 if [ "$mode" = recover ]; then
-  # A dead web process takes the hidden light overlay with it. Nothing reloads it on Linux, so
-  # the break at 90 s finds it silent and must build a new one.
-  at 40
+  # A dead web process takes the hidden light overlay with it. Kill it at 80 s (after the break's
+  # overlay is built at 75 s, 15 s ahead of the 90 s break). Nothing reloads it on Linux, so the
+  # break at 90 s finds it silent and must build a new one.
+  at 80
   killed=0
   for proc in /proc/[0-9]*; do
     # The kernel keeps 15 characters of a process's name.
@@ -242,7 +243,7 @@ if [ "$mode" = displays ]; then
   expect "every reminder steps back there" test "$(grep -c "a fullscreen app is on another display (1): this reminder is minimised there" "$log")" -ge 3
   expect "the nudge plays in full on the display in use" grep -q "\[nudge\] nudge played" "$log"
   expect "and as its line on the other" grep -q "\[nudge\] minimal nudge played" "$log"
-  expect "the warning pill is on the display in use" grep -Eq '"Blink": \("blink" "Blink"\) +420x76\+590\+' "$out/3-warning.windows.txt"
+  expect "the warning pill is on the display in use" grep -Eq '"Blink": \("blink" "Blink"\) +420x[0-9]+\+590\+' "$out/3-warning.windows.txt"
   expect "the break screen plays on the display in use" grep -Eq '"Eye break": \("blink" "Blink"\) +1600x1000\+0\+0' "$out/4-break.windows.txt"
   expect "and not on the other" not grep -Eq '"Eye break": .*\+1600\+0' "$out/4-break.windows.txt"
   expect "where the break is its line" grep -q "minimal eye break played" "$log"

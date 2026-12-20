@@ -363,11 +363,22 @@ fn a_window_covering_a_whole_display_is_fullscreen_if_its_app_is_in_front() {
     assert!(layout::fullscreen_in_front(&displays, &windows, PLAYER));
     // The user works in another app on the laptop while the film runs: not in front.
     assert!(!layout::fullscreen_in_front(&displays, &windows, EDITOR));
-    // An invisible window of that size is not a film, and the Dock's or a panel's is no app's.
+    // An invisible window of that size is not a film, another app's elevated panel is not,
+    // and layers above kCGScreenSaverWindowLevel (1000) are not.
     let ghost = [window(PLAYER, 0, 0.0, (1512.0, 0.0), (2560.0, 1440.0))];
     assert!(!layout::fullscreen_in_front(&displays, &ghost, PLAYER));
-    let panel = [window(PLAYER, 20, 1.0, (1512.0, 0.0), (2560.0, 1440.0))];
-    assert!(!layout::fullscreen_in_front(&displays, &panel, PLAYER));
+    let other_panel = [window(FINDER, 20, 1.0, (1512.0, 0.0), (2560.0, 1440.0))];
+    assert!(!layout::fullscreen_in_front(
+        &displays,
+        &other_panel,
+        PLAYER
+    ));
+    let above_saver = [window(PLAYER, 1001, 1.0, (1512.0, 0.0), (2560.0, 1440.0))];
+    assert!(!layout::fullscreen_in_front(
+        &displays,
+        &above_saver,
+        PLAYER
+    ));
     // Nothing on screen, no displays: nothing is fullscreen.
     assert!(!layout::fullscreen_in_front(&displays, &[], PLAYER));
     assert!(!layout::fullscreen_in_front(&[], &windows, PLAYER));
@@ -1083,4 +1094,132 @@ fn a_window_is_told_what_its_display_shows() {
             ..running(PhaseKind::Break)
         })
     );
+}
+
+// ── live macOS 27.2.1 transition, elevated-layer, split-view, dimmer & Windows multi-monitor ────
+
+#[test]
+fn macos_sliding_fullscreen_backdrop_mid_transition_is_fullscreen() {
+    // Recorded live on macOS 27.2.1 (notched MacBook 1512x982): while entering/exiting/swiping
+    // a fullscreen Space, Fullscreen Backdrop slides horizontally at x = 750 and Desktop Icon
+    // has already slid off to x = -762.
+    let mut windows = always_there();
+    windows.extend([
+        window(PLAYER, 0, 1.0, (0.0, 0.0), (1512.0, 982.0)),
+        window(
+            1118,
+            FULLSCREEN_BACKDROP_LAYER,
+            1.0,
+            (750.0, 0.0),
+            (1512.0, 982.0),
+        ),
+        window(
+            FINDER,
+            DESKTOP_ICON_LAYER,
+            1.0,
+            (-762.0, 0.0),
+            (1512.0, 982.0),
+        ),
+    ]);
+    let seen = layout::fullscreen(&[NOTCHED], &windows, Some(PLAYER));
+    assert!(seen.in_front);
+    assert!(seen.open);
+    assert_eq!(seen.displays, [NOTCHED]);
+
+    // A stationary backdrop on an adjacent display must NOT bleed into an ordinary desktop.
+    let right = Rect {
+        x: 1512.0,
+        y: 0.0,
+        width: 1512.0,
+        height: 982.0,
+    };
+    let mut two = desktop();
+    two.push(backdrop(right));
+    let seen = layout::fullscreen(&[NOTCHED, right], &two, Some(EDITOR));
+    assert!(!seen.in_front);
+    assert_eq!(seen.displays, [right]);
+}
+
+#[test]
+fn macos_elevated_layer_fullscreen_apps_are_detected() {
+    // Keynote / PowerPoint slides at layer 25 and games at kCGScreenSaverWindowLevel (1000).
+    for layer in [25, 1000] {
+        let mut windows = desktop();
+        windows.insert(0, window(PLAYER, layer, 1.0, (0.0, 0.0), (1512.0, 982.0)));
+        let seen = layout::fullscreen(&[NOTCHED], &windows, Some(PLAYER));
+        assert!(seen.in_front, "layer {layer}");
+        assert!(seen.open, "layer {layer}");
+        assert_eq!(seen.displays, [NOTCHED], "layer {layer}");
+        assert_eq!(seen.front_display, Some(NOTCHED), "layer {layer}");
+    }
+    // Semi-transparent elevated overlay is not fullscreen.
+    let mut windows = desktop();
+    windows.insert(0, window(PLAYER, 25, 0.6, (0.0, 0.0), (1512.0, 982.0)));
+    assert!(!layout::fullscreen_in_front(&[NOTCHED], &windows, PLAYER));
+}
+
+#[test]
+fn macos_same_app_side_panels_in_fullscreen_space_are_not_split_view() {
+    let left_panel = window(PLAYER, 0, 1.0, (0.0, 33.0), (400.0, 949.0));
+    let right_panel = window(PLAYER, 0, 1.0, (400.0, 33.0), (1112.0, 949.0));
+    let windows = fullscreen_space_with(&[left_panel, right_panel]);
+    assert!(layout::fullscreen_in_front(&[NOTCHED], &windows, PLAYER));
+}
+
+#[test]
+fn macos_dimmer_veil_over_non_space_fullscreen_film_still_detects_the_film() {
+    let mut windows = desktop();
+    windows.insert(0, window(PLAYER, 0, 1.0, (0.0, 0.0), (1512.0, 982.0)));
+    // Semi-transparent dimmer veil (alpha 0.6 on layer 0) sitting above the fullscreen film.
+    windows.insert(0, window(DIMMER, 0, 0.6, (0.0, 0.0), (1512.0, 982.0)));
+    let seen = layout::fullscreen(&[NOTCHED], &windows, Some(PLAYER));
+    assert!(seen.in_front);
+    assert!(seen.open);
+    assert_eq!(seen.displays, [NOTCHED]);
+}
+
+#[test]
+fn windows_multimonitor_known_game_stays_in_displays_and_start_on_primary_keeps_in_front() {
+    let displays = [RIGHT, LEFT];
+    let chat = maximised(RIGHT);
+    let mut apps = FullscreenApps::default();
+    // User is in a slightly oversized fullscreen game on LEFT (`spans` is true, `fills` is false);
+    // Windows vouches for it.
+    let nudged = Rect {
+        x: LEFT.x - 2.0,
+        y: LEFT.y - 2.0,
+        width: LEFT.width + 4.0,
+        height: LEFT.height + 4.0,
+    };
+    let seen = reading(&mut apps, &displays, &[(GAME, nudged), (CHAT, chat)], true);
+    assert!(seen.in_front && seen.open);
+
+    // User presses the Windows key: Start menu opens on Primary (RIGHT) while GAME is on LEFT.
+    let seen = reading(
+        &mut apps,
+        &displays,
+        &[(START, start_menu(RIGHT)), (CHAT, chat), (GAME, nudged)],
+        false,
+    );
+    assert!(seen.in_front);
+    assert!(seen.open);
+    assert!(seen.displays.contains(&LEFT));
+
+    // User clicks CHAT on RIGHT: no longer in_front, but LEFT stays in displays so Blink steps
+    // back there and does not cover the game.
+    let seen = reading(&mut apps, &displays, &[(CHAT, chat), (GAME, nudged)], false);
+    assert!(!seen.in_front);
+    assert!(seen.open);
+    assert_eq!(seen.displays, [LEFT]);
+
+    // Pressing Windows key while in CHAT on RIGHT must NOT falsely report in_front.
+    let seen = reading(
+        &mut apps,
+        &displays,
+        &[(START, start_menu(RIGHT)), (CHAT, chat), (GAME, nudged)],
+        false,
+    );
+    assert!(!seen.in_front);
+    assert!(seen.open);
+    assert_eq!(seen.displays, [LEFT]);
 }

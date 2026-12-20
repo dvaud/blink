@@ -1,6 +1,6 @@
 //! Which of a Mac's audio devices tell that the user is in a call.
 
-use blink_core::microphone::{DeviceKind, InputDevice, in_use};
+use blink_core::microphone::{DeviceKind, InputDevice, in_use, in_use_on};
 
 /// The MacBook's own microphone, idle, with a headset as the default input.
 const BUILT_IN: InputDevice = InputDevice {
@@ -80,4 +80,32 @@ fn a_virtual_device_counts_only_as_the_default_input() {
         ..running(CABLE)
     };
     assert_eq!(in_use(&[BUILT_IN, default], Some(true)), Some(default));
+}
+
+#[test]
+fn in_use_on_matches_recording_device_ids_for_duplex_devices() {
+    let usb = running(USB_HEADSET);
+    let cable = running(CABLE);
+    let devices = [(10, usb), (20, cable)];
+
+    // Music on duplex USB headset (10) while OBS records non-default virtual cable (20): no call.
+    assert_eq!(in_use_on(&devices, Some(&[20])), None);
+
+    // Actual call recording on the duplex USB headset (10): counts.
+    assert_eq!(in_use_on(&devices, Some(&[10])), Some(&usb));
+
+    // Empty recording device list with music on default duplex USB headset: no call.
+    let default_usb = InputDevice {
+        default: true,
+        ..usb
+    };
+    assert_eq!(in_use_on(&[(10, default_usb)], Some(&[])), None);
+
+    // Without per-device info (None), falls back to trusting the default input only.
+    assert_eq!(in_use_on(&[(10, default_usb)], None), Some(&default_usb));
+    assert_eq!(in_use_on(&[(10, usb)], None), None);
+
+    // An input-only microphone still counts when running.
+    let built_in = running(BUILT_IN);
+    assert_eq!(in_use_on(&[(30, built_in)], Some(&[])), Some(&built_in));
 }

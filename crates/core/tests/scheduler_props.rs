@@ -399,6 +399,15 @@ fn is_start(event: &Event) -> bool {
     )
 }
 
+fn hold_idx(hold: Hold) -> Option<usize> {
+    match hold {
+        Hold::Tour => Some(0),
+        Hold::Call => Some(1),
+        Hold::Fullscreen => Some(2),
+        Hold::OffHours | Hold::ExcludedApp => None,
+    }
+}
+
 struct Harness {
     s: Scheduler,
     /// The clock the scheduler is given.
@@ -423,10 +432,11 @@ struct Harness {
     last_tick: Option<Millis>,
     /// The last tick on which a call or fullscreen app stood in for the user.
     last_engaged: Option<Millis>,
-    /// What holds the reminders and since when (`MAX_HOLD_MS`).
-    hold: Option<(Hold, Millis)>,
-    /// Whether the previous tick was held (not outlasted) by `Hold::Fullscreen`.
-    was_fullscreen_held: bool,
+    /// Since when each signal-based hold (`[Tour, Call, Fullscreen]`) has been running (`MAX_HOLD_MS`).
+    hold_started: [Option<Millis>; 3],
+    /// Whether reminders were held (not outlasted) by `Hold::Fullscreen`, preserved across a
+    /// transient `< CALL_SETTLES_MS` dictation during `FULLSCREEN_LINGERS_MS`.
+    fullscreen_was_held: bool,
     /// A fullscreen app counted as in front on the last tick (minimal reminders from commands).
     fullscreen_attended: bool,
     /// Since when a fullscreen app has counted (in front, or only open where reminders never play
@@ -485,8 +495,8 @@ impl Harness {
             paused: None,
             last_tick: None,
             last_engaged: None,
-            hold: None,
-            was_fullscreen_held: false,
+            hold_started: [None; 3],
+            fullscreen_was_held: false,
             fullscreen_attended: false,
             fullscreen_since: None,
             fullscreen_at: None,
@@ -615,11 +625,54 @@ impl Harness {
             || (s.smart_pause.calls == RemindPolicy::Minimal && self.on_call)
     }
 
-    /// Whether a break snoozed `snoozes` times in a row comes back in its minimal form: from
-    /// the second snooze on, if the user wants that, and never in strict mode.
-    fn snoozed_twice(&self, snoozes: u32) -> bool {
+    /// Whether a break of `kind` snoozed `snoozes` times in a row comes back in its minimal
+    /// form: from the second snooze on, if the user wants that, and never in strict mode or for
+    /// a different or disabled break kind.
+    fn snoozed_twice_for(&self, snap: Snapshot, kind: BreakKind) -> bool {
         let s = self.s.settings();
-        s.minimise_on_second_snooze && !s.strict_mode && snoozes >= 2
+        let enabled = match kind {
+            BreakKind::Short => s.short_break.enabled,
+            BreakKind::Long => s.long_break.enabled,
+        };
+        s.minimise_on_second_snooze
+            && !s.strict_mode
+            && snap.snoozes >= 2
+            && enabled
+            && match snap.snoozed_kind {
+                None => true,
+                Some(k) if k == kind => true,
+                Some(BreakKind::Short) if kind == BreakKind::Long && s.short_break.enabled => {
+                    let short_rem = secs(s.short_break.interval_secs).saturating_sub(snap.short_ms);
+                    let long_rem = secs(s.long_break.interval_secs).saturating_sub(snap.long_ms);
+                    short_rem <= long_rem
+                }
+                _ => false,
+            }
+    }
+
+    fn next_break_kind(&self, snap: Snapshot) -> Option<BreakKind> {
+        let s = self.s.settings();
+        let long = s
+            .long_break
+            .enabled
+            .then(|| secs(s.long_break.interval_secs).saturating_sub(snap.long_ms));
+        let short = s
+            .short_break
+            .enabled
+            .then(|| secs(s.short_break.interval_secs).saturating_sub(snap.short_ms));
+        match (long, short) {
+            (Some(l), Some(sh)) if sh < l => {
+                let merge = secs(s.short_break.interval_secs) / 2;
+                Some(if l - sh <= merge {
+                    BreakKind::Long
+                } else {
+                    BreakKind::Short
+                })
+            }
+            (Some(_), _) => Some(BreakKind::Long),
+            (None, Some(_)) => Some(BreakKind::Short),
+            (None, None) => None,
+        }
     }
 
     fn tick(&mut self) {
@@ -630,6 +683,7 @@ impl Harness {
         let before = self.s.status();
         let before_snap = self.s.snapshot(now);
         let gap = self.last_tick.map_or(0, |last| now.saturating_sub(last));
+        let clock_back = self.last_tick.is_some_and(|last| now < last);
         let slept = gap > MAX_TICK_GAP_MS;
         let set_back = self
             .last_tick
@@ -706,12 +760,7 @@ impl Harness {
             "{:?}",
             out.events
         );
-        let starts: Vec<Event> = out.events.iter().filter(|e| is_start(e)).cloned().collect();
-        self.apply(&out.events, now, true);
-        let paused = self.paused.is_some();
-        if let Some(Some(until)) = self.paused {
-            assert!(now < until, "a pause past its end is still on");
-        }
+        let paused_after = if expires { false } else { before_snap.paused };
 
         // Where reminders never play over a fullscreen app, one that is open counts, whatever is in
         // front, and so does one that had stayed and was there a moment ago.
@@ -724,11 +773,12 @@ impl Harness {
         let settled = self
             .fullscreen_since
             .is_some_and(|since| now.saturating_sub(since) >= FULLSCREEN_SETTLES_MS);
-        if slept || set_back {
+        if !never || !attended || slept || set_back {
             self.fullscreen_at = None;
-        }
-        if settled {
+        } else if settled {
             self.fullscreen_at = Some(now);
+        } else if clock_back {
+            self.fullscreen_at = self.fullscreen_at.map(|at| at.min(now));
         }
         let lingers = self
             .fullscreen_at
@@ -736,62 +786,99 @@ impl Harness {
 
         // What holds the reminders, by the README: the microphone, or a fullscreen app whose
         // reminders wait. Not for ever: `MAX_HOLD_MS` at a stretch, which time asleep, a clock
-        // set back and a pause break.
-        let reason = if in_call && (smart.calls == RemindPolicy::Never || !self.on_call) {
+        // set back, a pause, off-hours, an excluded app, or being away break.
+        let call_hold_active = in_call && (smart.calls == RemindPolicy::Never || !self.on_call);
+        let fullscreen_hold_active = never && (counts || lingers);
+        let reason = if call_hold_active {
             Some(Hold::Call)
-        } else if never && (counts || lingers) {
+        } else if fullscreen_hold_active {
             Some(Hold::Fullscreen)
         } else {
             None
         };
-        // Nor do the user's own hours or an excluded app: like a pause, they start the count
-        // again.
         let excluded = sig.excluded_app;
-        self.hold = match (reason, self.hold) {
-            (None, _) => None,
-            (Some(r), Some((held, since)))
-                if r == held && !slept && !set_back && !paused && !off && !excluded =>
-            {
-                Some((r, since))
+        let reset_holds = slept || set_back || paused_after || excluded || off || away;
+        for (slot, active) in
+            self.hold_started
+                .iter_mut()
+                .zip([false, call_hold_active, fullscreen_hold_active])
+        {
+            if !active || reset_holds {
+                *slot = None;
             }
-            (Some(r), _) => Some((r, now)),
-        };
-        let outlasted = self
-            .hold
-            .is_some_and(|(_, since)| now.saturating_sub(since) >= MAX_HOLD_MS);
+        }
+        if let Some(i) = reason.and_then(hold_idx) {
+            self.hold_started[i].get_or_insert(now);
+        }
+        let held_since = reason.and_then(hold_idx).and_then(|i| self.hold_started[i]);
+        let outlasted = held_since.is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD_MS);
         let held = reason.is_some() && !outlasted;
         let working = before.current.is_none();
+        let was_fullscreen_held = self.fullscreen_was_held;
+        if !never
+            || outlasted
+            || paused_after
+            || excluded
+            || off
+            || away
+            || slept
+            || set_back
+            || !working
+            || self.on_call
+        {
+            self.fullscreen_was_held = false;
+        } else if held && reason == Some(Hold::Fullscreen) {
+            self.fullscreen_was_held = true;
+        } else if !held {
+            self.fullscreen_was_held = false;
+        }
         // After a fullscreen hold ends (not outlasted), an overdue long break is downgraded to an
         // eye break when eye breaks are enabled, and the long-break cycle starts fresh.
-        if self.was_fullscreen_held
+        let downgraded = was_fullscreen_held
             && !held
             && !outlasted
             && working
+            && never
+            && !paused_after
+            && !excluded
+            && !off
+            && !away
+            && !self.on_call
+            && !slept
+            && !set_back
             && settings.short_break.enabled
             && settings.long_break.enabled
-            && before_snap.long_ms >= secs(settings.long_break.interval_secs)
-        {
+            && before_snap.long_ms >= secs(settings.long_break.interval_secs);
+        if downgraded {
             self.since[2] = out.active_ms;
+            self.since[1] =
+                self.since[1].max(secs(settings.short_break.interval_secs) + out.active_ms);
         }
-        self.was_fullscreen_held = held && reason == Some(Hold::Fullscreen);
+
+        let starts: Vec<Event> = out.events.iter().filter(|e| is_start(e)).cloned().collect();
+        self.apply(&out.events, now, true);
+        let paused = self.paused.is_some();
+        assert_eq!(paused, paused_after);
+        if let Some(Some(until)) = self.paused {
+            assert!(now < until, "a pause past its end is still on");
+        }
+
         assert_eq!(
             after.outlasted,
             reason.filter(|_| outlasted),
-            "the hold since {:?}, at {now}",
-            self.hold
+            "the holds {:?}, at {now}",
+            self.hold_started
         );
         if outlasted {
             self.outlasted_ticks += 1;
         }
         self.fullscreen_attended = fullscreen;
-        // A warning that is showing gives way to a fullscreen app only once the app has stayed:
-        // until then it goes on as if the app weren't there. It runs out into its break, but not
-        // where reminders never play over the app.
+        // A warning that is showing gives way to a fullscreen app once the app has stayed, or
+        // when the warning runs out while the app is still in front (never covering it).
         let warning = before.current.filter(|c| c.phase == PhaseKind::Warning);
-        let fullscreen_counts = warning.is_none() || settled;
         let runs_out = warning.is_some_and(|c| now >= c.ends_at);
-        let held_now =
-            held && (reason != Some(Hold::Fullscreen) || fullscreen_counts || lingers || runs_out);
+        let fullscreen_counts = warning.is_none() || settled || runs_out;
+        let held_now = held && (reason != Some(Hold::Fullscreen) || fullscreen_counts || lingers);
         // While an excluded app is open the status says so; a pause by hand wins.
         if excluded && !paused && working {
             assert_eq!(after.state, State::Excluded);
@@ -838,10 +925,15 @@ impl Harness {
         // A break that comes by itself is also minimal once it was snoozed twice in a row; a
         // nudge never is for that. Nothing snoozes during a tick, so the count after it is the
         // count the break started with.
-        let minimal_break = minimal || self.snoozed_twice(after_snap.snoozes);
         for event in &starts {
-            let nudge = matches!(event, Event::BlinkNudge { .. });
-            self.check_start(event, now, if nudge { minimal } else { minimal_break });
+            let expected_minimal = match *event {
+                Event::BlinkNudge { .. } => minimal,
+                Event::WarningStarted { kind, .. } | Event::BreakStarted { kind, .. } => {
+                    minimal || self.snoozed_twice_for(after_snap, kind)
+                }
+                _ => unreachable!(),
+            };
+            self.check_start(event, now, expected_minimal);
             // A nudge doesn't come just before a break, where the two would collide.
             if let Event::BlinkNudge { .. } = event
                 && let Some(next) = after.next_break
@@ -896,6 +988,7 @@ impl Harness {
             && !slept
             && !set_back
         {
+            let warn_minimal = minimal || self.snoozed_twice_for(after_snap, c.kind);
             if held_now || off || excluded {
                 // A call or fullscreen app that holds reminders withdraws the warning (the app
                 // once it has stayed), and so do the end of the hours and an excluded app being
@@ -907,9 +1000,10 @@ impl Harness {
                         outcome: Outcome::Cancelled
                     }]
                 );
-            } else if minimal_break {
-                // Reminders turned minimal (a fullscreen app came to the front and stayed): the
-                // warning turns into the minimal break.
+            } else if warn_minimal {
+                // Reminders turned minimal (a fullscreen app came to the front and stayed, or
+                // was still in front as the warning ran out): the warning turns into the minimal
+                // break.
                 assert!(
                     matches!(
                         out.events[..],
@@ -1013,10 +1107,18 @@ impl Harness {
         }
         assert!(self.retracted <= self.active, "took back more than counted");
         assert!(self.active <= self.forward, "counted more than passed");
-        // Timers grow by the active time at most.
+        // Timers grow by the active time at most (except when an overdue long break downgrades
+        // to an eye break after a fullscreen hold, making the eye break immediately due).
+        let short_base = if downgraded {
+            before_snap
+                .short_ms
+                .max(secs(settings.short_break.interval_secs))
+        } else {
+            before_snap.short_ms
+        };
         for (b, a) in [
             (before_snap.blink_ms, after_snap.blink_ms),
-            (before_snap.short_ms, after_snap.short_ms),
+            (short_base, after_snap.short_ms),
             (before_snap.long_ms, after_snap.long_ms),
         ] {
             assert!(a <= b + out.active_ms, "a timer grew by {} ms", a - b);
@@ -1034,12 +1136,19 @@ impl Harness {
             self.since[0] = 0;
             if rested >= secs(settings.short_break.duration_secs) {
                 assert_eq!(after_snap.short_ms, 0, "away for {rested} ms");
-                // A break timer that starts over was not snoozed.
-                assert_eq!(after_snap.snoozes, 0, "away for {rested} ms");
+                if settings.short_break.enabled && before_snap.snoozed_kind != Some(BreakKind::Long)
+                {
+                    // A break timer that starts over was not snoozed.
+                    assert_eq!(after_snap.snoozes, 0, "away for {rested} ms");
+                }
                 self.since[1] = 0;
             }
             if rested >= secs(settings.long_break.duration_secs) {
                 assert_eq!(after_snap.long_ms, 0, "away for {rested} ms");
+                if settings.long_break.enabled && before_snap.snoozed_kind != Some(BreakKind::Short)
+                {
+                    assert_eq!(after_snap.snoozes, 0, "away for {rested} ms");
+                }
                 self.since[2] = 0;
             }
         }
@@ -1330,14 +1439,15 @@ impl Harness {
         let snap = self.s.snapshot(self.wall);
         assert_eq!(snap.paused, self.paused.is_some());
         // Said while the break is to come or playing minimised, not during one asked for by
-        // hand meanwhile.
-        assert_eq!(
-            status.minimised_by_snooze,
-            self.snoozed_twice(snap.snoozes)
-                && !status
-                    .current
-                    .is_some_and(|c| c.phase == PhaseKind::Break && !c.minimal)
-        );
+        // hand meanwhile, and never for a different or disabled break kind.
+        let expected_min_by_snooze = match status.current {
+            Some(c) if c.phase == PhaseKind::Break && !c.minimal => false,
+            Some(c) => self.snoozed_twice_for(snap, c.kind),
+            None => self
+                .next_break_kind(snap)
+                .is_some_and(|k| self.snoozed_twice_for(snap, k)),
+        };
+        assert_eq!(status.minimised_by_snooze, expected_min_by_snooze);
         match (status.current, self.paused) {
             (Some(c), _) => assert_eq!(
                 status.state,
@@ -1359,7 +1469,10 @@ impl Harness {
                 assert_eq!(status.state, State::Busy);
                 assert_eq!(status.outlasted, None);
             }
-            None => assert!(!matches!(status.state, State::OffHours | State::Excluded)),
+            None => assert!(!matches!(
+                status.state,
+                State::Busy | State::OffHours | State::Excluded
+            )),
         }
         assert!(
             !matches!(status.outlasted, Some(Hold::OffHours | Hold::ExcludedApp)),
@@ -1448,14 +1561,15 @@ impl Harness {
         self.check_start(last, now, minimal);
         self.apply(&events, now, false);
         // A minimal break it replaces is over, like a skipped one; otherwise the count stays.
-        let replaced = before
-            .0
-            .current
-            .is_some_and(|c| c.phase == PhaseKind::Break);
+        let replaced = before.0.current.filter(|c| c.phase == PhaseKind::Break);
+        let clears = replaced.is_some_and(|c| {
+            c.kind == BreakKind::Long || before.1.snoozed_kind != Some(BreakKind::Long)
+        });
         assert_eq!(
             self.s.snapshot(now).snoozes,
-            if replaced { 0 } else { before.1.snoozes }
+            if clears { 0 } else { before.1.snoozes }
         );
+        self.fullscreen_was_held = false;
         assert!(self.paused.is_none(), "a break by hand ends the pause");
         self.due = [Due::Off; 2];
     }
@@ -1499,33 +1613,56 @@ impl Harness {
         self.apply(&events, now, false);
         let s = self.settings();
         let snap = self.s.snapshot(now);
-        assert_eq!(snap.snoozes, if snooze { before.1.snoozes + 1 } else { 0 });
         if snooze {
-            // Due again in the snooze time; a long break takes the eye break with it.
-            let due_in = secs(s.snooze_secs);
-            self.since[1 + idx(c.kind)] = match c.kind {
-                BreakKind::Short => secs(s.short_break.interval_secs),
-                BreakKind::Long => secs(s.long_break.interval_secs),
-            }
-            .saturating_sub(due_in);
-            match c.kind {
-                BreakKind::Short => {
-                    assert_eq!(
-                        snap.short_ms,
-                        secs(s.short_break.interval_secs).saturating_sub(due_in)
-                    );
+            self.since[0] = 0;
+            assert_eq!(snap.blink_ms, 0);
+            let enabled = match c.kind {
+                BreakKind::Short => s.short_break.enabled,
+                BreakKind::Long => s.long_break.enabled,
+            };
+            if enabled {
+                let expected_snoozes = if before.1.snoozed_kind == Some(c.kind)
+                    || (before.1.snoozed_kind.is_none() && before.1.snoozes > 0)
+                {
+                    before.1.snoozes + 1
+                } else {
+                    1
+                };
+                assert_eq!(snap.snoozes, expected_snoozes);
+                assert_eq!(snap.snoozed_kind, Some(c.kind));
+                // Due again in the snooze time; a long break takes the eye break with it.
+                let due_in = secs(s.snooze_secs);
+                self.since[1 + idx(c.kind)] = match c.kind {
+                    BreakKind::Short => secs(s.short_break.interval_secs),
+                    BreakKind::Long => secs(s.long_break.interval_secs),
                 }
-                BreakKind::Long => {
-                    assert_eq!(
-                        snap.long_ms,
-                        secs(s.long_break.interval_secs).saturating_sub(due_in)
-                    );
-                    assert!(
-                        snap.short_ms <= secs(s.short_break.interval_secs).saturating_sub(due_in)
-                    );
+                .saturating_sub(due_in);
+                match c.kind {
+                    BreakKind::Short => {
+                        assert_eq!(
+                            snap.short_ms,
+                            secs(s.short_break.interval_secs).saturating_sub(due_in)
+                        );
+                    }
+                    BreakKind::Long => {
+                        assert_eq!(
+                            snap.long_ms,
+                            secs(s.long_break.interval_secs).saturating_sub(due_in)
+                        );
+                        assert!(
+                            snap.short_ms
+                                <= secs(s.short_break.interval_secs).saturating_sub(due_in)
+                        );
+                    }
                 }
+            } else {
+                assert_eq!(snap.snoozes, before.1.snoozes);
+                assert_eq!(snap.snoozed_kind, before.1.snoozed_kind);
             }
         } else {
+            let clears =
+                c.kind == BreakKind::Long || before.1.snoozed_kind != Some(BreakKind::Long);
+            assert_eq!(snap.snoozes, if clears { 0 } else { before.1.snoozes });
             // The next one comes a full interval later; a long break covers the others.
             match c.kind {
                 BreakKind::Short => assert_eq!((snap.blink_ms, snap.short_ms), (0, 0)),
@@ -1549,7 +1686,7 @@ impl Harness {
         let Some(events) = self.rejected(result, expected, before.clone()) else {
             return;
         };
-        let until = duration.map(|d| now + d);
+        let until = duration.map(|d| now.saturating_add(d));
         assert_eq!(events.last(), Some(&Event::Paused { until }));
         assert_eq!(events.len(), 1 + usize::from(before.0.current.is_some()));
         if let Some(c) = before.0.current {
@@ -1578,14 +1715,14 @@ impl Harness {
             }
         }
         // What a pause cancels is dealt with; a snoozed break that is still to come stays so.
+        let clears = before.0.current.is_some_and(|c| {
+            c.kind == BreakKind::Long || before.1.snoozed_kind != Some(BreakKind::Long)
+        });
         assert_eq!(
             self.s.snapshot(now).snoozes,
-            if before.0.current.is_some() {
-                0
-            } else {
-                before.1.snoozes
-            }
+            if clears { 0 } else { before.1.snoozes }
         );
+        self.fullscreen_was_held = false;
         assert_eq!(self.s.status().paused_until, until);
         self.due = [Due::Off; 2];
     }
@@ -1624,13 +1761,40 @@ impl Harness {
         }
         if new.short_break.enabled && !old.short_break.enabled {
             expected.short_ms = 0;
-            expected.snoozes = 0;
+            if expected.snoozed_kind != Some(BreakKind::Long) {
+                expected.snoozes = 0;
+                expected.snoozed_kind = None;
+            }
             self.since[1] = 0;
         }
         if new.long_break.enabled && !old.long_break.enabled {
             expected.long_ms = 0;
-            expected.snoozes = 0;
+            if expected.snoozed_kind != Some(BreakKind::Short) {
+                expected.snoozes = 0;
+                expected.snoozed_kind = None;
+            }
             self.since[2] = 0;
+        }
+        let snooze_invalid = match expected.snoozed_kind {
+            Some(BreakKind::Short) => !new.short_break.enabled,
+            Some(BreakKind::Long) => !new.long_break.enabled,
+            None => !new.short_break.enabled && !new.long_break.enabled,
+        };
+        if snooze_invalid {
+            expected.snoozes = 0;
+            expected.snoozed_kind = None;
+        }
+        if new.smart_pause.calls == RemindPolicy::Always {
+            self.call_since = None;
+            self.on_call = false;
+            self.hold_started[1] = None;
+        } else if new.smart_pause.calls == RemindPolicy::Minimal && self.on_call {
+            self.hold_started[1] = None;
+        }
+        if new.smart_pause.fullscreen != RemindPolicy::Never {
+            self.fullscreen_at = None;
+            self.fullscreen_was_held = false;
+            self.hold_started[2] = None;
         }
         assert_eq!(after.1, expected);
         let phase = |s: &Status| {
@@ -1673,11 +1837,17 @@ impl Harness {
             expected.blink_ms = 0;
             if closed >= secs(settings.short_break.duration_secs) {
                 expected.short_ms = 0;
-                expected.snoozes = 0;
+                if settings.short_break.enabled && expected.snoozed_kind != Some(BreakKind::Long) {
+                    expected.snoozes = 0;
+                    expected.snoozed_kind = None;
+                }
             }
             if closed >= secs(settings.long_break.duration_secs) {
                 expected.long_ms = 0;
-                expected.snoozes = 0;
+                if settings.long_break.enabled && expected.snoozed_kind != Some(BreakKind::Short) {
+                    expected.snoozes = 0;
+                    expected.snoozed_kind = None;
+                }
             }
         }
         assert_eq!(restored, expected, "restored after {closed} ms closed");
@@ -1686,8 +1856,8 @@ impl Harness {
         self.open = None;
         self.last_tick = None;
         self.last_engaged = None;
-        self.hold = None;
-        self.was_fullscreen_held = false;
+        self.hold_started = [None; 3];
+        self.fullscreen_was_held = false;
         self.fullscreen_attended = false;
         self.fullscreen_since = None;
         self.fullscreen_at = None;

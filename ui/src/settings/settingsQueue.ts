@@ -65,12 +65,17 @@ export class SettingsQueue<T> {
       const next = patch(structuredClone(this.saved));
       if (same(next, this.saved)) {
         this.patches.shift();
+        if (this.error !== null) {
+          this.error = null;
+          this.onState(this.state);
+        }
         done(true);
         continue;
       }
       let saved = true;
       try {
         this.saved = await this.save(next);
+        this.error = null;
       } catch (err) {
         this.error = err;
         saved = false;

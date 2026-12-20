@@ -24,6 +24,10 @@ pub fn get_settings(app: AppHandle) -> Settings {
 pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Settings> {
     settings.validate().map_err(AppError::invalid_settings)?;
     let settings = settings.sanitized();
+    // Serialize concurrent saves so OS-level changes, disk writes and scheduler updates stay in
+    // lockstep. (There are no `.await` points while `_guard` is held.)
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let previous = engine::lock(&app).scheduler.settings().clone();
 
     let shortcuts_changed = settings.shortcuts != previous.shortcuts;
@@ -45,6 +49,7 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Sett
             shortcuts::apply(&app, &previous.shortcuts);
         }
     };
+    let launch_changed = settings.launch_at_login != previous.launch_at_login;
     if let Err(err) = apply_launch_at_login(&app, settings.launch_at_login) {
         log::error!("launch at login: {err}");
         undo_shortcuts();
@@ -55,6 +60,11 @@ pub async fn save_settings(app: AppHandle, settings: Settings) -> CmdResult<Sett
     if let Err(err) = persist::save_settings(&app, &settings) {
         log::error!("could not save settings: {err}");
         undo_shortcuts();
+        if launch_changed
+            && let Err(rollback_err) = apply_launch_at_login(&app, previous.launch_at_login)
+        {
+            log::warn!("could not roll back launch at login: {rollback_err}");
+        }
         return Err(AppError::storage(format!(
             "Settings could not be saved: {err}"
         )));
@@ -148,8 +158,7 @@ pub fn current_phase(app: AppHandle, window: WebviewWindow) -> Option<CurrentPha
 }
 
 #[tauri::command]
-pub async fn take_break(app: AppHandle, window: WebviewWindow, kind: BreakKind) -> CmdResult {
-    surfaces::clicked(&window);
+pub async fn take_break(app: AppHandle, kind: BreakKind) -> CmdResult {
     engine::command(&app, |s, now| s.take_break(kind, now))
 }
 

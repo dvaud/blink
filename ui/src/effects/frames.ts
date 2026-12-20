@@ -282,6 +282,7 @@ export function breakFrameIntervalMs(kind: BreakKind, ms: number, { leaving, red
  * draw now.
  */
 export function restForCadence(intervalMs: number, sinceDrawMs: number): number | null {
+  if (sinceDrawMs < 0) return null;
   if (sinceDrawMs < intervalMs - 5) {
     return Math.max(1, intervalMs - sinceDrawMs - 4);
   }

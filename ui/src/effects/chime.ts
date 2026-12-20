@@ -43,8 +43,11 @@ let stopCurrent: (() => void) | null = null;
 
 function audioContext(): AudioContext {
   context ??= new AudioContext();
-  // Webviews may start the context suspended; never await resume (it can stall without an audio device).
-  if (context.state === "suspended") void context.resume().catch(() => {});
+  // Webviews may start the context suspended, and macOS WKWebView moves it to "interrupted" across
+  // sleep or audio-route changes; never await resume (it can stall without an audio device).
+  if (context.state === "suspended" || (context.state as string) === "interrupted") {
+    void context.resume().catch(() => {});
+  }
   return context;
 }
 
@@ -93,7 +96,19 @@ function playModern(audio: AudioContext): void {
     oscillators.push(oscillator);
   }
 
-  stopCurrent = () => {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const release = () => {
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (stopCurrent === cleanup) stopCurrent = null;
+  };
+  const cleanup = () => {
+    if (stopped) return;
+    release();
     const now = audio.currentTime;
     master.gain.cancelScheduledValues(now);
     master.gain.setValueAtTime(master.gain.value, now);
@@ -106,6 +121,13 @@ function playModern(audio: AudioContext): void {
       }
     }
   };
+  const lastOsc = oscillators[oscillators.length - 1];
+  if (lastOsc) {
+    lastOsc.onended = release;
+  }
+  const lastNoteAt = MODERN_NOTES[MODERN_NOTES.length - 1]?.[1] ?? 0;
+  timer = setTimeout(release, Math.ceil((0.03 + lastNoteAt + 1.25) * 1000) + 100);
+  stopCurrent = cleanup;
 }
 
 function playSample(audio: AudioContext, buffer: AudioBuffer): void {

@@ -25,10 +25,10 @@
 //! (`surface_alive`), and overlays that stay silent are built again.
 
 use crate::{engine, platform, shortcuts};
-use blink_core::layout::{self, Display, Form, Plan, Rect, SurfaceInfo};
-use blink_core::{PhaseKind, TourCue, TourEffect, TourEffectPayload};
+use blink_core::layout::{self, Display, Form, Fullscreen, Plan, Rect, SurfaceInfo};
+use blink_core::{PhaseKind, RemindPolicy, TourCue, TourEffect, TourEffectPayload};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::webview::PageLoadEvent;
@@ -43,7 +43,15 @@ pub struct Surfaces {
     plan: Mutex<Plan>,
     /// The displays the nudge overlays were built for.
     nudge_layout: Mutex<Vec<Display>>,
+    /// The display rectangles the current break screens were built for.
+    break_layout: Mutex<Vec<Rect>>,
     generation: AtomicU32,
+    /// Incremented whenever break screens are prepared or explicitly closed, so a delayed
+    /// teardown from an earlier break never kills a newer one.
+    break_gen: AtomicU64,
+    /// Incremented whenever the warning toast is opened/repositioned, so a delayed teardown from
+    /// an earlier warning never kills a newer toast.
+    toast_gen: AtomicU64,
     /// When each nudge overlay's page last said it is loaded and listening.
     alive: Mutex<HashMap<String, Instant>>,
     /// Held while the overlays are being checked, so two checks don't both rebuild them.
@@ -51,6 +59,9 @@ pub struct Surfaces {
     /// When the nudge overlays were last wanted (`ensure_nudges`, `keep_light`). Held while they
     /// are built or let go, so a reminder that wants them never finds them going.
     light: Mutex<Option<Instant>>,
+    /// Minimum time until which nudge overlays are kept alive (e.g. for a custom-length blink
+    /// nudge or a tour outro), even if a full break starts meanwhile.
+    light_hold_until: Mutex<Option<Instant>>,
 }
 
 impl Surfaces {
@@ -88,13 +99,18 @@ impl Welcome {
 /// The settings window said it shows the welcome tour (`set_tour_open`). Reminders wait while it
 /// does (`Hold::Tour`): the ticker passes [`tour_showing`] to the scheduler as a signal.
 #[derive(Default)]
-pub struct Tour(AtomicBool);
+pub struct Tour {
+    open: AtomicBool,
+    /// Monotonic counter incremented on each `TourEffect::Intro` so a timed-out wait thread from
+    /// an earlier tour click cannot send a stale `TourCue::Skipped` to a newer tour.
+    run: AtomicU64,
+}
 
 /// The settings page shows the welcome tour (`true`) or no longer does (`false`). Cleared by the
 /// shell too when the window is destroyed or its page loads again, so a page that died with the
 /// tour open can't leave the reminders held.
 pub fn set_tour_open(app: &AppHandle, open: bool) {
-    if app.state::<Tour>().0.swap(open, Ordering::Relaxed) != open {
+    if app.state::<Tour>().open.swap(open, Ordering::Relaxed) != open {
         log::info!("welcome tour {}", if open { "opened" } else { "closed" });
     }
 }
@@ -102,7 +118,7 @@ pub fn set_tour_open(app: &AppHandle, open: bool) {
 /// The welcome tour is open in a settings window that can be seen: one that is hidden or
 /// minimised holds nothing (it shows nothing to explain a reminder away).
 pub fn tour_showing(app: &AppHandle) -> bool {
-    app.state::<Tour>().0.load(Ordering::Relaxed)
+    app.state::<Tour>().open.load(Ordering::Relaxed)
         && app
             .get_webview_window(SETTINGS)
             .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
@@ -172,24 +188,22 @@ pub fn displays(app: &AppHandle) -> Vec<Display> {
     displays
 }
 
-/// Decides how the reminder that starts now is laid out over the displays, from where the
-/// fullscreen apps were at the last sample: on a display with one, while the user works on
-/// another, the reminder is only its line, or nothing ("Remind on fullscreen"). The plan holds
+/// Decides how the reminder that starts now is laid out over the displays, from the `fullscreen`
+/// snapshot captured for that reminder: on a display with a fullscreen app, while the user works
+/// on another, the reminder is only its line, or nothing ("Remind on fullscreen"). The plan holds
 /// until the next reminder starts: the windows are told accordingly (`form`, `info`), and the
 /// warning pill opens on the display that leads.
-pub fn plan_reminder(app: &AppHandle) -> Plan {
-    let (fullscreen, policy) = {
-        let engine = engine::lock(app);
-        (
-            engine.fullscreen.clone(),
-            engine.scheduler.settings().smart_pause.fullscreen,
-        )
-    };
+pub fn plan_reminder(app: &AppHandle, fullscreen: &Fullscreen) -> Plan {
+    let policy = engine::lock(app)
+        .scheduler
+        .settings()
+        .smart_pause
+        .fullscreen;
     // The displays are asked for only when there is something to decide.
     let plan = if fullscreen.in_front || fullscreen.displays.is_empty() {
         Plan::default()
     } else {
-        Plan::new(&displays(app), &fullscreen, policy)
+        Plan::new(&displays(app), fullscreen, policy)
     };
     if let Some(form) = plan.aside_form() {
         log::info!(
@@ -217,8 +231,10 @@ pub fn form(app: &AppHandle, label: &str) -> Form {
 /// Moves a window onto its rectangle, in desktop units.
 fn place(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
     if cfg!(target_os = "macos") {
-        window.set_position(tauri::LogicalPosition::new(rect.x, rect.y))?;
+        // Size first on macOS: AppKit's bottom-left `setContentSize:` anchor otherwise grows the
+        // window upward off the top of the screen when resizing after positioning.
         window.set_size(tauri::LogicalSize::new(rect.width, rect.height))?;
+        window.set_position(tauri::LogicalPosition::new(rect.x, rect.y))?;
     } else {
         // Position first: moving onto a monitor with another scale may resize the window.
         window.set_position(tauri::PhysicalPosition::new(rect.x as i32, rect.y as i32))?;
@@ -298,6 +314,8 @@ fn create_overlays(
             .focusable(!click_through)
             .build()
             .and_then(|window| {
+                // Prepare window level and collection behaviour before sizing/positioning.
+                platform::prepare_overlay(&window);
                 place(&window, info.rect)?;
                 if click_through && !CLICK_THROUGH_ON_SHOW {
                     window.set_ignore_cursor_events(true)?;
@@ -307,7 +325,6 @@ fn create_overlays(
                 if click_through {
                     platform::mark_not_fullscreen(&window);
                 }
-                platform::prepare_overlay(&window);
                 Ok(window)
             });
         if let Err(err) = built {
@@ -324,6 +341,11 @@ const CLICK_THROUGH_ON_SHOW: bool = cfg!(target_os = "linux");
 /// Shows an overlay once its page has drawn its first frame. Breaks take the keyboard focus;
 /// nudges and the toast appear without stealing it from the app in front.
 pub fn show(window: &WebviewWindow, focus: bool) {
+    let app = window.app_handle();
+    if window.label().starts_with(BREAK) && !break_is_active(app) {
+        log::debug!("ignoring late show for {}", window.label());
+        return;
+    }
     #[cfg(target_os = "macos")]
     if focus && window.label().starts_with(BREAK) {
         platform::remember_front_app();
@@ -347,12 +369,23 @@ pub fn show(window: &WebviewWindow, focus: bool) {
     if CLICK_THROUGH_ON_SHOW && let Err(err) = window.set_ignore_cursor_events(true) {
         log::warn!("could not make {} click-through: {err}", window.label());
     }
+    let phase = engine::lock(app).scheduler.current();
     // The nudge overlays draw the light behind the warning pill. Whichever of the two shows
-    // last would be in front, so put the pill back on top.
-    if let Some(toast) = window.app_handle().get_webview_window(TOAST)
-        && toast.is_visible().unwrap_or(false)
+    // last would be in front, so put the pill back on top whenever a warning is active (do not
+    // rely solely on `is_visible()`, which can race with async `orderFrontRegardless` on macOS).
+    if let Some(toast) = app.get_webview_window(TOAST)
+        && (phase.is_some_and(|c| c.phase == PhaseKind::Warning)
+            || toast.is_visible().unwrap_or(false))
     {
         platform::show_without_focus(&toast);
+    }
+    // Keep visible full-screen break windows above the light overlays.
+    if phase.is_some_and(|c| c.phase == PhaseKind::Break && !c.minimal) {
+        for brk in windows_with(app, BREAK) {
+            if brk.is_visible().unwrap_or(false) {
+                platform::show_without_focus(&brk);
+            }
+        }
     }
 }
 
@@ -360,6 +393,10 @@ pub fn show(window: &WebviewWindow, focus: bool) {
 /// keyboard from the app in front nor the clicks, which pass through it. A long break starts so,
 /// with its light over the user's work, so they can finish a thought; `take` ends it.
 pub fn show_open(window: &WebviewWindow) {
+    if window.label().starts_with(BREAK) && !break_is_active(window.app_handle()) {
+        log::debug!("ignoring late show_open for {}", window.label());
+        return;
+    }
     let pass_through = |window: &WebviewWindow| {
         if let Err(err) = platform::set_click_through(window, true) {
             log::warn!("could not make {} click-through: {err}", window.label());
@@ -381,7 +418,22 @@ pub fn show_open(window: &WebviewWindow) {
 /// A break screen shown with `show_open` takes the screen: clicks reach it again, and with
 /// `focus` (the display that leads) it takes the keyboard as any break screen does.
 pub fn take(window: &WebviewWindow, focus: bool) {
-    if focus {
+    let app = window.app_handle();
+    if window.label().starts_with(BREAK) && !break_is_active(app) {
+        log::debug!("ignoring late take for {}", window.label());
+        return;
+    }
+    let policy = engine::lock(app)
+        .scheduler
+        .settings()
+        .smart_pause
+        .fullscreen;
+    if policy != RemindPolicy::Always && platform::fullscreen().in_front {
+        log::info!("skipping screen take: a fullscreen app is in front");
+        platform::hide(window);
+        return;
+    }
+    if focus && !settings_focused(app) {
         show(window, true);
     } else if let Err(err) = platform::set_click_through(window, false) {
         log::warn!("{} could not take the clicks: {err}", window.label());
@@ -408,6 +460,21 @@ pub fn ensure_nudges(app: &AppHandle) -> bool {
 /// The nudge overlays were just used: they stay for `LIGHT_LINGER` from now.
 pub fn light_used(app: &AppHandle) {
     *app.state::<Surfaces>().light() = Some(Instant::now());
+}
+
+/// Keeps the nudge overlays alive for at least `duration` from now (e.g. for a custom-length
+/// blink nudge or a tour outro), even if a full break starts meanwhile.
+pub fn hold_light_for(app: &AppHandle, duration: Duration) {
+    let until = Instant::now() + duration;
+    let surfaces = app.state::<Surfaces>();
+    let mut hold = surfaces
+        .light_hold_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if hold.is_none_or(|prev| prev < until) {
+        *hold = Some(until);
+    }
+    *surfaces.light() = Some(Instant::now());
 }
 
 /// How long before the light is due (`Scheduler::light_due_within`) the nudge overlays are
@@ -445,6 +512,15 @@ pub fn keep_light(app: &AppHandle, due: bool, full_break: bool) {
     if wanted {
         if built {
             *surfaces.light() = Some(Instant::now());
+            let current = displays(app);
+            let stale = *surfaces
+                .nudge_layout
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                != current;
+            if stale && let Ok(_checking) = surfaces.checking.try_lock() {
+                build_nudges(app, false);
+            }
         } else if surfaces
             .light()
             .is_none_or(|at| at.elapsed() >= LIGHT_RETRY)
@@ -457,13 +533,19 @@ pub fn keep_light(app: &AppHandle, due: bool, full_break: bool) {
     if !built {
         return;
     }
+    let blink_secs = u64::from(engine::lock(app).scheduler.settings().blink.duration_secs);
     let linger = if full_break {
         BREAK_LIGHT_LINGER
     } else {
-        LIGHT_LINGER
+        LIGHT_LINGER.max(Duration::from_secs(blink_secs.saturating_add(5)))
     };
+    let held = surfaces
+        .light_hold_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|until| Instant::now() < until);
     let mut last = surfaces.light();
-    if last.is_some_and(|at| at.elapsed() < linger) {
+    if held || last.is_some_and(|at| at.elapsed() < linger) {
         return;
     }
     // A check of the overlays is under way (`engine::watch_overlays`): they stay until it is done.
@@ -540,6 +622,33 @@ pub fn send_tour_cue(app: &AppHandle, cue: TourCue) {
 /// background thread for the primary overlay to report alive before emitting, and skips the effect
 /// if it does not answer in time so a stale animation never plays late.
 pub fn emit_tour_effect(app: &AppHandle, effect: TourEffect) {
+    let run = if effect == TourEffect::Intro {
+        app.state::<Tour>().run.fetch_add(1, Ordering::SeqCst) + 1
+    } else {
+        app.state::<Tour>().run.load(Ordering::SeqCst)
+    };
+    if effect == TourEffect::Intro {
+        let skip_for_break = break_is_active(app);
+        let skip_for_fullscreen = {
+            let engine = engine::lock(app);
+            engine.scheduler.settings().smart_pause.fullscreen == RemindPolicy::Never
+                && engine.fullscreen.in_front
+        };
+        if skip_for_break || skip_for_fullscreen {
+            log::info!(
+                "skipping tour intro overlay: {}",
+                if skip_for_break {
+                    "a break screen is active"
+                } else {
+                    "a fullscreen app is in front"
+                }
+            );
+            send_tour_cue(app, TourCue::Skipped);
+            return;
+        }
+    } else if effect == TourEffect::Outro {
+        hold_light_for(app, Duration::from_secs(6));
+    }
     let payload = TourEffectPayload {
         effect,
         platform: std::env::consts::OS,
@@ -562,9 +671,16 @@ pub fn emit_tour_effect(app: &AppHandle, effect: TourEffect) {
                     "skipping tour effect {:?}: primary overlay did not answer in time",
                     thread_payload.effect
                 );
-                if thread_payload.effect == TourEffect::Intro {
+                if thread_payload.effect == TourEffect::Intro
+                    && thread_app.state::<Tour>().run.load(Ordering::SeqCst) == run
+                {
                     send_tour_cue(&thread_app, TourCue::Skipped);
                 }
+                return;
+            }
+            if thread_payload.effect == TourEffect::Intro
+                && thread_app.state::<Tour>().run.load(Ordering::SeqCst) != run
+            {
                 return;
             }
             send_tour_effect(&thread_app, &thread_payload);
@@ -646,17 +762,52 @@ pub fn checking<T>(app: &AppHandle, check: impl FnOnce() -> T) -> T {
     check()
 }
 
-/// Creates the break screens (hidden) unless they already exist.
+/// Creates the break screens (hidden) unless they already exist for the current display layout.
 pub fn ensure_breaks(app: &AppHandle) {
-    if windows_with(app, BREAK).is_empty() {
-        create_overlays(app, BREAK, "break.html", false, &displays(app));
+    let surfaces = app.state::<Surfaces>();
+    surfaces.break_gen.fetch_add(1, Ordering::SeqCst);
+    let current = displays(app);
+    let rects: Vec<Rect> = current.iter().map(|d| d.rect).collect();
+    let mut layout = surfaces
+        .break_layout
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let existing = windows_with(app, BREAK);
+    if !existing.is_empty() && existing.len() == current.len() && *layout == rects {
+        return;
     }
+    if !existing.is_empty() {
+        log::info!(
+            "display layout changed; rebuilding break screens for {} display(s)",
+            current.len()
+        );
+        close_all(app, BREAK);
+    }
+    create_overlays(app, BREAK, "break.html", false, &current);
+    *layout = rects;
 }
 
 /// Closes the break screens now: a minimal break doesn't use them.
 pub fn close_breaks(app: &AppHandle) {
+    app.state::<Surfaces>()
+        .break_gen
+        .fetch_add(1, Ordering::SeqCst);
     let in_settings = settings_focused(app);
+    #[cfg(target_os = "macos")]
+    if !in_settings {
+        after_breaks(app, false);
+    }
     close_all(app, BREAK);
+    app.state::<Surfaces>()
+        .break_layout
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    #[cfg(target_os = "macos")]
+    if in_settings {
+        after_breaks(app, true);
+    }
+    #[cfg(not(target_os = "macos"))]
     after_breaks(app, in_settings);
 }
 
@@ -664,33 +815,62 @@ pub fn close_breaks(app: &AppHandle) {
 /// `chime_tail` (while a completed break's chime finishes ringing), unless a new warning or break
 /// has started by then.
 pub fn close_breaks_later(app: &AppHandle, outro: Duration, chime_tail: Duration) {
+    let generation = app.state::<Surfaces>().break_gen.load(Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(outro);
-        if engine::lock(&app).scheduler.current().is_some() {
+        if app.state::<Surfaces>().break_gen.load(Ordering::SeqCst) != generation
+            || engine::lock(&app).scheduler.current().is_some()
+        {
             return;
         }
         let in_settings = settings_focused(&app);
+        #[cfg(target_os = "macos")]
+        if !in_settings {
+            after_breaks(&app, false);
+        }
         if chime_tail.is_zero() {
             close_all(&app, BREAK);
+            app.state::<Surfaces>()
+                .break_layout
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            #[cfg(target_os = "macos")]
+            if in_settings {
+                after_breaks(&app, true);
+            }
+            #[cfg(not(target_os = "macos"))]
             after_breaks(&app, in_settings);
             return;
         }
         for window in windows_with(&app, BREAK) {
             platform::hide(&window);
         }
+        #[cfg(target_os = "macos")]
+        if in_settings {
+            after_breaks(&app, true);
+        }
+        #[cfg(not(target_os = "macos"))]
         after_breaks(&app, in_settings);
         std::thread::sleep(chime_tail);
-        if engine::lock(&app).scheduler.current().is_none() {
+        if app.state::<Surfaces>().break_gen.load(Ordering::SeqCst) == generation
+            && engine::lock(&app).scheduler.current().is_none()
+        {
             close_all(&app, BREAK);
+            app.state::<Surfaces>()
+                .break_layout
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
     });
 }
 
 pub fn open_toast(app: &AppHandle) {
-    if app.get_webview_window(TOAST).is_some() {
-        return;
-    }
+    app.state::<Surfaces>()
+        .toast_gen
+        .fetch_add(1, Ordering::SeqCst);
     let displays = displays(app);
     // The primary display, unless a fullscreen app keeps the warning off it.
     let plan = app.state::<Surfaces>().plan().clone();
@@ -702,12 +882,19 @@ pub fn open_toast(app: &AppHandle) {
     let (width, height) = TOAST_SIZE;
     let top = (TOAST_TOP * unit).max(TOAST_TOP_MIN);
     let rect = layout::top_centre(lead, width, height, top);
+    if let Some(existing) = app.get_webview_window(TOAST) {
+        // Reposition to the current lead display instead of keeping a stale monitor rect.
+        if let Err(err) = place(&existing, rect) {
+            log::warn!("could not reposition existing warning toast: {err}");
+        }
+        return;
+    }
     let built = overlay_builder(app, TOAST, "toast.html", lead, rect)
         .focusable(false)
         .build()
         .and_then(|window| {
-            place(&window, rect)?;
             platform::prepare_overlay(&window);
+            place(&window, rect)?;
             #[cfg(target_os = "macos")]
             platform::never_activate(&window);
             Ok(window)
@@ -729,17 +916,22 @@ pub fn clicked(window: &WebviewWindow) {
     let _ = window;
 }
 
-/// Closes the toast after its fade-out, unless another warning is running by then.
+/// Closes the toast after its fade-out, unless another warning has opened by then.
 pub fn close_toast_later(app: &AppHandle, delay: Duration) {
+    let generation = app.state::<Surfaces>().toast_gen.load(Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(delay);
+        if app.state::<Surfaces>().toast_gen.load(Ordering::SeqCst) != generation {
+            return;
+        }
         let warning = engine::lock(&app)
             .scheduler
             .current()
             .is_some_and(|c| c.phase == PhaseKind::Warning);
         if !warning && let Some(window) = app.get_webview_window(TOAST) {
-            let _ = window.close();
+            // Destroy rather than close so a hung toast webview cannot wedge future warnings.
+            let _ = window.destroy();
         }
     });
 }
@@ -777,7 +969,7 @@ fn after_breaks(app: &AppHandle, in_settings: bool) {
 }
 
 /// A break is on and covers the screen (not a warning, not a minimal break).
-fn break_covers_screen(app: &AppHandle) -> bool {
+fn break_is_active(app: &AppHandle) -> bool {
     engine::lock(app)
         .scheduler
         .current()
@@ -795,7 +987,12 @@ fn settings_above_breaks(app: &AppHandle, above: bool) {
 /// Shows the settings window, creating it if needed. Call it off the main thread: creating a
 /// window from a synchronous handler on the main thread can deadlock on Windows.
 pub fn open_settings(app: &AppHandle) {
-    let covered = break_covers_screen(app);
+    // Serialize concurrent tray / Reopen / single-instance calls so `SETTINGS` is never built
+    // twice at the same time.
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _guard = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+
+    let covered = break_is_active(app);
     in_dock(app, true);
     if let Some(window) = app.get_webview_window(SETTINGS) {
         platform::set_above_overlays(&window, covered);
@@ -817,6 +1014,8 @@ pub fn open_settings(app: &AppHandle) {
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
                 set_tour_open(window.app_handle(), false);
+                platform::set_seamless_title_bar(&window, false);
+                let _ = window.set_title("Blink Settings");
             }
         })
         .build();
@@ -827,22 +1026,30 @@ pub fn open_settings(app: &AppHandle) {
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     handle.state::<Welcome>().0.store(false, Ordering::Relaxed);
-                    // Nor may a closed window keep the reminders held for its tour.
-                    set_tour_open(&handle, false);
-                    in_dock(&handle, false);
-                    let handle = handle.clone();
-                    std::thread::spawn(move || shortcuts::set_recording(&handle, false));
+                    // Guard against an old closing window clearing state for a newly opened one.
+                    if handle.get_webview_window(SETTINGS).is_none() {
+                        // Nor may a closed window keep the reminders held for its tour.
+                        set_tour_open(&handle, false);
+                        in_dock(&handle, false);
+                        let handle = handle.clone();
+                        std::thread::spawn(move || shortcuts::set_recording(&handle, false));
+                    }
                 }
             });
             if covered {
                 // The break may have ended while the window was being built: then the break
                 // screens are gone, and closing them has put back no window.
-                platform::set_above_overlays(&window, break_covers_screen(app));
+                platform::set_above_overlays(&window, break_is_active(app));
                 let _ = window.show();
             }
             let _ = window.set_focus();
         }
-        Err(err) => log::error!("could not open settings: {err}"),
+        Err(err) => {
+            log::error!("could not open settings: {err}");
+            if app.get_webview_window(SETTINGS).is_none() {
+                in_dock(app, false);
+            }
+        }
     }
 }
 

@@ -556,4 +556,10 @@ describe("break cadence", () => {
     expect(restForCadence(100, 110)).toBeNull();
     expect(restForCadence(0, 0)).toBeNull();
   });
+
+  it("draws immediately when the wall clock steps backward instead of freezing", () => {
+    expect(restForCadence(100, -1)).toBeNull();
+    expect(restForCadence(100, -5000)).toBeNull();
+    expect(restForCadence(CALM_BREAK_FRAME_MS, -60_000)).toBeNull();
+  });
 });

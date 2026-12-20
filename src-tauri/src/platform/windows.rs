@@ -18,7 +18,7 @@ use windows::Win32::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT},
-    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+    Graphics::Dwm::{DWM_CLOAKED_APP, DWMWA_CLOAKED, DwmGetWindowAttribute},
     Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
     Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
     System::Diagnostics::ToolHelp::{
@@ -31,7 +31,7 @@ use windows_sys::Win32::{
     },
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
     UI::Shell::{
-        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
         SHQueryUserNotificationState,
     },
     UI::WindowsAndMessaging::{
@@ -41,6 +41,7 @@ use windows_sys::Win32::{
         IsZoomed, RemovePropW, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SWP_SHOWWINDOW, SetPropW, SetWindowLongW, SetWindowPos, ShowWindow,
         WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        WS_MAXIMIZEBOX, WS_THICKFRAME,
     },
 };
 use windows_sys::core::BOOL;
@@ -57,6 +58,14 @@ pub fn idle_ms() -> u64 {
     }
     // Both are milliseconds since boot and wrap together after ~49 days.
     u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime))
+}
+
+/// True while the user is not present at the desktop: locked screen, screensaver, or switched
+/// user session (`QUNS_NOT_PRESENT`).
+pub fn screen_asleep() -> bool {
+    let mut state = 0;
+    // SAFETY: `state` is a valid out pointer.
+    unsafe { SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_NOT_PRESENT }
 }
 
 /// Whether the window in front is one of Blink's own.
@@ -87,10 +96,10 @@ pub fn fullscreen() -> Fullscreen {
     }
     let shell_says = !own && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN);
     // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone; the
-    // shell's desktop is no app's window.
+    // shell's desktop (`Progman` / `WorkerW`) is no app's window.
     let front = unsafe {
         let front = GetForegroundWindow();
-        (!front.is_null() && front != GetShellWindow())
+        (!front.is_null() && !desktop_window(front))
             .then(|| window_rect(front))
             .flatten()
             .map(|rect| FrontWindow {
@@ -120,21 +129,41 @@ pub fn fullscreen() -> Fullscreen {
     }
 }
 
-/// Maximised with a title bar: not fullscreen, though it spans its display when the taskbar hides
-/// itself. A fullscreen window may be "maximised" too, without a title bar.
+/// Maximised with window chrome: not fullscreen, though it spans its display when the taskbar
+/// hides itself. Borderless fullscreen games don't use `WS_MAXIMIZE` (`IsZoomed`); maximised apps
+/// with custom title bars (Chromium, Electron) may omit `WS_CAPTION` while keeping
+/// `WS_THICKFRAME` or `WS_MAXIMIZEBOX`.
 fn is_maximised(window: HWND) -> bool {
     // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone.
     unsafe {
-        IsZoomed(window) != 0
-            && (GetWindowLongW(window, GWL_STYLE) as u32) & WS_CAPTION == WS_CAPTION
+        if IsZoomed(window) == 0 {
+            return false;
+        }
+        let style = GetWindowLongW(window, GWL_STYLE) as u32;
+        style & WS_CAPTION == WS_CAPTION || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0
     }
+}
+
+fn window_class(window: HWND) -> String {
+    // Class names are at most 256 characters long.
+    let mut name = [0u16; 257];
+    // SAFETY: the buffer's length is given with it; the call fails harmlessly (0 characters) if
+    // the window is gone.
+    unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+    from_wide(&name)
+}
+
+/// Whether `window` is the desktop wallpaper host (`Progman` or `WorkerW`).
+fn desktop_window(window: HWND) -> bool {
+    // SAFETY: plain call; returns null if no shell window exists.
+    window == unsafe { GetShellWindow() } || window_class(window) == "WorkerW"
 }
 
 /// Whether the window is one of Windows' own that open over whatever the user is doing: the Start
 /// menu, the search, the notifications and the calendar (all "CoreWindow"s, which an app's own
 /// never is at the top level: it sits in a frame), the taskbar, and the Alt+Tab switcher.
 fn shell_window(window: HWND) -> bool {
-    const CLASSES: [&str; 10] = [
+    const CLASSES: [&str; 12] = [
         "Windows.UI.Core.CoreWindow",
         "Shell_TrayWnd",
         "Shell_SecondaryTrayWnd",
@@ -145,14 +174,10 @@ fn shell_window(window: HWND) -> bool {
         "MultitaskingViewFrame",
         "TaskSwitcherWnd",
         "ForegroundStaging",
+        "Shell_InputSwitchTopLevelWindow",
+        "TaskListThumbnailWnd",
     ];
-    // Class names are at most 256 characters long.
-    let mut name = [0u16; 257];
-    // SAFETY: the buffer's length is given with it; the call fails harmlessly (0 characters) if
-    // the window is gone.
-    unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
-    let name = from_wide(&name);
-    CLASSES.contains(&name.as_str())
+    CLASSES.contains(&window_class(window).as_str())
 }
 
 /// Says in the log when the shell starts or stops reporting a fullscreen app, and which kind:
@@ -420,7 +445,13 @@ unsafe fn device_records(device: &IMMDevice) -> windows::core::Result<bool> {
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
         let sessions = manager.GetSessionEnumerator()?;
         for index in 0..sessions.GetCount()? {
-            if sessions.GetSession(index)?.GetState()? == AudioSessionStateActive {
+            let Ok(session) = sessions.GetSession(index) else {
+                continue;
+            };
+            if session
+                .GetState()
+                .is_ok_and(|state| state == AudioSessionStateActive)
+            {
                 return Ok(true);
             }
         }
@@ -491,9 +522,8 @@ fn app_window(window: HWND) -> bool {
     }
 }
 
-/// Whether the window is kept from view though "visible": one on another virtual desktop, or a
-/// Store app's that Windows holds ready in the background.
-fn cloaked(window: HWND) -> bool {
+/// The DWM cloaking reason bitmask (0 if not cloaked or unavailable).
+fn cloak_reason(window: HWND) -> u32 {
     let mut cloaked = 0u32;
     // SAFETY: `cloaked` is a DWORD, which is what DWMWA_CLOAKED writes, and its size is given.
     let result = unsafe {
@@ -504,7 +534,13 @@ fn cloaked(window: HWND) -> bool {
             size_of::<u32>() as u32,
         )
     };
-    result == 0 && cloaked != 0
+    if result == 0 { cloaked } else { 0 }
+}
+
+/// Whether the window is kept from view though "visible": one on another virtual desktop, or a
+/// Store app's that Windows holds ready in the background.
+fn cloaked(window: HWND) -> bool {
+    cloak_reason(window) != 0
 }
 
 /// A NUL-terminated UTF-16 buffer as text, up to the NUL.
@@ -564,7 +600,13 @@ fn programs_with_windows(on_view_only: bool) -> Vec<(u32, String)> {
     let name_of = |pid: u32| names.get(&pid).filter(|name| !name.is_empty());
     let mut programs = Vec::new();
     for window in windows {
-        if !app_window(window) || (on_view_only && cloaked(window)) {
+        if !app_window(window) {
+            continue;
+        }
+        let reason = cloak_reason(window);
+        // Suspended UWP/Store apps stay in EnumWindows with `DWM_CLOAKED_APP`; ignore them even
+        // when `!on_view_only`, while keeping `DWM_CLOAKED_SHELL` (other virtual desktops).
+        if (on_view_only && reason != 0) || (reason & DWM_CLOAKED_APP) != 0 {
             continue;
         }
         let mut pid = window_pid(window);

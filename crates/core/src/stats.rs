@@ -40,17 +40,28 @@ pub struct Stats {
 
 impl Stats {
     pub fn record(&mut self, day: &str, event: &Event) {
-        let entry = self.days.entry(day.to_owned()).or_default();
         match event {
-            Event::BlinkNudge { .. } => entry.blink_nudges += 1,
+            Event::BlinkNudge { .. } => {
+                self.days.entry(day.to_owned()).or_default().blink_nudges += 1;
+            }
             Event::BreakEnded {
                 outcome: Outcome::Completed,
                 ..
-            } => entry.breaks_completed += 1,
+            } => {
+                self.days
+                    .entry(day.to_owned())
+                    .or_default()
+                    .breaks_completed += 1;
+            }
             Event::BreakEnded {
                 outcome: Outcome::WorkedThrough,
                 ..
-            } => entry.breaks_worked_through += 1,
+            } => {
+                self.days
+                    .entry(day.to_owned())
+                    .or_default()
+                    .breaks_worked_through += 1;
+            }
             Event::BreakEnded {
                 outcome: Outcome::Skipped,
                 ..
@@ -58,7 +69,9 @@ impl Stats {
             | Event::WarningEnded {
                 outcome: Outcome::Skipped,
                 ..
-            } => entry.breaks_skipped += 1,
+            } => {
+                self.days.entry(day.to_owned()).or_default().breaks_skipped += 1;
+            }
             Event::BreakEnded {
                 outcome: Outcome::Snoozed,
                 ..
@@ -66,7 +79,9 @@ impl Stats {
             | Event::WarningEnded {
                 outcome: Outcome::Snoozed,
                 ..
-            } => entry.breaks_snoozed += 1,
+            } => {
+                self.days.entry(day.to_owned()).or_default().breaks_snoozed += 1;
+            }
             _ => {}
         }
     }
@@ -77,10 +92,20 @@ impl Stats {
         }
     }
 
-    /// Takes back active time counted earlier that turned out to be time away.
+    /// Takes back active time counted earlier that turned out to be time away. If the wait
+    /// crossed midnight, any remainder is taken from the previous calendar day when present.
     pub fn retract_active(&mut self, day: &str, ms: Millis) {
+        let mut remainder = ms;
         if let Some(entry) = self.days.get_mut(day) {
-            entry.active_ms = entry.active_ms.saturating_sub(ms);
+            let taken = entry.active_ms.min(remainder);
+            entry.active_ms -= taken;
+            remainder -= taken;
+        }
+        if remainder > 0
+            && let Some(prev) = prev_day(day)
+            && let Some(entry) = self.days.get_mut(&prev)
+        {
+            entry.active_ms = entry.active_ms.saturating_sub(remainder);
         }
     }
 
@@ -110,4 +135,43 @@ impl Stats {
             self.days.pop_first();
         }
     }
+}
+
+fn is_leap_year(year: u32) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+fn days_in_month(year: u32, month: u32) -> Option<u32> {
+    Some(match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => return None,
+    })
+}
+
+/// The calendar day before `day` (`YYYY-MM-DD`), or `None` if `day` is not a valid date.
+fn prev_day(day: &str) -> Option<String> {
+    let mut parts = day.split('-');
+    let y: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let max_d = days_in_month(y, m)?;
+    if d == 0 || d > max_d {
+        return None;
+    }
+    let (py, pm, pd) = if d > 1 {
+        (y, m, d - 1)
+    } else if m > 1 {
+        let pm = m - 1;
+        (y, pm, days_in_month(y, pm)?)
+    } else {
+        let py = y.checked_sub(1)?;
+        (py, 12, 31)
+    };
+    Some(format!("{py:04}-{pm:02}-{pd:02}"))
 }

@@ -46,3 +46,27 @@ pub fn in_use(devices: &[InputDevice], recording: Option<bool>) -> Option<InputD
         d.running && records && (d.default || d.kind != DeviceKind::Virtual)
     })
 }
+
+/// Like [`in_use`], when the system reports which audio device IDs are being recorded from
+/// (e.g. via `kAudioProcessPropertyDevices` on macOS 14.2+).
+///
+/// A duplex device (`plays == true`) counts only if its ID is in `recording_devices`, so music
+/// on a USB headset does not look like a call while another process records a virtual cable.
+/// When `recording_devices` is `None`, falls back to trusting only the default input for duplex
+/// devices.
+pub fn in_use_on<'a>(
+    devices: &'a [(u32, InputDevice)],
+    recording_devices: Option<&[u32]>,
+) -> Option<&'a InputDevice> {
+    devices
+        .iter()
+        .find(|(id, d)| {
+            let records = !d.plays
+                || match recording_devices {
+                    Some(ids) => ids.contains(id),
+                    None => d.default,
+                };
+            d.running && records && (d.default || d.kind != DeviceKind::Virtual)
+        })
+        .map(|(_, d)| d)
+}
