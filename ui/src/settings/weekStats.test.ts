@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayStats, HistoryDay } from "../lib/api";
-import { axisMax, count, fullDay, maxWeeksBack, weekday, weekTitle, weekTotals } from "./weekStats";
+import { axisMax, count, maxWeeksBack, shortDay, weekday, weekTitle, weekTotals } from "./weekStats";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -82,7 +82,7 @@ describe("maxWeeksBack", () => {
 describe("labels", () => {
   it("names days from their local date", () => {
     expect(weekday("2026-12-01")).toBe("Tue");
-    expect(fullDay("2026-12-01")).toBe("Tuesday, December 1");
+    expect(shortDay("2026-12-01")).toBe("Tue, Dec 1");
   });
 
   it("counts with the right plural", () => {

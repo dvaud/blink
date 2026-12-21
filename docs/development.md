@@ -164,10 +164,10 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 2. **Blink nudge** (settings): the edges of every monitor light up, light dips from the top edge (no
    word or box), and everything is gone after 3 s. You can click and type through it, and keyboard focus
    stays in your app.
-3. **Eye break now**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
+3. **Start now → Eye break**: light comes down over every monitor into a night sky with a countdown. Snooze and Skip
    work, and it ends on its own after 20 s with a soft chime (Kalimba by default, changeable in settings to
    Marimba, Felt piano or Modern; once, also with several monitors). No chime after Skip or Snooze, or with
-   "Chime when a break ends" switched off. A **long break** comes in slowly instead: violet aurora curtains fade
+   "Chime when a break ends" on *Off*. A **long break** comes in slowly instead: violet aurora curtains fade
    in over the desktop for about 5 s, during which you can still type and click in your app and keyboard
    focus stays there; then the count and the buttons come in, the screen takes the mouse and keyboard, and
    the curtains turn into folds of dark silk (settled after about 8 s). About once a minute a glint runs
@@ -179,9 +179,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    Before a **long break** the aurora's curtains are there too during the countdown, very faint at first and
    growing; when the break starts they carry on in the same places and brighten, without a jump, a flash or
    a dip (also after Start now half-way through the countdown). After Skip or Snooze they go with the pill.
-   **Snoozed twice** (Settings → Breaks, "Snooze for" on 0.5 min): snooze the warning; the break comes back
+   **Snoozed twice** (Settings → Reminders, "Snooze for" on 0.5 min): snooze the warning; the break comes back
    with its warning and closes the screen. Snooze it again: now it comes back without a warning, as the line
-   on the screen edges, and the Overview says "Snoozed twice: this break is minimised". Once it has played
+   on the screen edges, and the Overview says "Snoozed twice, so this break is minimised". Once it has played
    (or after Skip, or two minutes away) the next break is in full again. With "Minimise on second snooze"
    off, or with strict mode on, every return has its warning and closes the screen.
 5. **Idle**: stop touching the keyboard and mouse. The idle counter (Settings → Advanced → Detection right
@@ -189,8 +189,8 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 6. **Calls**: open anything that records audio (a call, Voice Recorder or QuickTime audio recording).
    "Microphone in use" (under Advanced) turns yes and the state becomes "Holding reminders". After a minute it is active
    again, the Overview says that reminders are minimised, and a due break comes as its line, without a warning. A
-   microphone in use for less than a minute (dictation) only delays a due break, which then comes in full. With "Remind
-   during calls" on *Never*, a due break waits until you stop; with *Always* it covers the call.
+   microphone in use for less than a minute (dictation) only delays a due break, which then comes in full. With "Reminders
+   during calls" on *Off*, a due break waits until you stop; with *Full* it covers the call.
    macOS: also with a microphone that is not the default input (choose another one in the call's own settings); Blink.log
    names the kind (`microphone: in use: the built-in one, not the default input`). Music on a headset must leave it at "no".
    **The pill** (macOS): with the settings window open behind the app you work in, click Snooze or Skip on the warning.
@@ -200,9 +200,9 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    that is merely maximised, and while a utility that dims or tints the whole screen is running. macOS: try the
    green button (a fullscreen Space), also on a MacBook with a notch, and a video player's own fullscreen. With
    a launcher's panel (Raycast, Alfred) open over the fullscreen app it stays "in front".
-   **Excluded apps**: Settings → Smart pause → "Add an app" lists the apps that are open (not Blink; on
+   **Excluded apps**: Settings → Smart pause → "Pause while these apps are open" → "Add an app" lists the apps that are open (not Blink; on
    macOS not the Finder). Choose one: within 2 s the state becomes "Paused while … is open", the tray's eye
-   closes and its menu says the same, and "Excluded app open" (under Advanced) names it. No reminder comes
+   closes and its menu says the same, and "Pausing app" (under Advanced) names it. No reminder comes
    and the countdowns are gone; "Take a break now" still works. Quit the app (macOS: ⌘Q, closing its last
    window is not enough; Windows: close its windows, minimising is not enough): within 2 s the countdowns
    are back where they stood. Open it again and remove it from the list: Blink resumes at once.
@@ -210,7 +210,8 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
    pointer to the top of the screen). The break's line of light must appear over the fullscreen app.
 9. Tray: the menu is short (status, Take a break now, Pause, Settings, Quit). Pause → For 30 minutes shows
    "Paused for 30 min" (macOS: the menu bar eye closes) and Resume takes the place of Pause; Resume works.
-   During a warning or break the menu offers "Skip this break" and "Snooze this break" under the status line.
+   During a warning or break the menu offers "Skip this break" and "Snooze this break" under the status line,
+   and the settings window's status card Snooze and Skip. Its Pause has the menu's lengths and "Until I resume".
    Strict mode (Settings → Advanced) hides Skip/Snooze on the break screen and in the menu, and greys out
    Pause and "Take a break now" during a break. macOS: Settings → General → turn off the menu bar time: only
    the eye is left.
@@ -222,13 +223,14 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
 10. Launch at login: switch it on (it applies at once), log out and in.
 11. Quit Blink from the tray and open it again: stats and settings are still there, the countdown to the next
     break continues where it was, and a pause is still on.
-12. Settings: "Last 7 days" shows today's bar growing; pointing at a day shows its numbers under the chart.
+12. Settings: "Last 7 days" shows today's bar growing; pointing at a day puts its numbers in place of today's, over the week's.
     Let an eye break run without touching anything, then type through the next one: the first adds one to
     "Breaks taken", the second to "worked through". The arrows step to earlier weeks and back, and stop at
     the oldest.
     Entering an out-of-range value (an eye break every 0.1 min) puts back the value in effect, marks the field
     and says what is allowed; a switch flipped right after it still applies. A number typed and then left
-    with ⌘W (or the close button) without Return is applied before the window closes.
+    with ⌘W (or the close button) without Return is applied before the window closes. The arrows of a number
+    step once per press and go on while held; the field shows no second pair of arrows of the system's own.
 13. **Shortcuts**, while another app is in front: Ctrl+Alt+Shift+B (⌥⇧⌘B) starts an eye break; during a warning
     it starts the announced break. Ctrl+Alt+Shift+P pauses ("Paused" in the tray), pressing it again resumes.
     During a break, …+S skips and …+N snoozes it (not with strict mode on).
@@ -250,45 +252,45 @@ Tip: set **Eye breaks every 0.5 min** in settings to see the full warning → br
     appears without sliding; the break screen fades in with a still sky. Switched off again, the light moves as before.
 18. **Always minimised** (Settings → Advanced → Always minimised). Blink nudge: a thin line of light fades
     in round every monitor, its top line bows down and its bottom line rises once, and it fades; no word, no
-    box. Eye break now: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
+    box. Eye break: no warning; the line runs out over 20 seconds from the bottom centre up both sides to
     the top centre, and you can keep working, clicking and typing everywhere. It ends by itself without a
-    sound; …+S skips it. Long break now: the line, in violet and pink, swells and settles slowly for the whole
+    sound; …+S skips it. Long break: the line, in violet and pink, swells and settles slowly for the whole
     break. Each should be easy to notice and easy to ignore. "Take a break now" from the tray while a
     minimal break runs starts the break over.
-19. **Remind on fullscreen** (Always minimised off again; eye breaks every 0.5 min). With *Only minimised*
+19. **Reminders in fullscreen apps** (Always minimised off again; eye breaks every 0.5 min). With *Minimised*
     (the default), play a video fullscreen: the breaks and nudges appear over it in their minimal form, the
     video keeps playing and keeps the keyboard focus (space still pauses it). Leave fullscreen: the next
     break has its warning and closes the screen again. Try a game too, in borderless and in exclusive
-    fullscreen. With *Never*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
+    fullscreen. With *Off*: nothing plays over the video, the tray says "Holding reminders: a fullscreen
     app is open", and the held break comes two minutes after you leave fullscreen (if a long break was overdue
-    and eye breaks are enabled, it comes as an eye break and the long-break cycle starts fresh). With *Always*:
+    and eye breaks are enabled, it comes as an eye break and the long-break cycle starts fresh). With *Full*:
     the warning and the break screen come over the video.
-    Windows, with *Never* and a break held: press the Windows key over the fullscreen game or video and
+    Windows, with *Off* and a break held: press the Windows key over the fullscreen game or video and
     leave the Start menu open for a minute, then put another window on top of it: no reminder comes, and
     Blink.log says `fullscreen: the fullscreen app is still open behind the window in front, or on another
     monitor`. A game in exclusive fullscreen minimises itself at the Windows key: going back within two
-    minutes, no reminder comes either. With *Only minimised*, a break that falls due with the Start menu
+    minutes, no reminder comes either. With *Minimised*, a break that falls due with the Start menu
     over the game is its line.
     **Two displays** (the same settings): play a video fullscreen on one display and click a window on the
-    other. "Fullscreen app" says "other display" and the status card "A fullscreen app is on another display:
+    other. "Fullscreen app" says "other display" and the status card "A fullscreen app is on another display, so
     reminders are minimised there". The nudge plays in full on the display you work on and as its line on the
     video's; the warning pill and the break screen come on the display you work on only (also when the video
     is on the primary display), the break's line runs round the video, and the video is never covered or
     stopped. The same when the window you work in belongs to the video's app (a browser's film on one
     display, another window of that browser on the other). Click the video: within 2 s it says "in front",
-    and the next reminder is minimised on both displays. With *Never*: no reminder comes on either display
+    and the next reminder is minimised on both displays. With *Off*: no reminder comes on either display
     while the video is fullscreen, and the tray says "Holding reminders"; a break you ask for shows on the
-    display you work on only. With *Always*: break screens on both. With the settings window in front, a fullscreen video on the other display counts the
+    display you work on only. With *Full*: break screens on both. With the settings window in front, a fullscreen video on the other display counts the
     same way ("other display"). Blink.log says `fullscreen: an app is fullscreen on a display the user is not
     working on` and, for each reminder, `a fullscreen app is on another display (1): this reminder is
     minimised there`.
 20. **Settings from an older version**: a `settings.json` with `"fullscreenEnabled": false` under
-    `smartPause` opens with "Remind on fullscreen" on *Always*. One with `"fullscreenEnabled": true` opens
-    on *Only minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
-    choice, so it becomes the new default. *Never* shows only for a file that says `"fullscreen": "never"`.
+    `smartPause` opens with "Reminders in fullscreen apps" on *Full*. One with `"fullscreenEnabled": true` opens
+    on *Minimised*, whatever `"fullscreenMinimal"` says: holding reminders was the old default, not a
+    choice, so it becomes the new default. *Off* shows only for a file that says `"fullscreen": "never"`.
 21. **Work hours** (Settings → Work hours): switch them on and set them to end a few minutes from now. When
     they end, a warning that is showing goes away, the tray says "Outside your hours · back …" (the menu bar
-    "Off hours"), the status card "Back …", and no reminder comes by itself; Eye break now and Blink nudge
+    "Off hours"), the status card "Back …", and no reminder comes by itself; Start now → Eye break and Blink nudge
     still work. Set the start a minute ahead: when it comes, the tray counts down a full eye-break interval.
     "Pause until tomorrow" outside them pauses until the next work day's start. Taking away the last day, or
     setting the end to the start, is refused with the reason shown. With 12-hour time in the system's
@@ -316,9 +318,9 @@ timers.
 ### Known platform notes
 
 - Games running in exclusive fullscreen on Windows may not display click-through overlays over them.
-- With *Never*, reminders wait for as long as a fullscreen app is open, whatever window is in front and on
+- With *Off*, reminders wait for as long as a fullscreen app is open, whatever window is in front and on
   whichever display, and for two minutes after; if a long break became overdue meanwhile and eye breaks are
-  enabled, the first break back is an eye break and the long-break cycle starts fresh. With *Only minimised*,
+  enabled, the first break back is an eye break and the long-break cycle starts fresh. With *Minimised*,
   fullscreen apps count in two ways. The
   window you work in being fullscreen makes every reminder minimised, on every display. A fullscreen app on a
   display you are *not* working on only changes how a reminder is drawn there: its line of light; the pill, the

@@ -38,13 +38,13 @@ export function weekTotals(history: HistoryDay[]): WeekTotals {
 const localDate = (date: string) => new Date(`${date}T12:00:00`);
 
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
-const FULL_DAY = new Intl.DateTimeFormat("en", { weekday: "long", day: "numeric", month: "long" });
+const SHORT_DAY = new Intl.DateTimeFormat("en", { weekday: "short", day: "numeric", month: "short" });
 const DAY_OF_MONTH = new Intl.DateTimeFormat("en", { day: "numeric", month: "long" });
 
 /** `Mon`, `Tue`, … */
 export const weekday = (date: string) => WEEKDAY.format(localDate(date));
-/** `Tuesday, December 1` */
-export const fullDay = (date: string) => FULL_DAY.format(localDate(date));
+/** `Tue, Dec 1` */
+export const shortDay = (date: string) => SHORT_DAY.format(localDate(date));
 /** `December 1` */
 export const dayOfMonth = (date: string) => DAY_OF_MONTH.format(localDate(date));
 

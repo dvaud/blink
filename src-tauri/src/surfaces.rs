@@ -190,7 +190,7 @@ pub fn displays(app: &AppHandle) -> Vec<Display> {
 
 /// Decides how the reminder that starts now is laid out over the displays, from the `fullscreen`
 /// snapshot captured for that reminder: on a display with a fullscreen app, while the user works
-/// on another, the reminder is only its line, or nothing ("Remind on fullscreen"). The plan holds
+/// on another, the reminder is only its line, or nothing ("Reminders in fullscreen apps"). The plan holds
 /// until the next reminder starts: the windows are told accordingly (`form`, `info`), and the
 /// warning pill opens on the display that leads.
 pub fn plan_reminder(app: &AppHandle, fullscreen: &Fullscreen) -> Plan {

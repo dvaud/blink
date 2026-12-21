@@ -128,7 +128,7 @@ at 4 && "$app" > "$out/second-launch.log" 2>&1
 second=$?
 at 8 && snap 1-settings
 # Two more pages of the settings window, by keyboard: the sidebar's first page takes the keyboard
-# with Tab, Arrow Down steps to the reminders (with "Remind on fullscreen"), End to "Advanced".
+# with Tab, Arrow Down steps to the reminders, End to "Advanced".
 at 9 && xdotool key Tab key Down
 at 10 && snap 1b-settings-reminders
 xdotool key End

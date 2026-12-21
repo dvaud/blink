@@ -168,15 +168,15 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   prevents that and `surfaces::clicked` undoes it where macOS doesn't allow it: give any new small window
   that is clicked over the user's work both.
 - A break snoozed twice in a row comes back minimised (`Settings::minimise_on_second_snooze`, on by
-  default, the switch under "Snooze for" on the "Breaks" page; never in strict mode). The first return
+  default, the switch under "Snooze for" on the "Reminders" page; never in strict mode). The first return
   stays in full with its warning: the user agreed to that because a snooze is a promise to come back, and
   minimising from the first snooze would make Snooze another Skip. The scheduler counts the snoozes in a
   row (`Scheduler::snoozes`, kept in `Snapshot`) and starts the count over wherever a break timer starts
   over; a new place that resets a break timer must reset it too, or a fresh break comes minimised for
   snoozes it never had. A break asked for by hand and the blink nudge are never minimised by it.
   `Status::minimised_by_snooze` says so on the Overview, and the log has a line for it.
-- Excluded apps (`Settings::excluded_apps`, none by default, on the settings window's "Smart pause" page)
-  pause Blink completely while one of them is open: `Signals::excluded_app`, `State::Excluded`,
+- Excluded apps (`Settings::excluded_apps`, none by default, "Pause while these apps are open" on the settings
+  window's "Smart pause" page) pause Blink completely while one of them is open: `Signals::excluded_app`, `State::Excluded`,
   `Hold::ExcludedApp`. It is a pause, not a hold: no reminder starts by itself, the timers stand still and
   no screen time counts (a warning is withdrawn, a running break finishes, what the user asks for by hand
   still works), and like the hours it is the user's own choice, so `MAX_HOLD_MS` doesn't apply. The tray,
@@ -192,11 +192,13 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   tick (`Scheduler::tick_local`, `engine::utc_offset_ms`), so daylight saving and travel apply at once. The
   rule (inside the hours now, when they next begin, where "Pause until tomorrow" ends) is
   `blink_core::hours`, with tests; change it there.
-- "Remind on fullscreen" is `SmartPause::fullscreen` (`never`, `minimal` the default, `always`); the settings
+- "Reminders in fullscreen apps" is `SmartPause::fullscreen` (`never`, `minimal` the default, `always`), next to
+  "Reminders during calls" on the "Smart pause" page. The tour and the settings window call the three choices
+  "Off", "Minimised" and "Full" (`REMIND_OPTIONS`), so a word means one thing in the whole app; the settings
   window keeps `Settings::style` ("Always minimised") and strict mode on its last page, "Advanced",
   which is for behaviour nobody should meet by accident. A settings field that is replaced gets a migration
   in `settings::migrate` (and `SETTINGS_VERSION` goes up) with a test, so a saved choice survives the update.
-- "Never" means no reminder starts by itself while a fullscreen app is open anywhere, in focus or not (the
+- `never` means no reminder starts by itself while a fullscreen app is open anywhere, in focus or not (the
   user's word, after the Windows key over a game let a break cover it): `Signals::fullscreen_open`
   (`layout::Fullscreen::open`) holds them, with the Start menu or a chat over the app, and with the app on
   another display. Leaving it counts only after `FULLSCREEN_LINGERS_MS` (2 min: some games minimise themselves
@@ -204,11 +206,11 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   break is downgraded to an eye break (when eye breaks are enabled) with the long-break cycle reset to zero. A
   warning that runs out with the app there is withdrawn, never turned into its break. It only holds: it doesn't
   say that the user is there.
-- Fullscreen apps and several displays with "Only minimised", the policy the user agreed to: the window the user
+- Fullscreen apps and several displays with `minimal`, the policy the user agreed to: the window the user
   works in decides what kind of reminder comes (`Signals::fullscreen`: minimal or as usual, on every display),
-  and each display decides how it is drawn. A fullscreen app is never covered unless the setting is "Always": on
+  and each display decides how it is drawn. A fullscreen app is never covered unless the setting is `always`: on
   a display with one, while the user works on another, the reminder is only its line (nothing, for a break asked
-  for by hand under "Never"), and plays in full where the user works. Being present stays with the app in front.
+  for by hand under `never`), and plays in full where the user works. Being present stays with the app in front.
   Keep the readings apart (`layout::Fullscreen`): `in_front` and `open` go to the scheduler and may hold
   reminders, so they stay strict; `displays` only shapes the drawing (`layout::Plan`, made when a reminder
   starts by `surfaces::plan_reminder`), where a mistake costs a line in place of a break screen on one display.
@@ -283,7 +285,7 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `Toggle`, `Field`, `Segmented`: what it is on the left, its control on the right) and tables (the
   reminders, the shortcuts). Only the page shown is built. A new setting goes on the page it belongs to as
   a row; something on a page the user should look at gets a badge in the sidebar (`badges` in `App`), and
-  a note on the overview links to the page where it is decided (`Note.page`). The whole page scrolls, not
+  a note on the overview leads to the setting that decides it (`Note.at`), with the keyboard on it. The whole page scrolls, not
   the pane, so the keyboard scrolls it from anywhere. Below 680 px the sidebar keeps only its glyphs.
 - The settings window is plain on purpose. The user had the "AI-isms" taken out of it (their example: the
   status pill with a glowing dot it once had top right): no pills or glowing dots, no glows or coloured
@@ -303,13 +305,28 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   text's contrast under each light at its strongest (`--sky-1` to `--sky-3`). Its rules
   are scoped to `.app`, because the onboarding shares `settings.css` (the tokens, the base `button`,
   `.toggle`) and has its own look.
+- The settings window's words, after the user asked for "understandability vs overexplaining" in balance (hints
+  had first grown into sentences under every row, then been cut so far that nothing said what an eye break is):
+  a hint is one short line, and only for what the label and the control can't say, a consequence or a
+  surprise ("0 turns it off."). It never repeats the label, and a thing is explained in one place: what
+  "Minimised" looks like is the small screen on the choice (`SCREEN` in `App.tsx`) and one line. A setting
+  that isn't in use is disabled, not explained; only when the cause is on another page does one line say so,
+  with a link to it (`alwaysMinimised`). Help for a moment shows in that moment (the keys of a shortcut being
+  recorded, the way back once the icon is hidden). The status card's headline says what Blink is waiting for,
+  its note only what the headline doesn't.
+- Everything about a reminder is on "Reminders" (its times, then the warning, the snooze and the chime of
+  breaks), everything that holds reminders back on "Smart pause". There is no "Breaks" page: its settings and
+  the breaks' own lengths were on two pages, and nobody could know which.
+- Numbers in the settings window have their own arrows (`NumberInput`, `settings/stepping.ts`): WebKit and
+  Chromium draw theirs differently, between the number and its unit, and step by what may be typed (half
+  minutes). `step` is for the arrows only; any number can be typed.
 - The settings window applies each change as it is made (`useSettings` in `ui/src/settings/App.tsx`); there is
   no Save button. It follows the system's light/dark appearance and contrast setting through the tokens at
   the top of `settings.css`. Give new controls an accessible name, and new buttons, switches and other
   controls an explicit `tabIndex={0}`: macOS's WebKit leaves them out of the Tab order otherwise (unless
   "Keyboard navigation" is on). After changing the window, run `scripts/settings-preview.mjs`: it must
   report no axe violations, and look at its screenshots (dark, light, narrow, first run).
-  The window reads the overview every 5 s (`OVERVIEW_EVERY_MS`), and every second only on "Smart pause"
+  The window reads the overview every 5 s (`OVERVIEW_EVERY_MS`), and every second only on "Advanced"
   for its live detection readings. The Overview's counts tick on between two reads by themselves
   (`Remaining` in `App.tsx`, `settings/countdown.ts`), redrawing only their text, and read the overview
   again when they run out. Reading it every second redrew the whole window each time and cost 1.8 % of a

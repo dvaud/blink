@@ -26,7 +26,7 @@ export function describeUpdate(status: UpdateStatus, now: number): { text: strin
         action: null,
       };
     case "ready":
-      return { text: `Blink ${status.version} is ready. It installs when Blink restarts.`, action: "install" };
+      return { text: `Blink ${status.version} is ready.`, action: "install" };
     case "failed":
       return { text: `Updating failed (${ago(now - status.checkedAt)}): ${status.message}`, action: "check" };
   }

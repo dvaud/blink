@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
@@ -19,15 +19,17 @@ import { CHIME_OPTIONS, chime } from "../effects/chime";
 import { acceleratorKeys, formatAccelerator, recordKey, speakAccelerator, type Platform } from "./shortcut";
 import { log } from "../lib/log";
 import { Onboarding, OnboardingCurtain } from "./Onboarding";
+import { REMIND_OPTIONS } from "./onboardingModel";
 import { SettingsQueue } from "./settingsQueue";
 import { PAGES, Sidebar, pageLabel, type Badge, type PageId } from "./Sidebar";
 import { NO_DEADLINES, deadlines, settle, untilNextSecond, type Deadlines } from "./countdown";
 import { startSky } from "./sky";
+import { stepped } from "./stepping";
 import { describeUpdate } from "./update";
 import { Week } from "./Week";
 import { WEEK, crossesMidnight, describeHoursBegin, minutesToTime, timeToMinutes, toggleDay } from "./workHours";
 
-/** How often the overview is read again on every page but "Smart pause" (every second). */
+/** How often the overview is read again on every page but "Advanced" (every second). */
 const OVERVIEW_EVERY_MS = 5000;
 
 const STATE_LABEL: Record<State, string> = {
@@ -55,7 +57,7 @@ const FIELD_LABEL: Record<string, string> = {
   preBreakWarningSecs: "The warning before a break",
   snoozeSecs: "Snooze time",
   "smartPause.idleThresholdSecs": "Away time",
-  excludedApps: "The list of excluded apps",
+  excludedApps: "The list of apps that pause Blink",
   workHours: "Work hours",
   "workHours.days": "Work days",
   "workHours.startMinute": "The start of work hours",
@@ -73,46 +75,43 @@ const SHORTCUTS: { key: keyof Settings["shortcuts"]; label: string }[] = [
   { key: "snoozeBreak", label: "Snooze break" },
 ];
 
-/** Whether reminders play while a fullscreen app (a film, a game, slides) is in front, or during a call. */
-const REMIND: { value: RemindPolicy; label: string }[] = [
-  { value: "never", label: "Never" },
-  { value: "minimal", label: "Only minimised" },
-  { value: "always", label: "Always" },
-];
-
+/** What the choice means for reminders over a fullscreen app. The words themselves are the tour's (`REMIND_OPTIONS`). */
 const FULLSCREEN_HINT: Record<RemindPolicy, string> = {
-  never: "Reminders wait while any fullscreen app is open, even on another display. After 2 hours they play minimised.",
-  minimal: "Shown as a thin line of light along the screen edges.",
-  always: "Breaks cover fullscreen apps as normal.",
+  never: "Reminders wait until the app is closed, for 2 hours at most.",
+  minimal: "A thin line of light on the screen edges.",
+  always: "Breaks cover the app.",
 };
 
 const CALLS_HINT: Record<RemindPolicy, string> = {
-  never: "Reminders wait while the microphone is in use. After 2 hours they play minimised.",
-  minimal: "Waits 1 minute after the microphone activates, then plays as a thin line on the screen edges.",
-  always: "Ignores microphone activity.",
+  never: "Reminders wait while the microphone is in use, for 2 hours at most.",
+  minimal: "A call is whenever the microphone is in use.",
+  always: "Breaks cover the call.",
 };
 
-/** Something the status says, and the page where it is decided. */
-type Note = { text: string; page?: PageId };
+/** The settings a note can lead to: the row's `data-setting`. */
+type SettingId = "fullscreen" | "calls" | "excludedApps" | "workHours" | "style" | "secondSnooze";
 
-/** Why reminders are waiting, and where that is decided. */
-const HOLD_REASON: Record<Hold, Note> = {
-  fullscreen: { text: "Reminders wait while a fullscreen app is open, also behind another window or on another display. To get them anyway, change “Remind on fullscreen”.", page: "reminders" },
-  call: { text: "Reminders wait while the microphone is in use. To get them anyway, change “Remind during calls”.", page: "smartPause" },
-  offHours: { text: "Outside your work hours no reminder comes by itself; screen time still counts. Breaks, the blink nudge and the shortcuts still work when you ask.", page: "hours" },
-  excludedApp: { text: "No reminder comes and no screen time counts while an app you excluded is open. To get reminders anyway, take it off the list.", page: "smartPause" },
-  tour: { text: "Reminders wait while the welcome tour is open, and start afresh when it closes." },
+/** Something the status says, and where it is decided. */
+type Note = { text: string; at?: { page: PageId; setting: SettingId } };
+
+const FULLSCREEN_SETTING = { page: "smartPause", setting: "fullscreen" } as const;
+const CALLS_SETTING = { page: "smartPause", setting: "calls" } as const;
+
+/** What reminders are waiting for (`headline`), and what the user can't tell from that. */
+const HOLD_REASON: Record<Hold, Note & { headline: string }> = {
+  fullscreen: { headline: "Waiting for a fullscreen app", text: "It may be behind another window or on another display.", at: FULLSCREEN_SETTING },
+  call: { headline: "Waiting for your call to end", text: "The microphone is in use.", at: CALLS_SETTING },
+  offHours: { headline: "Outside your work hours", text: "You're outside your work hours. Screen time still counts.", at: { page: "hours", setting: "workHours" } },
+  excludedApp: { headline: "Paused by an app", text: "No reminders, and no screen time counted.", at: { page: "smartPause", setting: "excludedApps" } },
+  tour: { headline: "Waiting for the welcome tour", text: "Reminders start afresh when it closes." },
 };
 
 /** Reminders waited so long that they now play anyway, minimised (`MAX_HOLD_MS` in the scheduler). Never the work hours or an excluded app: they are the user's choice, no signal. */
 const OUTLASTED_REASON: Partial<Record<Hold, Note>> = {
-  fullscreen: { text: "A fullscreen app has been open for over 2 hours. Reminders play minimised until it no longer is.", page: "reminders" },
-  call: { text: "The microphone has been in use for over 2 hours. Reminders play minimised until it no longer is.", page: "smartPause" },
-  tour: { text: "The welcome tour has been open for over 2 hours. Reminders play minimised until it closes." },
+  fullscreen: { text: "A fullscreen app has been open for over 2 hours, so reminders are minimised.", at: FULLSCREEN_SETTING },
+  call: { text: "The microphone has been in use for over 2 hours, so reminders are minimised.", at: CALLS_SETTING },
+  tour: { text: "The welcome tour has been open for over 2 hours, so reminders are minimised." },
 };
-
-/** What holds reminders because the user set it so: said plainly, not as something in the way. */
-const OWN_CHOICE: Hold[] = ["offHours", "excludedApp"];
 
 /** The settings kept under "Advanced" are away from their defaults. */
 const advancedInUse = (s: Settings) => s.style === "minimal" || s.strictMode || s.powerSaving;
@@ -194,7 +193,6 @@ function useSettings() {
   }, []);
 
   const change = useCallback((patch: (s: Settings) => Settings) => queue.current?.change(patch) ?? Promise.resolve(false), []);
-  /** Fields the last rejected change named. */
   /** Each field (or group) the last rejected change named, with why. */
   const invalid = new Map(isAppError(problem) && problem.code === "invalidSettings" ? problem.fields.map((f) => [f.field, describeProblems([f])]) : []);
   // One notice object per rejection: each rejection is a new error, so the same mistake made
@@ -234,6 +232,14 @@ export function App() {
   const [page, setPage] = useState<PageId>("overview");
   const headline = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  /** Opens a setting's page with the keyboard on it, which also shows which row it is. */
+  const goTo = useCallback((to: PageId, setting: SettingId) => {
+    setPage(to);
+    window.requestAnimationFrame(() => {
+      const control = document.querySelector<HTMLElement>(`main [data-setting="${setting}"] :is(input, select, button[aria-pressed="true"])`);
+      (control ?? title.current)?.focus({ focusVisible: true } as FocusOptions);
+    });
+  }, []);
   /** The page is scrolled: the bar with its name then covers what passes under it. */
   const [scrolled, setScrolled] = useState(false);
   const sky = useRef<HTMLDivElement>(null);
@@ -324,10 +330,6 @@ export function App() {
     interval: bad(`${group}.intervalSecs`),
     duration: bad(`${group}.durationSecs`),
   });
-  // As in the menu (`Status::can_pause`): a strict break can't be paused.
-  const current = overview?.status.current;
-  const strictBreak = current?.strict === true && current.phase === "break";
-
   const showOnboarding = Boolean(draft && overview && (tourOpen || (overview.welcome && !welcomed)));
   /** The tour fills the window: the first run's from the start, a replayed one once it is shown. */
   const tourOnScreen = showOnboarding && (!tourOpen || tourShown);
@@ -437,32 +439,14 @@ export function App() {
         <main aria-labelledby="page-title">
           {page === "overview" && overview && (
             <>
-              <StatusCard overview={overview} due={due} onDue={onDue} settings={saved} headline={headline} onPage={setPage}>
-                <div className="buttons" role="group" aria-label="Try it">
-                  <button tabIndex={0} onClick={() => act(api.testBlink)}>Blink nudge</button>
-                  <button tabIndex={0} onClick={() => act(() => api.takeBreak("short"))}>Eye break now</button>
-                  <button tabIndex={0} onClick={() => act(() => api.takeBreak("long"))}>Long break now</button>
-                  {overview.status.state === "paused" ? (
-                    <button tabIndex={0} className="primary" onClick={() => act(api.resume)}>Resume</button>
-                  ) : (
-                    <button tabIndex={0} disabled={strictBreak} aria-describedby={strictBreak ? "strict-pause" : undefined} onClick={() => act(() => api.pause(30))}>
-                      Pause 30 min
-                    </button>
-                  )}
-                </div>
-                {strictBreak && (
-                  <p className="hint" id="strict-pause">
-                    Strict mode: no pausing until this break ends.
-                  </p>
-                )}
-              </StatusCard>
+              <StatusCard overview={overview} due={due} onDue={onDue} settings={saved} headline={headline} onSetting={goTo} act={act} />
               <Week history={overview.history} firstDay={overview.firstDay} />
             </>
           )}
 
           {/* Both are needed: the platform decides how shortcuts are shown and which switches exist. */}
           {page !== "overview" && draft && overview && (
-            <Controls page={page} draft={draft} saved={saved} change={change} bad={bad} badExactly={(field) => invalid.get(field)} reminderErrors={reminderErrors} overview={overview} act={act} onOpenTour={() => setTourOpen(true)} />
+            <Controls page={page} draft={draft} saved={saved} change={change} bad={bad} badExactly={(field) => invalid.get(field)} reminderErrors={reminderErrors} overview={overview} act={act} onSetting={goTo} onOpenTour={() => setTourOpen(true)} />
           )}
         </main>
       </div>
@@ -485,12 +469,18 @@ function Controls(props: {
   reminderErrors: (group: string) => { interval?: string; duration?: string };
   overview: Overview;
   act: (action: () => Promise<void>) => Promise<void>;
+  onSetting: (page: PageId, setting: SettingId) => void;
   onOpenTour: () => void;
 }) {
   const { page, draft, saved, change, bad, reminderErrors, overview, act } = props;
   const platform: Platform = overview.platform;
   const mac = platform === "macos";
   const minimal = draft.style === "minimal";
+  const alwaysMinimised = (
+    <button type="button" tabIndex={0} className="link" onClick={() => props.onSetting("advanced", "style")}>
+      Always minimised
+    </button>
+  );
   /** Shortcuts that are set but couldn't be registered (another app has them). */
   const unavailable = overview.shortcutProblems;
 
@@ -500,44 +490,70 @@ function Controls(props: {
         <>
           <Group label="Reminders" className="table reminders">
             <div className="thead" aria-hidden="true">
-              <span>Reminder</span>
+              <span />
               <span>Every</span>
               <span>For</span>
               <span />
             </div>
             <ReminderRow
               name="Blink nudges"
+              hint="Light dips over the screen like an eyelid."
               value={draft.blink}
               invalid={reminderErrors("blink")}
-              durationUnit="s"
+              every={1}
+              lasts={{ unit: "s", step: 1 }}
               onChange={(patch) => change((s) => ({ ...s, blink: { ...s.blink, ...patch } }))}
             />
             <ReminderRow
               name="Eye breaks"
+              hint="A short look into the distance."
               value={draft.shortBreak}
               invalid={reminderErrors("shortBreak")}
-              durationUnit="s"
+              every={1}
+              lasts={{ unit: "s", step: 5 }}
               onChange={(patch) => change((s) => ({ ...s, shortBreak: { ...s.shortBreak, ...patch } }))}
             />
             <ReminderRow
               name="Long breaks"
+              hint="Time away from the desk."
               value={draft.longBreak}
               invalid={reminderErrors("longBreak")}
-              durationUnit="min"
+              every={5}
+              lasts={{ unit: "min", step: 1 }}
               onChange={(patch) => change((s) => ({ ...s, longBreak: { ...s.longBreak, ...patch } }))}
             />
           </Group>
-          <Group title="Fullscreen apps">
+          {/* What a minimised break doesn't have is switched off here, and why is said once. */}
+          <Group title="Breaks" hint={minimal ? <>{alwaysMinimised} is on: breaks have no warning and no chime.</> : undefined}>
+            <Field label="Warning before a break" hint="0 turns it off." disabled={minimal}>
+              {(describedBy) => (
+                <NumberInput label="Warning before a break, in seconds" describedBy={describedBy} disabled={minimal} value={draft.preBreakWarningSecs} unit="s" step={5} min={0} invalid={bad("preBreakWarningSecs")} onChange={(v) => change((s) => ({ ...s, preBreakWarningSecs: Math.round(v) }))} />
+              )}
+            </Field>
+            <Field label="Snooze for">
+              {(describedBy) => (
+                <NumberInput label="Snooze for, in minutes" describedBy={describedBy} value={draft.snoozeSecs / 60} unit="min" invalid={bad("snoozeSecs")} onChange={(v) => change((s) => ({ ...s, snoozeSecs: Math.round(v * 60) }))} />
+              )}
+            </Field>
+            <Toggle
+              setting="secondSnooze"
+              label="Minimise on second snooze"
+              hint={draft.strictMode && !minimal ? "Not in strict mode." : "The break comes back as a thin line on the screen edges."}
+              disabled={minimal || draft.strictMode}
+              checked={draft.minimiseOnSecondSnooze}
+              onChange={(minimiseOnSecondSnooze) => change((s) => ({ ...s, minimiseOnSecondSnooze }))}
+            />
             <Segmented
-              label="Remind on fullscreen"
-              hint={
-                minimal && draft.smartPause.fullscreen !== "never"
-                  ? "Overridden by “Always minimised” in Advanced."
-                  : FULLSCREEN_HINT[draft.smartPause.fullscreen]
-              }
-              value={draft.smartPause.fullscreen}
-              options={REMIND}
-              onChange={(fullscreen) => change((s) => ({ ...s, smartPause: { ...s.smartPause, fullscreen } }))}
+              label="Chime when a break ends"
+              disabled={minimal}
+              value={draft.breakEndSound ? draft.breakEndChime : "off"}
+              options={CHIMES}
+              onChange={(choice) => {
+                if (choice === "off") return void change((s) => ({ ...s, breakEndSound: false }));
+                // Choosing a sound plays it, also the one that is on already.
+                void chime(choice).catch((err) => log.warn(`no chime preview: ${errorMessage(err)}`));
+                void change((s) => ({ ...s, breakEndSound: true, breakEndChime: choice }));
+              }}
             />
           </Group>
         </>
@@ -553,97 +569,47 @@ function Controls(props: {
         />
       );
 
-    case "breaks":
-      return (
-        <>
-          <Group title="Timing">
-            <Field label="Warning before a break" hint={minimal ? "Minimised breaks start without one." : undefined}>
-              {(describedBy) => (
-                <NumberInput label="Warning before a break, in seconds" describedBy={describedBy} value={draft.preBreakWarningSecs} unit="s" invalid={bad("preBreakWarningSecs")} onChange={(v) => change((s) => ({ ...s, preBreakWarningSecs: Math.round(v) }))} />
-              )}
-            </Field>
-            <Field label="Snooze for">
-              {(describedBy) => (
-                <NumberInput label="Snooze for, in minutes" describedBy={describedBy} value={draft.snoozeSecs / 60} unit="min" step={0.5} invalid={bad("snoozeSecs")} onChange={(v) => change((s) => ({ ...s, snoozeSecs: Math.round(v * 60) }))} />
-              )}
-            </Field>
-            <Toggle
-              label="Minimise on second snooze"
-              hint={
-                minimal
-                  ? "Not used while “Always minimised” is on."
-                  : draft.strictMode
-                    ? "Not used in strict mode."
-                    : "After two snoozes in a row, the break plays as a thin line on the screen edges."
-              }
-              checked={draft.minimiseOnSecondSnooze}
-              onChange={(minimiseOnSecondSnooze) => change((s) => ({ ...s, minimiseOnSecondSnooze }))}
-            />
-          </Group>
-          <Group title="Sound">
-            <Toggle
-              label="Chime when a break ends"
-              hint={minimal ? "Minimised breaks play without sound." : undefined}
-              checked={draft.breakEndSound}
-              onChange={(breakEndSound) => change((s) => ({ ...s, breakEndSound }))}
-            />
-            <Segmented
-              label="Chime sound"
-              hint={draft.breakEndSound ? undefined : "Not used while “Chime when a break ends” is off."}
-              value={draft.breakEndChime}
-              options={CHIME_OPTIONS}
-              onChange={(breakEndChime) => {
-                void chime(breakEndChime).catch((err) => log.warn(`no chime preview: ${errorMessage(err)}`));
-                if (breakEndChime !== draft.breakEndChime) {
-                  void change((s) => ({ ...s, breakEndChime }));
-                }
-              }}
-            />
-          </Group>
-        </>
-      );
-
-    case "smartPause":
+    case "smartPause": {
+      const { idleEnabled, idleThresholdSecs, fullscreen, calls } = draft.smartPause;
+      const patchSmart = (patch: Partial<Settings["smartPause"]>) => change((s) => ({ ...s, smartPause: { ...s.smartPause, ...patch } }));
+      // The one choice "Always minimised" overrules, and the only time it has to be mentioned here.
+      const remindHint = (policy: RemindPolicy, hints: Record<RemindPolicy, string>) =>
+        minimal && policy === "always" ? <>Still minimised: {alwaysMinimised} is on.</> : hints[policy];
       return (
         <>
           <Group label="Smart pause">
-            <Toggle label="Pause while I'm away" checked={draft.smartPause.idleEnabled} onChange={(idleEnabled) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleEnabled } }))} />
-            <Field label="Away after" hint={draft.smartPause.idleEnabled ? undefined : "Not used while “Pause while I'm away” is off."}>
-              {(describedBy) => (
-                <NumberInput
-                  label="Away after, in minutes"
-                  describedBy={describedBy}
-                  value={draft.smartPause.idleThresholdSecs / 60}
-                  unit="min"
-                  step={0.5}
-                  invalid={bad("smartPause.idleThresholdSecs")}
-                  onChange={(v) => change((s) => ({ ...s, smartPause: { ...s.smartPause, idleThresholdSecs: Math.round(v * 60) } }))}
-                />
-              )}
-            </Field>
+            <AwayRow
+              enabled={idleEnabled}
+              minutes={idleThresholdSecs / 60}
+              invalid={bad("smartPause.idleThresholdSecs")}
+              onEnabled={(on) => patchSmart({ idleEnabled: on })}
+              onMinutes={(v) => patchSmart({ idleThresholdSecs: Math.round(v * 60) })}
+            />
             <Segmented
-              label="Remind during calls"
-              hint={
-                draft.style === "minimal" && draft.smartPause.calls !== "never"
-                  ? "Overridden by “Always minimised” in Advanced."
-                  : CALLS_HINT[draft.smartPause.calls]
-              }
-              value={draft.smartPause.calls}
+              setting="fullscreen"
+              label="Reminders in fullscreen apps"
+              hint={remindHint(fullscreen, FULLSCREEN_HINT)}
+              value={fullscreen}
               options={REMIND}
-              onChange={(calls) => change((s) => ({ ...s, smartPause: { ...s.smartPause, calls } }))}
+              onChange={(value) => patchSmart({ fullscreen: value })}
+            />
+            <Segmented
+              setting="calls"
+              label="Reminders during calls"
+              hint={remindHint(calls, CALLS_HINT)}
+              value={calls}
+              options={REMIND}
+              onChange={(value) => patchSmart({ calls: value })}
             />
           </Group>
           <ExcludedApps apps={draft.excludedApps} problem={bad("excludedApps")} onChange={(patch) => change((s) => ({ ...s, excludedApps: patch(s.excludedApps) }))} />
         </>
       );
+    }
 
     case "shortcuts":
       return (
-        <Group label="Keyboard shortcuts" className="table shortcuts" note="Global shortcuts work in any app. Click one and press the new keys. Backspace removes it, Esc cancels.">
-          <div className="thead" aria-hidden="true">
-            <span>Action</span>
-            <span>Shortcut</span>
-          </div>
+        <Group label="Keyboard shortcuts" className="table shortcuts" note="They work in any app. Click one to change it.">
           {SHORTCUTS.map(({ key, label }) => {
             const field = `shortcuts.${key}`;
             const taken = draft.shortcuts[key] === saved?.shortcuts[key] ? unavailable.find((p) => p.field === field) : undefined;
@@ -673,14 +639,14 @@ function Controls(props: {
             <Toggle label="Launch Blink at login" checked={draft.launchAtLogin} onChange={(launchAtLogin) => change((s) => ({ ...s, launchAtLogin }))} />
             <Toggle
               label={mac ? "Show Blink in the menu bar" : "Show Blink in the notification area"}
-              hint={`To reopen Settings later, launch Blink from ${mac ? "Spotlight or Applications" : "the Start menu"}.`}
+              hint={draft.menuBarIcon ? undefined : `To get back to this window, open Blink from ${mac ? "Spotlight or Applications" : "the Start menu"}.`}
               checked={draft.menuBarIcon}
               onChange={(menuBarIcon) => change((s) => ({ ...s, menuBarIcon }))}
             />
             {mac && (
               <Toggle
                 label="Show the time to the next break in the menu bar"
-                hint={draft.menuBarIcon ? undefined : "Not used while Blink is hidden from the menu bar."}
+                disabled={!draft.menuBarIcon}
                 checked={draft.menuBarTimer}
                 onChange={(menuBarTimer) => change((s) => ({ ...s, menuBarTimer }))}
               />
@@ -689,7 +655,7 @@ function Controls(props: {
           <Group title="Updates">
             <Toggle
               label="Update Blink automatically"
-              hint="Downloads in the background and installs on next restart."
+              hint="New versions install when Blink restarts."
               checked={draft.autoUpdate}
               onChange={(autoUpdate) => change((s) => ({ ...s, autoUpdate }))}
             />
@@ -707,7 +673,6 @@ function Controls(props: {
               <div className="row">
                 <span className="text">
                   <span>Blink keeps running when this window is closed</span>
-                  <small>{mac ? "It is not in the menu bar, so quit it here." : "It is not in the notification area, so quit it here."}</small>
                 </span>
                 <button tabIndex={0} onClick={() => act(quit)}>Quit Blink</button>
               </div>
@@ -721,15 +686,16 @@ function Controls(props: {
         <>
           <Group label="Advanced">
             <Toggle
+              setting="style"
               label="Always minimised"
-              hint="All reminders play as a thin line on the screen edges, with no warnings, sounds, or full-screen breaks."
+              hint="Every reminder is only a thin line of light on the screen edges."
               checked={minimal}
               onChange={(on) => change((s) => ({ ...s, style: on ? "minimal" : "full" }))}
             />
-            <Toggle label="Strict mode" hint="No skipping, snoozing or pausing during a break." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
+            <Toggle label="Strict mode" hint="Breaks can't be skipped, snoozed or paused." checked={draft.strictMode} onChange={(strictMode) => change((s) => ({ ...s, strictMode }))} />
             <Toggle
               label="Power saving"
-              hint="Lowers animation frame rate to save CPU and battery."
+              hint="Reminders move less smoothly and use less battery."
               checked={draft.powerSaving}
               onChange={(powerSaving) => change((s) => ({ ...s, powerSaving }))}
             />
@@ -756,39 +722,41 @@ function WorkHoursSection(props: {
   const daysLabel = useId();
   const daysHint = useId();
   const timesHint = useId();
+  const off = !hours.enabled;
   const timesNote = hours.endMinute === 0 ? "Ends at midnight." : crossesMidnight(hours) ? "Ends the next day." : undefined;
   return (
     <Group label="Work hours">
       <Toggle
+        setting="workHours"
         label="Remind me only during my work hours"
-        hint={hours.enabled ? "Outside these hours, automatic reminders pause. Screen time still counts, and manual breaks still work." : undefined}
+        hint="Screen time counts outside them too."
         checked={hours.enabled}
         onChange={(enabled) => onChange(() => ({ enabled }))}
       />
-      <div className="row segmented-field" role="group" aria-labelledby={daysLabel} aria-describedby={badDays ? daysHint : undefined}>
+      <div className={`row segmented-field ${off ? "off" : ""}`} role="group" aria-labelledby={daysLabel} aria-describedby={badDays ? daysHint : undefined}>
         <span className="text">
           <span id={daysLabel}>Days</span>
           {badDays && <small id={daysHint} className="problem">{badDays}</small>}
         </span>
         <span className={`segmented ${badDays ? "invalid" : ""}`}>
           {WEEK.map(({ day, short, name }) => (
-            <button key={day} type="button" tabIndex={0} aria-pressed={hours.days.includes(day)} onClick={() => onChange((h) => ({ days: toggleDay(h.days, day) }))}>
+            <button key={day} type="button" tabIndex={0} disabled={off} aria-pressed={hours.days.includes(day)} onClick={() => onChange((h) => ({ days: toggleDay(h.days, day) }))}>
               <span aria-hidden="true">{short}</span>
               <span className="sr-only">{name}</span>
             </button>
           ))}
         </span>
       </div>
-      <div className="row hours">
+      <div className={`row hours ${off ? "off" : ""}`}>
         <span className="text">
           <span>Hours</span>
           {timesNote && <small id={timesHint}>{timesNote}</small>}
         </span>
         <span className="reminder-fields">
           <span aria-hidden="true">from</span>
-          <TimeInput label="Work hours from" describedBy={timesNote ? timesHint : undefined} value={hours.startMinute} invalid={bad("workHours.startMinute")} onChange={(startMinute) => onChange(() => ({ startMinute }))} />
+          <TimeInput label="Work hours from" disabled={off} describedBy={timesNote ? timesHint : undefined} value={hours.startMinute} invalid={bad("workHours.startMinute")} onChange={(startMinute) => onChange(() => ({ startMinute }))} />
           <span aria-hidden="true">to</span>
-          <TimeInput label="Work hours to" describedBy={timesNote ? timesHint : undefined} value={hours.endMinute} invalid={bad("workHours.endMinute")} onChange={(endMinute) => onChange(() => ({ endMinute }))} />
+          <TimeInput label="Work hours to" disabled={off} describedBy={timesNote ? timesHint : undefined} value={hours.endMinute} invalid={bad("workHours.endMinute")} onChange={(endMinute) => onChange(() => ({ endMinute }))} />
         </span>
       </div>
     </Group>
@@ -800,7 +768,7 @@ function WorkHoursSection(props: {
  * field). Like `NumberInput` it applies when it is entered: on Return or on leaving the field, so
  * a half-typed time is never saved. Esc, or an emptied field, puts back the time in effect.
  */
-function TimeInput(props: { label: string; describedBy?: string; value: number; invalid?: string; onChange: (minute: number) => void }) {
+function TimeInput(props: { label: string; describedBy?: string; disabled: boolean; value: number; invalid?: string; onChange: (minute: number) => void }) {
   const { label, value, invalid, onChange } = props;
   const reasonId = useId();
   const [text, setText] = useState<string | null>(null);
@@ -815,6 +783,7 @@ function TimeInput(props: { label: string; describedBy?: string; value: number; 
       <input
         type="time"
         tabIndex={0}
+        disabled={props.disabled}
         step={60}
         aria-label={label}
         aria-describedby={[props.describedBy, invalid ? reasonId : null].filter(Boolean).join(" ") || undefined}
@@ -882,12 +851,11 @@ function ExcludedApps(props: {
   const choices = (open ?? []).filter((app) => !apps.some((excluded) => sameApp(excluded, app)));
   const none = open === null ? "Looking for open apps…" : open.length === 0 ? "No app is open" : "Every open app is on the list";
   return (
-    <Group title="Excluded apps" hint="Pauses reminders and screen time tracking while any of these apps are open.">
+    <Group title="Pause while these apps are open" hint="Reminders stop, and screen time isn't counted.">
       {apps.map((app) => (
         <div className="row" key={app.id}>
           <span className="text">
-            <span>{app.name}</span>
-            <small>{app.id}</small>
+            <span title={app.id}>{app.name}</span>
           </span>
           <button
             type="button"
@@ -903,17 +871,17 @@ function ExcludedApps(props: {
           </button>
         </div>
       ))}
-      <div className="row">
+      <div className="row" data-setting="excludedApps">
         <span className="text">
           <span id={labelId}>Add an app</span>
-          <small id={hintId} className={problem ? "problem" : undefined}>{problem ?? "Open the app, then choose it here."}</small>
+          {problem && <small id={hintId} className="problem">{problem}</small>}
         </span>
         <span className="select">
           <select
             ref={picker}
             tabIndex={0}
             aria-labelledby={labelId}
-            aria-describedby={hintId}
+            aria-describedby={problem ? hintId : undefined}
             aria-invalid={problem !== undefined}
             value=""
             onChange={(e) => {
@@ -937,20 +905,20 @@ function ExcludedApps(props: {
 /** What the detection reads right now: why reminders wait, or not. */
 function Detection({ signals, excludedApp, fullscreenElsewhere }: { signals: Overview["signals"]; excludedApp: string | null; fullscreenElsewhere: boolean }) {
   // In front: it decides what kind of reminder comes. Elsewhere: how it is drawn on that display,
-  // or, with "Never", that it waits.
+  // or, with `never`, that it waits.
   const fullscreen = signals.fullscreen ? "in front" : fullscreenElsewhere ? "other display" : signals.fullscreenOpen ? "in the background" : "no";
   return (
     <Group title="Detection right now" className="signals">
       <Signal label="Idle" value={`${Math.floor(signals.idleMs / 1000)} s`} />
       <Signal label="Fullscreen app" value={fullscreen} on={fullscreen !== "no"} />
       <Signal label="Microphone in use" value={signals.inCall ? "yes" : "no"} on={signals.inCall} />
-      <Signal label="Excluded app open" value={signals.excludedApp ? (excludedApp ?? "yes") : "no"} on={signals.excludedApp} />
+      <Signal label="Pausing app" value={signals.excludedApp ? (excludedApp ?? "yes") : "no"} on={signals.excludedApp} />
     </Group>
   );
 }
 
-/** What Blink is doing and why, with the things to try under it (`children`). */
-function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, children }: {
+/** What Blink is doing and why, and what can be done about it now: pause, start a reminder, or end the one that is on. */
+function StatusCard({ overview, due, onDue, settings, headline: ref, onSetting, act }: {
   overview: Overview;
   /** When its counts of time left run out (`countdown.ts`). */
   due: Deadlines;
@@ -958,20 +926,21 @@ function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, chi
   onDue: () => void;
   settings: Settings | null;
   headline: RefObject<HTMLDivElement | null>;
-  onPage: (page: PageId) => void;
-  children: ReactNode;
+  onSetting: (page: PageId, setting: SettingId) => void;
+  act: (action: () => Promise<void>) => Promise<void>;
 }) {
   const { status, signals } = overview;
+  const startLabel = useId();
   // Why reminders are waiting or look different, so that silence is never a mystery.
   let note: Note | null = null;
-  if (status.heldBy === "call" && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use. Reminders wait for a minute, then play minimised.", page: "smartPause" };
+  if (status.heldBy === "call" && settings?.smartPause.calls === "minimal") note = { text: "If it stays in use for a minute, reminders come minimised.", at: CALLS_SETTING };
   else if (status.heldBy) note = HOLD_REASON[status.heldBy];
   else if (status.outlasted) note = OUTLASTED_REASON[status.outlasted] ?? null;
-  else if (settings?.style === "minimal") note = { text: "Reminders are always minimised: a thin line of light on the screen edges.", page: "advanced" };
-  else if (status.minimisedBySnooze) note = { text: "Snoozed twice: this break is minimised, a thin line of light on the screen edges.", page: "breaks" };
-  else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front: reminders are minimised.", page: "reminders" };
-  else if (signals.inCall && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use: reminders are minimised.", page: "smartPause" };
-  else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display: reminders are minimised there.", page: "reminders" };
+  else if (settings?.style === "minimal") note = { text: "Reminders are always minimised.", at: { page: "advanced", setting: "style" } };
+  else if (status.minimisedBySnooze) note = { text: "Snoozed twice, so this break is minimised.", at: { page: "reminders", setting: "secondSnooze" } };
+  else if (signals.fullscreen && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is in front, so reminders are minimised.", at: FULLSCREEN_SETTING };
+  else if (signals.inCall && settings?.smartPause.calls === "minimal") note = { text: "The microphone is in use, so reminders are minimised.", at: CALLS_SETTING };
+  else if (overview.fullscreenElsewhere && settings?.smartPause.fullscreen === "minimal") note = { text: "A fullscreen app is on another display, so reminders are minimised there.", at: FULLSCREEN_SETTING };
   let headline: ReactNode = STATE_LABEL[status.state];
   if (status.state === "working" && status.nextBreak) {
     headline = (
@@ -981,6 +950,10 @@ function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, chi
     );
   } else if (status.state === "working") {
     headline = "Breaks are off";
+  } else if (status.state === "idle") {
+    headline = "Paused while you're away";
+  } else if (status.state === "busy" && status.heldBy) {
+    headline = status.heldBy === "call" && settings?.smartPause.calls === "minimal" ? "Microphone in use" : HOLD_REASON[status.heldBy].headline;
   } else if (status.state === "offHours") {
     headline = status.hoursBegin ? `Back ${describeHoursBegin(status.hoursBegin)}` : STATE_LABEL.offHours;
   } else if (status.state === "excluded") {
@@ -996,33 +969,102 @@ function StatusCard({ overview, due, onDue, settings, headline: ref, onPage, chi
   } else if (status.current) {
     headline = (
       <>
-        {status.current.phase === "break" ? "Break ends" : "Break starts"} in <Remaining ms={0} until={due.current} onDue={onDue} />
+        {status.current.kind === "long" ? "Long break" : "Eye break"} {status.current.phase === "break" ? "ends" : "starts"} in <Remaining ms={0} until={due.current} onDue={onDue} />
       </>
     );
   }
+  // As the tray's menu (`Status::can_pause`, `can_end`): a break in strict mode can't be ended or paused.
+  const { current } = status;
+  const strictBreak = current?.strict === true && current.phase === "break";
   return (
-    <section className="hero status" aria-label="Status">
-      <div className="headline" ref={ref} tabIndex={-1}>{headline}</div>
-      {status.nextBlinkInMs !== null && (
-        <div className="sub">
-          Next blink nudge in <Remaining ms={status.nextBlinkInMs} until={due.nextBlink} onDue={onDue} />
-        </div>
-      )}
+    <section className="rows status" aria-label="Status">
+      <div className="row status-head">
+        <span className="text">
+          <span className="headline" ref={ref} tabIndex={-1}>{headline}</span>
+          {/* Held reminders don't come when their count says: the headline says what they wait for. */}
+          {status.nextBlinkInMs !== null && status.state === "working" && (
+            <span className="sub">
+              Blink nudge in <Remaining ms={status.nextBlinkInMs} until={due.nextBlink} onDue={onDue} />
+            </span>
+          )}
+        </span>
+        {status.state === "paused" ? (
+          <button tabIndex={0} className="primary" onClick={() => act(api.resume)}>Resume</button>
+        ) : (
+          !strictBreak && <PauseMenu act={act} />
+        )}
+      </div>
       {note && (
-        <div className={`note ${status.heldBy && !OWN_CHOICE.includes(status.heldBy) ? "held" : ""}`}>
-          {note.text}
-          {note.page && (
-            <>
-              {" "}
-              <button type="button" tabIndex={0} className="link" onClick={() => onPage(note.page!)}>
-                Open {pageLabel(note.page)}
-              </button>
-            </>
+        <div className="row note">
+          <span className="text">
+            <span>{note.text}</span>
+          </span>
+          {note.at && (
+            <button type="button" tabIndex={0} className="link" onClick={() => onSetting(note.at!.page, note.at!.setting)}>
+              Open {pageLabel(note.at.page)}
+            </button>
           )}
         </div>
       )}
-      {children}
+      {strictBreak ? (
+        <div className="row note">
+          <span className="text">
+            <span>Strict mode: this break can't be skipped, snoozed or paused.</span>
+          </span>
+        </div>
+      ) : (
+        <div className="row start" role="group" aria-labelledby={startLabel}>
+          <span className="text">
+            <span id={startLabel}>{current ? (current.phase === "break" ? "This break" : "The next break") : "Start now"}</span>
+          </span>
+          <span className="buttons">
+            {current ? (
+              <>
+                {current.phase === "warning" && <button tabIndex={0} onClick={() => act(() => api.takeBreak(current.kind))}>Start now</button>}
+                <button tabIndex={0} onClick={() => act(api.snoozeBreak)}>Snooze</button>
+                <button tabIndex={0} onClick={() => act(api.skipBreak)}>Skip</button>
+              </>
+            ) : (
+              <>
+                <button tabIndex={0} onClick={() => act(api.testBlink)}>Blink nudge</button>
+                <button tabIndex={0} onClick={() => act(() => api.takeBreak("short"))}>Eye break</button>
+                <button tabIndex={0} onClick={() => act(() => api.takeBreak("long"))}>Long break</button>
+              </>
+            )}
+          </span>
+        </div>
+      )}
     </section>
+  );
+}
+
+/** How long to pause: the tray menu's choices, in its words. */
+const PAUSES: { id: string; label: string; start: () => Promise<void> }[] = [
+  { id: "30", label: "For 30 minutes", start: () => api.pause(30) },
+  { id: "60", label: "For 1 hour", start: () => api.pause(60) },
+  { id: "tomorrow", label: "Until tomorrow", start: api.pauseUntilTomorrow },
+  { id: "open", label: "Until I resume", start: () => api.pause(null) },
+];
+
+/** "Pause", which opens the system's own menu of lengths. Choosing one pauses at once. */
+function PauseMenu({ act }: { act: (action: () => Promise<void>) => Promise<void> }) {
+  return (
+    <span className="select pause">
+      <select
+        tabIndex={0}
+        aria-label="Pause"
+        value=""
+        onChange={(e) => {
+          const pause = PAUSES.find((p) => p.id === e.target.value);
+          if (pause) void act(pause.start);
+        }}
+      >
+        <option value="" disabled hidden>Pause</option>
+        {PAUSES.map(({ id, label }) => (
+          <option key={id} value={id}>{label}</option>
+        ))}
+      </select>
+    </span>
   );
 }
 
@@ -1077,7 +1119,7 @@ function Signal({ label, value, on = false }: { label: string; value: string; on
  * A group of rows in one panel, under its title. A group that is all of its page has no title
  * to show (the page's says it) and takes a `label` instead. `note` is small print under the panel.
  */
-function Group({ title, label, hint, note, className = "", children }: { title?: string; label?: string; hint?: string; note?: string; className?: string; children: ReactNode }) {
+function Group({ title, label, hint, note, className = "", children }: { title?: string; label?: string; hint?: ReactNode; note?: string; className?: string; children: ReactNode }) {
   const id = useId();
   return (
     <section className="group" aria-labelledby={title ? id : undefined} aria-label={title ? undefined : label}>
@@ -1096,13 +1138,13 @@ function Group({ title, label, hint, note, className = "", children }: { title?:
 /**
  * A labelled row with one control. The control gets the id of the hint, to use as its
  * description. `labelable` is false for controls a `<label>` can't name (the shortcut field):
- * those name themselves.
+ * those name themselves. `disabled` is for the row's text; the control is told on its own.
  */
-function Field({ label, hint, labelable = true, className = "row", children }: { label: string; hint?: string; labelable?: boolean; className?: string; children: (describedBy: string | undefined) => ReactNode }) {
+function Field({ label, hint, labelable = true, disabled = false, className = "row", children }: { label: string; hint?: string; labelable?: boolean; disabled?: boolean; className?: string; children: (describedBy: string | undefined) => ReactNode }) {
   const hintId = useId();
   const Row = labelable ? "label" : "div";
   return (
-    <Row className={`field ${className}`}>
+    <Row className={`field ${className} ${disabled ? "off" : ""}`}>
       <span className="text">
         <span>{label}</span>
         {hint && <small id={hintId}>{hint}</small>}
@@ -1176,6 +1218,8 @@ function ShortcutInput(props: {
   const recordingRef = useRef(false);
   const problemId = useId();
   const unavailableId = useId();
+  /** The key that removes the shortcut, by the name on the keyboard. */
+  const removeKey = platform === "macos" ? "Delete" : "Backspace";
 
   /** Starts or ends recording. Resolves once the app has its shortcuts back (or off). */
   const setActive = useCallback(async (active: boolean, news = "") => {
@@ -1184,9 +1228,9 @@ function ShortcutInput(props: {
     setRecording(active);
     setHeld("");
     setProblem(null);
-    setSpokenNews(active ? "Recording. Press the new keys; Escape cancels, Backspace removes the shortcut." : news);
+    setSpokenNews(active ? `Recording. Press the new keys; Escape cancels, ${removeKey} removes the shortcut.` : news);
     await enqueueRecordShortcut(active);
-  }, []);
+  }, [removeKey]);
   /**
    * Ends recording, then saves: while recording, the app registers no shortcuts, so a shortcut
    * saved before the end would not be tried, and one another app holds would be accepted. The
@@ -1236,8 +1280,14 @@ function ShortcutInput(props: {
       <kbd>{key}</kbd>
     </Fragment>
   ));
-  const shown = recording ? (held ? <>{caps}…</> : "Press keys…") : value ? caps : "Add shortcut";
-  const spoken = recording ? "recording" : value ? speakAccelerator(value, platform) : "none";
+  const ways = `${value ? `${removeKey} removes it, ` : ""}Esc cancels`;
+  const prompt = (
+    <>
+      Press the new keys <small>{ways}</small>
+    </>
+  );
+  const shown = recording ? (held ? <>{caps}…</> : prompt) : value ? caps : "Add shortcut";
+  const spoken = recording ? (held ? "recording" : `Press the new keys ${ways}`) : value ? speakAccelerator(value, platform) : "none";
   const described = [props.describedBy, problem && recording ? problemId : null, unavailable && !recording ? unavailableId : null].filter(Boolean).join(" ");
   return (
     <span className="shortcut-wrap">
@@ -1276,16 +1326,20 @@ function ReminderRow(props: {
   value: ReminderSettings;
   /** Which of the two numbers the last rejected change named. */
   invalid: { interval?: string; duration?: string };
-  durationUnit: "s" | "min";
+  /** The step of the interval's arrows, in minutes. */
+  every: number;
+  /** The unit the duration is set in, and the step of its arrows. */
+  lasts: { unit: "s" | "min"; step: number };
   /** Changes some of the reminder's fields, and only those: the others keep what is in effect. */
   onChange: (patch: Partial<ReminderSettings>) => void;
 }) {
-  const { name, value, invalid, onChange, durationUnit } = props;
-  const durationFactor = durationUnit === "min" ? 60 : 1;
+  const { name, value, invalid, onChange, every, lasts } = props;
+  const durationFactor = lasts.unit === "min" ? 60 : 1;
+  const off = !value.enabled;
   const nameId = useId();
   const hintId = useId();
   return (
-    <div className="trow reminder">
+    <div className={`trow reminder ${off ? "off" : ""}`}>
       <span className="text">
         <span id={nameId}>{name}</span>
         {props.hint && <small id={hintId}>{props.hint}</small>}
@@ -1293,13 +1347,14 @@ function ReminderRow(props: {
       {/* The words stand in for the column headings where the table is too narrow for them. */}
       <span className="reminder-fields">
         <span className="word" aria-hidden="true">every</span>
-        <NumberInput label={`${name}: every how many minutes`} value={value.intervalSecs / 60} unit="min" step={0.5} invalid={invalid.interval} onChange={(v) => onChange({ intervalSecs: Math.round(v * 60) })} />
+        <NumberInput label={`${name}: every how many minutes`} disabled={off} value={value.intervalSecs / 60} unit="min" step={every} invalid={invalid.interval} onChange={(v) => onChange({ intervalSecs: Math.round(v * 60) })} />
         <span className="word" aria-hidden="true">for</span>
         <NumberInput
-          label={`${name}: for how many ${durationUnit === "min" ? "minutes" : "seconds"}`}
+          label={`${name}: for how many ${lasts.unit === "min" ? "minutes" : "seconds"}`}
+          disabled={off}
           value={value.durationSecs / durationFactor}
-          unit={durationUnit}
-          step={durationUnit === "min" ? 0.5 : 1}
+          unit={lasts.unit}
+          step={lasts.step}
           invalid={invalid.duration}
           onChange={(v) => onChange({ durationSecs: Math.round(v * durationFactor) })}
         />
@@ -1309,10 +1364,33 @@ function ReminderRow(props: {
   );
 }
 
+/** "Pause while I'm away": how long without input counts as away, and the switch, in one row. */
+function AwayRow(props: { enabled: boolean; minutes: number; invalid: string | undefined; onEnabled: (on: boolean) => void; onMinutes: (v: number) => void }) {
+  const { enabled, minutes, invalid, onEnabled, onMinutes } = props;
+  const labelId = useId();
+  const hintId = useId();
+  return (
+    <div className={`row away ${enabled ? "" : "off"}`}>
+      <span className="text">
+        <span id={labelId}>Pause while I'm away</span>
+        <small id={hintId}>After this long without keyboard or mouse.</small>
+      </span>
+      <NumberInput label="Away after, in minutes" describedBy={hintId} disabled={!enabled} value={minutes} unit="min" invalid={invalid} onChange={onMinutes} />
+      <Switch labelledBy={labelId} describedBy={hintId} checked={enabled} onChange={onEnabled} />
+    </div>
+  );
+}
+
+/** Holding an arrow of a number field down: the first repeat comes after a moment, the others quickly. */
+const REPEAT_AFTER_MS = 400;
+const REPEAT_EVERY_MS = 70;
+
 /**
  * A number that applies when it is entered: on Return, Tab or clicking elsewhere, as in a macOS
- * settings window, and with each step of the arrow keys or the stepper arrows. Esc puts back the
- * value in effect; so does an empty or unreadable field.
+ * settings window, and with each step of the arrow keys or the field's arrows. Esc puts back the
+ * value in effect; so does an empty or unreadable field. The arrows are the window's own: WebKit
+ * and Chromium draw theirs differently, between the number and its unit, and step by the same
+ * amount as may be typed. Any number can be typed; `step` is for the arrows.
  */
 function NumberInput(props: {
   label: string;
@@ -1320,70 +1398,89 @@ function NumberInput(props: {
   value: number;
   unit: string;
   step?: number;
+  /** Where the arrows stop going down; one step, unless 0 means something. */
+  min?: number;
+  disabled?: boolean;
   /** Why the app rejected the last value entered here; the field is marked and describes it. */
   invalid?: string;
   onChange: (v: number) => void;
 }) {
-  const { label, value, unit, step = 1, invalid, onChange } = props;
+  const { label, value, unit, step = 1, min = step, disabled = false, invalid, onChange } = props;
   const reasonId = useId();
+  const field = useRef<HTMLInputElement>(null);
   const shown = Number.isFinite(value) ? String(+value.toFixed(2)) : "";
   // The text being typed, so the field can be empty or half-typed ("1.") without snapping back.
   const [text, setText] = useState<string | null>(null);
-  /** The arrow keys or the stepper arrows are changing the number. */
-  const stepping = useRef(false);
   const commit = (input: HTMLInputElement) => {
     // Entered again unchanged still counts: it clears a mark left by a rejected value.
     if (text !== null && text.trim() !== "" && Number.isFinite(input.valueAsNumber)) onChange(readable(input.valueAsNumber));
     setText(null);
   };
+  /** One step from the number shown, typed or in effect. */
+  const move = (direction: 1 | -1) => {
+    const from = field.current?.valueAsNumber ?? NaN;
+    const next = stepped(Number.isFinite(from) ? from : value, step, direction, min);
+    setText(null);
+    if (next !== value) onChange(next);
+  };
+  // A held arrow steps from the latest number, not from the one it was pressed at.
+  const latest = useRef(move);
+  latest.current = move;
+  const repeat = useRef<number | undefined>(undefined);
+  const release = useCallback(() => {
+    window.clearTimeout(repeat.current);
+    window.removeEventListener("pointerup", release);
+    window.removeEventListener("pointercancel", release);
+  }, []);
+  useEffect(() => release, [release]);
+  const press = (direction: 1 | -1) => (e: ReactPointerEvent) => {
+    // Not a right click. The press leaves the keyboard where it is, then takes it to the number.
+    if (e.button !== 0 || disabled) return;
+    e.preventDefault();
+    field.current?.focus();
+    release();
+    const again = (after: number) => {
+      latest.current(direction);
+      repeat.current = window.setTimeout(() => again(REPEAT_EVERY_MS), after);
+    };
+    again(REPEAT_AFTER_MS);
+    // Released anywhere, also outside the field after dragging out of it.
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+  };
   return (
     <span className={`number ${invalid ? "invalid" : ""}`}>
       <input
+        ref={field}
         type="number"
+        disabled={disabled}
         aria-label={label}
         // The reason stays with the field after the notice is put away.
         aria-describedby={[props.describedBy, invalid ? reasonId : null].filter(Boolean).join(" ") || undefined}
         aria-invalid={invalid !== undefined}
         title={invalid}
         min={0}
-        step={step}
+        step="any"
         value={text ?? shown}
-        onChange={(e) => {
-          if (stepping.current && Number.isFinite(e.target.valueAsNumber)) {
-            onChange(readable(e.target.valueAsNumber));
-            setText(null);
-          } else {
-            setText(e.target.value);
-          }
-        }}
-        // A press on the stepper arrows steps until it is released (a click to type in the field
-        // is released before any typing). Not a right click: it opens the menu with Paste, and
-        // pasted text waits for Return like typed text.
-        onPointerDown={(e) => {
-          stepping.current = e.button === 0;
-          // Released anywhere, also outside the field after dragging out of it.
-          window.addEventListener("pointerup", () => (stepping.current = false), { once: true });
-        }}
-        onPointerCancel={() => {
-          stepping.current = false;
-        }}
+        onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          stepping.current = e.key === "ArrowUp" || e.key === "ArrowDown";
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            move(e.key === "ArrowUp" ? 1 : -1);
+          }
           if (e.key === "Enter") commit(e.currentTarget);
           if (e.key === "Escape") {
             e.preventDefault();
             setText(null);
           }
         }}
-        onKeyUp={() => {
-          stepping.current = false;
-        }}
-        onBlur={(e) => {
-          stepping.current = false;
-          commit(e.currentTarget);
-        }}
+        onBlur={(e) => commit(e.currentTarget)}
       />
       <span className="unit" aria-hidden="true">{unit}</span>
+      <span className="steps" aria-hidden="true">
+        <i onPointerDown={press(1)} />
+        <i onPointerDown={press(-1)} />
+      </span>
       {invalid && <span className="sr-only" id={reasonId}>{invalid}</span>}
     </span>
   );
@@ -1397,20 +1494,23 @@ function NumberInput(props: {
  */
 const readable = (n: number) => (n < 0 ? 1_000_000 : Math.min(n, 1_000_000));
 
+type Choice<T extends string> = { value: T; label: string; icon?: ReactNode };
+
 /** A choice between a few options, all in view: one of them is pressed. */
-function Segmented<T extends string>(props: { label: string; hint?: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }) {
-  const { label, hint, value, options, onChange } = props;
+function Segmented<T extends string>(props: { label: string; hint?: ReactNode; setting?: SettingId; disabled?: boolean; value: T; options: readonly Choice<T>[]; onChange: (v: T) => void }) {
+  const { label, hint, setting, disabled = false, value, options, onChange } = props;
   const labelId = useId();
   const hintId = useId();
   return (
-    <div className="row segmented-field" role="group" aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined}>
+    <div className={`row segmented-field ${disabled ? "off" : ""}`} data-setting={setting} role="group" aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined}>
       <span className="text">
         <span id={labelId}>{label}</span>
         {hint && <small id={hintId}>{hint}</small>}
       </span>
       <span className="segmented">
         {options.map((option) => (
-          <button key={option.value} type="button" tabIndex={0} aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+          <button key={option.value} type="button" tabIndex={0} disabled={disabled} aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+            {option.icon}
             {option.label}
           </button>
         ))}
@@ -1419,12 +1519,32 @@ function Segmented<T extends string>(props: { label: string; hint?: string; valu
   );
 }
 
+/** A small screen: empty, with light round its edges, or covered. What "Minimised" means, without a sentence. */
+const SCREEN: Record<RemindPolicy, ReactNode> = {
+  never: <rect x="1" y="1" width="14" height="10" rx="2" fill="none" stroke="currentColor" />,
+  minimal: <rect x="1.4" y="1.4" width="13.2" height="9.2" rx="1.6" fill="none" stroke="currentColor" strokeWidth="2.25" />,
+  always: <rect x="0.5" y="0.5" width="15" height="11" rx="2.5" fill="currentColor" />,
+};
+
+/** The tour's choices, each with its picture. */
+const REMIND: Choice<RemindPolicy>[] = REMIND_OPTIONS.map((option) => ({
+  ...option,
+  icon: (
+    <svg viewBox="0 0 16 12" aria-hidden="true">
+      {SCREEN[option.value]}
+    </svg>
+  ),
+}));
+
+/** The chime a break ends with; "Off" is `breakEndSound`, the others are `breakEndChime`. */
+const CHIMES: Choice<"off" | Settings["breakEndChime"]>[] = [{ value: "off", label: "Off" }, ...CHIME_OPTIONS];
+
 /** A row with a switch at its end. The hint is the switch's description, not part of its name. */
-function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ label, hint, setting, disabled = false, checked, onChange }: { label: string; hint?: string; setting?: SettingId; disabled?: boolean; checked: boolean; onChange: (v: boolean) => void }) {
   const labelId = useId();
   const hintId = useId();
   return (
-    <label className="row toggle">
+    <label className={`row toggle ${disabled ? "off" : ""}`} data-setting={setting}>
       <span className="text">
         <span id={labelId}>{label}</span>
         {hint && <small id={hintId}>{hint}</small>}
@@ -1435,6 +1555,7 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
         tabIndex={0}
         aria-labelledby={labelId}
         aria-describedby={hint ? hintId : undefined}
+        disabled={disabled}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />

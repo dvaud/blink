@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { api, errorMessage, formatSpan, type HistoryDay } from "../lib/api";
 import { log } from "../lib/log";
-import { axisMax, count, dayOfMonth, fullDay, maxWeeksBack, weekday, weekTitle, weekTotals } from "./weekStats";
+import { axisMax, count, dayOfMonth, maxWeeksBack, shortDay, weekday, weekTitle, weekTotals, type WeekTotals } from "./weekStats";
 
 /**
- * Screen time per day for the last seven days, with the week's totals. Pointing at (or tabbing
- * to) a day shows its numbers in the line under the chart; today's are shown otherwise. The
- * arrows step back through earlier weeks, as far as the oldest day on record.
+ * Screen time per day for the last seven days, and under it the numbers of one day next to the
+ * week's. The day is today, or the one pointed at (or tabbed to). The arrows step back through
+ * earlier weeks, as far as the oldest day on record.
  */
 export function Week({ history, firstDay }: { history: HistoryDay[]; firstDay: string | null }) {
   const [picked, setPicked] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export function Week({ history, firstDay }: { history: HistoryDay[]; firstDay: s
     return (
       <section className="group week" aria-labelledby="week-title">
         {header}
-        <p className="rows empty">Your screen time and breaks show here, day by day, once you've used Blink for a while.</p>
+        <p className="rows empty">Your screen time and breaks will show here.</p>
       </section>
     );
   }
@@ -74,14 +74,9 @@ export function Week({ history, firstDay }: { history: HistoryDay[]; firstDay: s
   return (
     <section className="group week" aria-labelledby="week-title">
       {header}
-      <div className="rows tiles">
-        <Tile label="Screen time" value={formatSpan(totals.activeMs)} />
-        <Tile label="Breaks taken" value={String(totals.breaksCompleted)} notes={[`${totals.breaksWorkedThrough} worked through`, `${totals.breaksSkipped} skipped`]} />
-        <Tile label="Blink nudges" value={String(totals.blinkNudges)} />
-      </div>
-
       <div className="rows plot-panel">
         <WeekChart days={days} today={today} shown={shown} top={top} setPicked={setPicked} />
+        <Numbers day={{ name: shown === today ? "Today" : shortDay(shown.date), stats: shown.stats }} week={totals} />
       </div>
     </section>
   );
@@ -101,49 +96,37 @@ function StepButton({ label, enabled, onClick, children }: { label: string; enab
 
 function WeekChart({ days, today, shown, top, setPicked }: { days: HistoryDay[]; today: HistoryDay | null; shown: HistoryDay; top: number; setPicked: (date: string | null) => void }) {
   return (
-    <>
-      <div className="chart">
-        <div className="scale" aria-hidden="true">
-          <span>{formatSpan(top)}</span>
-          <span>{formatSpan(top / 2)}</span>
-          <span>0</span>
-        </div>
-        <div className="plot">
-          {days.map((day) => {
-            const isToday = day === today;
-            const share = Math.min(1, day.stats.activeMs / top);
-            return (
-              <button
-                key={day.date}
-                type="button"
-                className={`day ${isToday ? "today" : ""} ${day === shown ? "shown" : ""}`}
-                tabIndex={0}
-                aria-label={describe(day, isToday)}
-                onPointerEnter={() => setPicked(day.date)}
-                onPointerLeave={() => setPicked(null)}
-                onFocus={() => setPicked(day.date)}
-                onBlur={() => setPicked(null)}
-              >
-                <span className="track">
-                  {day.stats.activeMs > 0 && <span className="bar" style={{ height: `max(2px, ${share * 100}%)` }} />}
-                </span>
-                <span className="name">{isToday ? "Today" : weekday(day.date)}</span>
-              </button>
-            );
-          })}
-        </div>
+    <div className="chart">
+      <div className="scale" aria-hidden="true">
+        <span>{formatSpan(top)}</span>
+        <span>{formatSpan(top / 2)}</span>
+        <span>0</span>
       </div>
-
-      <p className="readout">
-        <b className="when">{shown === today ? "Today" : fullDay(shown.date)}</b>
-        <span><b>{formatSpan(shown.stats.activeMs)}</b> screen time</span>
-        <span><b>{shown.stats.breaksCompleted}</b> {shown.stats.breaksCompleted === 1 ? "break" : "breaks"} taken</span>
-        <span><b>{shown.stats.breaksWorkedThrough}</b> worked through</span>
-        <span><b>{shown.stats.breaksSkipped}</b> skipped</span>
-        <span><b>{shown.stats.breaksSnoozed}</b> snoozed</span>
-        <span><b>{shown.stats.blinkNudges}</b> {shown.stats.blinkNudges === 1 ? "nudge" : "nudges"}</span>
-      </p>
-    </>
+      <div className="plot">
+        {days.map((day) => {
+          const isToday = day === today;
+          const share = Math.min(1, day.stats.activeMs / top);
+          return (
+            <button
+              key={day.date}
+              type="button"
+              className={`day ${isToday ? "today" : ""} ${day === shown ? "shown" : ""}`}
+              tabIndex={0}
+              aria-label={describe(day, isToday)}
+              onPointerEnter={() => setPicked(day.date)}
+              onPointerLeave={() => setPicked(null)}
+              onFocus={() => setPicked(day.date)}
+              onBlur={() => setPicked(null)}
+            >
+              <span className="track">
+                {day.stats.activeMs > 0 && <span className="bar" style={{ height: `max(2px, ${share * 100}%)` }} />}
+              </span>
+              <span className="name">{isToday ? "Today" : weekday(day.date)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -159,14 +142,41 @@ function describe({ date, stats }: HistoryDay, isToday: boolean): string {
   ].join(", ");
 }
 
-function Tile({ label, value, notes = [] }: { label: string; value: string; notes?: string[] }) {
+/** What is counted, as the table names it. */
+const COLUMNS: { label: string; of: (stats: WeekTotals) => string }[] = [
+  { label: "Screen time", of: (s) => formatSpan(s.activeMs) },
+  { label: "Breaks taken", of: (s) => String(s.breaksCompleted) },
+  { label: "Worked through", of: (s) => String(s.breaksWorkedThrough) },
+  { label: "Skipped", of: (s) => String(s.breaksSkipped) },
+  { label: "Snoozed", of: (s) => String(s.breaksSnoozed) },
+  { label: "Nudges", of: (s) => String(s.blinkNudges) },
+];
+
+/**
+ * One day's numbers over the week's, so each name stands there once. The rows are drawn as columns
+ * where the window is narrow (`.numbers` in settings.css); the roles say it is a table either way.
+ */
+function Numbers({ day, week }: { day: { name: string; stats: WeekTotals }; week: WeekTotals }) {
   return (
-    <div className="tile">
-      <span>{label}</span>
-      <b>{value}</b>
-      {notes.map((note) => (
-        <small key={note}>{note}</small>
-      ))}
+    <div className="numbers" role="table" aria-labelledby="week-title">
+      <div role="row" className="names">
+        <span role="cell" />
+        {COLUMNS.map(({ label }) => (
+          <span key={label} role="columnheader">{label}</span>
+        ))}
+      </div>
+      <div role="row" className="day-row">
+        <span role="rowheader">{day.name}</span>
+        {COLUMNS.map(({ label, of }) => (
+          <span key={label} role="cell">{of(day.stats)}</span>
+        ))}
+      </div>
+      <div role="row" className="week-row">
+        <span role="rowheader">7 days</span>
+        {COLUMNS.map(({ label, of }) => (
+          <span key={label} role="cell">{of(week)}</span>
+        ))}
+      </div>
     </div>
   );
 }

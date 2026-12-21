@@ -155,16 +155,18 @@ async function sidebarKeys(page) {
   if ((await title()) !== "Overview") failures.push(`Home shows "${await title()}"`);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  if ((await page.getByRole("main").getAttribute("aria-labelledby")) !== "page-title" || (await title()) !== "Breaks") failures.push("the main region isn't named by the page shown");
+  if ((await page.getByRole("main").getAttribute("aria-labelledby")) !== "page-title" || (await title()) !== "Work hours") failures.push("the main region isn't named by the page shown");
   return failures;
 }
 
-/** A note about held reminders links to the page where that is decided. */
+/** A note about held reminders leads to the setting that decides it, with the keyboard on its choice. */
 async function followNote(page) {
-  await page.locator(".status .note").getByRole("button", { name: "Open Reminders" }).click();
+  await page.locator(".status .note").getByRole("button", { name: "Open Smart pause" }).click();
   await page.waitForTimeout(150);
-  const group = page.getByRole("group", { name: "Remind on fullscreen" });
-  return (await group.count()) === 1 ? [] : ["the note's link didn't open the page with “Remind on fullscreen”"];
+  const group = page.getByRole("group", { name: "Reminders in fullscreen apps" });
+  if ((await group.count()) !== 1) return ["the note's link didn't open the page with “Reminders in fullscreen apps”"];
+  const onChoice = await group.getByRole("button", { pressed: true }).evaluate((el) => el === document.activeElement);
+  return onChoice ? [] : ["the note's link didn't take the keyboard to the setting"];
 }
 
 /**
@@ -196,12 +198,12 @@ const KEYNOTE = OPEN_APPS[0];
 const pausedByApp = { status: { state: "excluded", heldBy: "excludedApp", nextBreak: null, nextBlinkInMs: null }, signals: { excludedApp: true }, excludedApp: "Keynote" };
 
 /**
- * Excluded apps: none to begin with; one is added by choosing it from the open apps, is then
+ * Apps that pause Blink: none to begin with; one is added by choosing it from the open apps, is then
  * listed and no longer offered, and is taken off again with its Remove button.
  */
 async function excludeApp(page) {
   const failures = [];
-  const group = page.getByRole("region", { name: "Excluded apps" });
+  const group = page.getByRole("region", { name: "Pause while these apps are open" });
   const picker = group.getByRole("combobox", { name: "Add an app" });
   const offered = () => picker.locator("option:not([disabled])").allTextContents();
   const saved = () => page.evaluate(() => window.__saved.excludedApps);
@@ -301,6 +303,16 @@ async function recordShortcut(page) {
   return failures;
 }
 
+/** While new keys are recorded, the field says how to remove or keep the shortcut; it says so nowhere else. */
+async function recordingPrompt(page) {
+  const field = page.getByRole("button", { name: /^Skip break shortcut/ });
+  if ((await page.locator("main").textContent())?.includes("Esc cancels")) return ["the recording keys are explained before anything is recorded"];
+  await field.click();
+  await page.waitForTimeout(150);
+  const text = await field.textContent();
+  return text?.includes("Delete removes it, Esc cancels") ? [] : [`while recording, the field says ${JSON.stringify(text)}`];
+}
+
 /**
  * A negative warning time must be rejected with the allowed range, not taken as 0 (which turns
  * the warning off). A number typed without Return must be saved before the window closes.
@@ -345,12 +357,101 @@ async function contrastAndMotion(page) {
   return failures;
 }
 
-/** A strict break can't be paused: the button says so instead of failing when pressed. */
+/** A break in strict mode can't be ended or paused: nothing of the kind is offered, and the card says why. */
 async function strictBreak(page) {
-  const pause = page.getByRole("button", { name: "Pause 30 min" });
-  if (!(await pause.isDisabled())) return ["Pause 30 min is offered during a strict break"];
-  const description = await pause.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
-  return description.includes("Strict mode") ? [] : ["the disabled Pause button doesn't say why"];
+  const failures = [];
+  const status = page.getByRole("region", { name: "Status" });
+  if (await status.getByRole("button").count()) failures.push("a strict break has buttons");
+  if (await status.getByRole("combobox").count()) failures.push("Pause is offered during a strict break");
+  if (!(await status.textContent())?.includes("Strict mode")) failures.push("the status card doesn't say why a strict break can't be ended");
+  return failures;
+}
+
+/** What the page asked the app to do, in order: only the commands named. */
+const asked = (page, ...commands) => page.evaluate((names) => window.__invoked.filter((c) => names.includes(c.cmd)).map((c) => `${c.cmd}${c.args && Object.keys(c.args).length ? ` ${Object.values(c.args).join()}` : ""}`), commands);
+
+/** The lengths of a pause are the tray menu's; choosing one pauses at once and the menu goes back to "Pause". */
+async function pauseMenu(page) {
+  const failures = [];
+  const menu = page.getByRole("combobox", { name: "Pause" });
+  for (const label of ["For 30 minutes", "For 1 hour", "Until tomorrow", "Until I resume"]) {
+    await menu.selectOption({ label });
+    await page.waitForTimeout(100);
+    if ((await menu.inputValue()) !== "") failures.push(`after “${label}”, the menu doesn't say Pause`);
+  }
+  const calls = (await asked(page, "pause", "pause_until_tomorrow")).join(" | ");
+  if (calls !== "pause 30 | pause 60 | pause_until_tomorrow | pause ") failures.push(`the pauses asked for: ${calls}`);
+  return failures;
+}
+
+/** While a break is on (or its warning shows) the card offers what the tray does: snooze and skip. */
+function endBreak(phase) {
+  return async (page) => {
+    const failures = [];
+    const status = page.getByRole("region", { name: "Status" });
+    const names = (await status.getByRole("button").allTextContents()).join();
+    const expected = phase === "warning" ? "Start now,Snooze,Skip" : "Snooze,Skip";
+    if (names !== expected) failures.push(`during a ${phase} the card offers ${names}, not ${expected}`);
+    if (phase === "warning") await status.getByRole("button", { name: "Start now" }).click();
+    await status.getByRole("button", { name: "Snooze" }).click();
+    await status.getByRole("button", { name: "Skip" }).click();
+    await page.waitForTimeout(150);
+    const calls = (await asked(page, "take_break", "snooze_break", "skip_break")).join();
+    if (calls !== `${phase === "warning" ? "take_break long," : ""}snooze_break,skip_break`) failures.push(`during a ${phase} the buttons asked for ${calls}`);
+    return failures;
+  };
+}
+
+/**
+ * The arrows of a number field: a press steps once and applies, holding it goes on, the arrow keys
+ * step alike, and going down stops before a number the app refuses. A reminder that is off can't
+ * be set.
+ */
+async function numberArrows(page) {
+  const failures = [];
+  const every = page.getByRole("spinbutton", { name: "Long breaks: every how many minutes" });
+  const up = page.locator(".reminder", { hasText: "Long breaks" }).locator(".steps").first().locator("i").first();
+  const saved = () => page.evaluate(() => window.__saved.longBreak.intervalSecs / 60);
+  await up.click();
+  await page.waitForTimeout(100);
+  if ((await saved()) !== 65) failures.push(`one press on the arrow up saved ${await saved()} min, not 65`);
+  if (!(await every.evaluate((el) => el === document.activeElement))) failures.push("the arrow didn't take the keyboard to its number");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(100);
+  if ((await saved()) !== 60) failures.push(`Arrow Down saved ${await saved()} min, not 60`);
+  await up.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(800);
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  const held = await saved();
+  if (held < 70 || held % 5 !== 0) failures.push(`holding the arrow reached ${held} min`);
+  await page.waitForTimeout(250);
+  if ((await saved()) !== held) failures.push("the number went on after the arrow was let go");
+  await every.fill("7");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(100);
+  if ((await saved()) !== 5) failures.push(`stepping down from 7 ended at ${await saved()} min, not 5`);
+  await page.getByRole("switch", { name: "Long breaks" }).press("Space");
+  await page.waitForTimeout(100);
+  if (!(await every.isDisabled())) failures.push("the interval of a reminder that is off can be changed");
+  return failures;
+}
+
+/** With "Always minimised" on, what only full breaks have is switched off, and one line says why and leads there. */
+async function minimisedBreaks(page) {
+  const failures = [];
+  const breaks = page.getByRole("region", { name: "Breaks" });
+  if (!(await breaks.getByRole("spinbutton", { name: /^Warning before a break/ }).isDisabled())) failures.push("the warning can be set though minimised breaks have none");
+  if (await breaks.getByRole("spinbutton", { name: /^Snooze for/ }).isDisabled()) failures.push("the snooze time can't be set");
+  if (!(await breaks.getByRole("button", { name: "Kalimba" }).isDisabled())) failures.push("the chime can be chosen though minimised breaks have none");
+  await breaks.getByRole("button", { name: "Always minimised" }).click();
+  await page.waitForTimeout(150);
+  if (!(await page.getByRole("switch", { name: "Always minimised" }).evaluate((el) => el === document.activeElement))) failures.push("the link didn't lead to “Always minimised”");
+  await page.locator('.sidebar [data-page="reminders"]').click();
+  await page.waitForTimeout(150);
+  return failures;
 }
 
 /** Zooming in scales the page and its window together, and shows the level. */
@@ -473,7 +574,7 @@ async function refuseHours(page) {
 }
 
 /**
- * Turns the menu bar icon off: the choice is saved, the time next to it says it is not used, and
+ * Turns the menu bar icon off: the choice is saved, the time next to it can't be switched, and
  * "Quit Blink" appears (the icon's menu was the only place to quit) and quits.
  */
 async function hideIcon(page) {
@@ -483,6 +584,8 @@ async function hideIcon(page) {
   await page.keyboard.press("Space");
   await page.waitForTimeout(300);
   if ((await page.evaluate(() => window.__saved.menuBarIcon)) !== false) failures.push("turning the icon off was not saved");
+  const timer = page.getByRole("switch", { name: /^Show the time to the next break/ });
+  if ((await timer.count()) && !(await timer.isDisabled())) failures.push("the time in the menu bar can be switched without the icon");
   const quit = page.getByRole("button", { name: "Quit Blink" });
   if (!(await quit.count())) return [...failures, "no Quit Blink without the icon"];
   await quit.click();
@@ -1147,18 +1250,17 @@ async function checkOnboardingOutro(page) {
   return failures;
 }
 
-/** Picks another chime sound: the choice is saved and the selected button stays pressed. */
+/** Picks another chime, then none, then one again: "Off" keeps the sound chosen before, and a sound turns the chime on. */
 async function chooseChime(page) {
   const failures = [];
-  const group = page.getByRole("group", { name: "Chime sound" });
-  const felt = group.getByRole("button", { name: "Felt piano" });
-  await felt.click();
-  await page.waitForTimeout(250);
-  if ((await page.evaluate(() => window.__saved.breakEndChime)) !== "feltPiano") {
-    failures.push(`choosing Felt piano saved ${await page.evaluate(() => window.__saved.breakEndChime)}`);
-  }
-  if ((await felt.getAttribute("aria-pressed")) !== "true") {
-    failures.push("Felt piano button is not marked pressed after click");
+  const group = page.getByRole("group", { name: "Chime when a break ends" });
+  for (const [name, on, sound] of [["Felt piano", true, "feltPiano"], ["Off", false, "feltPiano"], ["Marimba", true, "marimba"]]) {
+    const button = group.getByRole("button", { name });
+    await button.click();
+    await page.waitForTimeout(250);
+    const saved = await page.evaluate(() => [window.__saved.breakEndSound, window.__saved.breakEndChime]);
+    if (saved[0] !== on || saved[1] !== sound) failures.push(`choosing ${name} saved ${saved.join()}`);
+    if ((await button.getAttribute("aria-pressed")) !== "true") failures.push(`${name} is not marked pressed after a click`);
   }
   return failures;
 }
@@ -1170,7 +1272,7 @@ const hoursSettings = { ...settings, workHours: { ...settings.workHours, enabled
 const nightSettings = { ...settings, workHours: { enabled: true, days: ["sun", "mon", "tue", "wed", "thu"], startMinute: 1320, endMinute: 360 } };
 
 /** The pages after the overview, as the sidebar lists them. */
-const PAGES = ["reminders", "breaks", "hours", "smartPause", "shortcuts", "general", "advanced"];
+const PAGES = ["reminders", "hours", "smartPause", "shortcuts", "general", "advanced"];
 const NARROW = { width: 420, height: 900 };
 
 /** The states to look at: [name, overview, settings, viewport, what to do once loaded (returns failed checks), appearance, other media features]. */
@@ -1181,7 +1283,11 @@ const states = [
   ...PAGES.map((id) => [`light-page-${id}`, overview(), settings, undefined, on(id), "light"]),
   ["snoozed-twice", overview({ status: { minimisedBySnooze: true, nextBreak: { kind: "short", inMs: 240_000 } } }), settings],
   ["sidebar-keys", overview(), settings, undefined, sidebarKeys],
-  ["chime-picked", overview(), settings, undefined, on("breaks", chooseChime)],
+  ["chime-picked", overview(), settings, undefined, on("reminders", chooseChime)],
+  ["number-arrows", overview(), settings, undefined, on("reminders", numberArrows)],
+  ["pause-menu", overview(), settings, undefined, pauseMenu],
+  ["reminders-minimised", overview(), { ...settings, style: "minimal" }, undefined, on("reminders", minimisedBreaks)],
+  ["smart-pause-minimised", overview(), { ...settings, style: "minimal", smartPause: { ...settings.smartPause, fullscreen: "always" } }, undefined, on("smartPause")],
   ["first-run", overview({ busy: false, welcome: true }), settings, undefined, checkOnboardingHero],
   ["first-run-opening", overview({ busy: false, welcome: true }), settings, undefined, checkOpeningUnderLid, "dark", { cues: "hold" }],
   ["first-run-no-cue", overview({ busy: false, welcome: true }), settings, undefined, checkOpeningFallback, "dark", { cues: "none" }],
@@ -1218,7 +1324,8 @@ const states = [
   ["excluded-apps-narrow", overview(pausedByApp), { ...settings, excludedApps: [KEYNOTE, { id: "POWERPNT.EXE", name: "Microsoft PowerPoint" }] }, NARROW, on("smartPause")],
   ["paused", overview({ status: { state: "paused", pausedUntil: Date.now() + 1_740_000, nextBreak: null, nextBlinkInMs: null } }), settings],
   ["strict-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: true, minimal: false } } }), { ...settings, strictMode: true }, undefined, strictBreak],
-  ["on-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: false, minimal: false } } }), settings],
+  ["on-break", overview({ status: { state: "onBreak", nextBreak: null, current: { phase: "break", kind: "short", startedAt: Date.now() - 5_000, endsAt: Date.now() + 15_000, strict: false, minimal: true } } }), settings, undefined, endBreak("break")],
+  ["warning", overview({ status: { state: "warning", nextBreak: null, current: { phase: "warning", kind: "long", startedAt: Date.now() - 1_000, endsAt: Date.now() + 9_000, strict: true, minimal: false } } }), { ...settings, strictMode: true }, undefined, endBreak("warning")],
   ["update-ready", overview({ update: { state: "ready", version: "0.2.0", notes: null } }), settings, undefined, on("general", badge("general", "Update"))],
   ["shortcut-taken", overview({ shortcutProblems: [{ field: "shortcuts.togglePause", message: "is already used by another app" }] }), settings, undefined, on("shortcuts", badge("shortcuts", "1"))],
   ["advanced-in-use", overview(), { ...settings, strictMode: true, style: "minimal" }, undefined, on("advanced", badge("advanced", "On"))],
@@ -1229,9 +1336,10 @@ const states = [
   ["windows-shortcuts", overview({ platform: "windows" }), settings, undefined, on("shortcuts")],
   ["windows-general", overview({ platform: "windows" }), settings, undefined, on("general")],
   ["invalid-save", overview(), settings, undefined, on("reminders", rejectThenSwitch)],
+  ["shortcut-recording", overview(), settings, undefined, on("shortcuts", recordingPrompt)],
   ["shortcut-recorded", overview(), settings, undefined, on("shortcuts", recordShortcut)],
   ["zoomed", overview(), settings, undefined, zoomIn],
-  ["closed-while-typing", overview(), settings, undefined, on("breaks", negativeThenClose)],
+  ["closed-while-typing", overview(), settings, undefined, on("reminders", negativeThenClose)],
   ["light", overview(), settings, undefined, undefined, "light"],
   ["light-paused", overview({ status: { state: "paused", pausedUntil: null, nextBreak: null, nextBlinkInMs: null } }), settings, undefined, undefined, "light"],
   ["light-held", overview({ status: { state: "busy", heldBy: "call", nextBreak: null }, signals: { inCall: true } }), settings, undefined, undefined, "light"],

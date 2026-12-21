@@ -5,7 +5,6 @@ import { BrandMark } from "./BrandMark";
 export const PAGES = [
   { id: "overview", label: "Overview", group: 0 },
   { id: "reminders", label: "Reminders", group: 1 },
-  { id: "breaks", label: "Breaks", group: 1 },
   { id: "hours", label: "Work hours", group: 1 },
   { id: "smartPause", label: "Smart pause", group: 1 },
   { id: "shortcuts", label: "Shortcuts", group: 2 },
@@ -29,12 +28,6 @@ const GLYPH: Record<PageId, ReactNode> = {
     <>
       <path {...stroke} d="M1.9 8s2.3-3.9 6.1-3.9S14.1 8 14.1 8s-2.3 3.9-6.1 3.9S1.9 8 1.9 8z" />
       <circle cx="8" cy="8" r="1.9" fill="currentColor" />
-    </>
-  ),
-  breaks: (
-    <>
-      <path {...stroke} d="M3.25 6.75h7.5v2.5a3.75 3.75 0 0 1-7.5 0z" />
-      <path {...stroke} d="M10.75 7.6h.9a1.6 1.6 0 0 1 0 3.2h-1.2M5.6 4.4V3M8.4 4.4V3" />
     </>
   ),
   hours: (

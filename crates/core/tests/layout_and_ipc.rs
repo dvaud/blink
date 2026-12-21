@@ -900,7 +900,7 @@ fn a_reminder_steps_back_on_the_display_with_the_fullscreen_app() {
     let displays = laptop_and_monitor();
     let film = film_on(MONITOR, Some(NOTCHED));
     assert_eq!(layout::aside(&displays, &film), [MONITOR]);
-    // "Only minimised": the hairline there, the reminder in full where the user works.
+    // "Minimised": the hairline there, the reminder in full where the user works.
     let plan = Plan::new(&displays, &film, RemindPolicy::Minimal);
     assert_eq!(plan.form(NOTCHED), Form::AsSent);
     assert_eq!(plan.form(MONITOR), Form::Minimal);

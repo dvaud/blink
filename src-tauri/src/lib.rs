@@ -89,6 +89,7 @@ pub fn run() {
             commands::skip_break,
             commands::snooze_break,
             commands::pause,
+            commands::pause_until_tomorrow,
             commands::resume,
             commands::test_blink,
             commands::play_tour_effect,

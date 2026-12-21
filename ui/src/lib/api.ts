@@ -49,6 +49,8 @@ export const api = {
   snoozeBreak: () => invoke<void>("snooze_break"),
   /** Pauses for `minutes`, or until resumed when `null`. */
   pause: (minutes: number | null) => invoke<void>("pause", { minutes }),
+  /** Pauses until midnight, or with work hours on until the next day's hours begin. */
+  pauseUntilTomorrow: () => invoke<void>("pause_until_tomorrow"),
   resume: () => invoke<void>("resume"),
   testBlink: () => invoke<void>("test_blink"),
   /** Plays a fullscreen onboarding tour effect (`intro` or `outro`) on the light overlays. */

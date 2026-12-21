@@ -298,7 +298,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 /// "Pause until tomorrow": until midnight, or with work hours on, until the next day's hours
 /// begin (`WorkHours::tomorrow`, which keeps a night shift paused past midnight).
-fn until_tomorrow_ms(app: &AppHandle) -> Millis {
+pub fn until_tomorrow_ms(app: &AppHandle) -> Millis {
     use chrono::{DateTime, Local, NaiveDateTime, TimeDelta};
     let hours = engine::lock(app).scheduler.settings().work_hours.clone();
     let now = Local::now();

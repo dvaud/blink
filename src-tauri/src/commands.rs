@@ -143,7 +143,7 @@ pub fn get_history(app: AppHandle, weeks_back: u32) -> Vec<HistoryDay> {
         .history(engine::recent_days(HISTORY_DAYS, before))
 }
 
-/// The apps open now, for "Excluded apps" in the settings window to choose from.
+/// The apps open now, for "Pause while these apps are open" in the settings window to choose from.
 #[tauri::command]
 pub async fn open_apps() -> Vec<DesktopApp> {
     platform::open_apps()
@@ -180,6 +180,14 @@ pub async fn pause(app: AppHandle, minutes: Option<u32>) -> CmdResult {
     engine::command(&app, |s, now| {
         s.pause(now, minutes.map(|m| u64::from(m) * 60_000))
     })
+}
+
+/// Pauses until tomorrow, as the tray's "Until tomorrow" does.
+#[tauri::command]
+pub async fn pause_until_tomorrow(app: AppHandle) -> CmdResult {
+    // Before the command takes the engine's lock, which this needs too.
+    let ms = tray::until_tomorrow_ms(&app);
+    engine::command(&app, move |s, now| s.pause(now, Some(ms)))
 }
 
 #[tauri::command]

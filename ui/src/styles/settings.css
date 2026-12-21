@@ -49,6 +49,9 @@
   /* The sidebar's width and the height of the bar across the top of both columns. */
   --sidebar-w: 224px;
   --head-h: 54px;
+  /* The height of the controls in the rows, and the width of a number with its unit and arrows. */
+  --control-h: 30px;
+  --number-w: 92px;
   color: var(--ink);
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
@@ -295,7 +298,6 @@ body {
 .glyph svg { width: 15px; height: 15px; display: block; }
 .glyph-overview { background: #2d809c; }
 .glyph-reminders { background: #149a83; }
-.glyph-breaks { background: #7052e6; }
 .glyph-hours { background: #4a6fe0; }
 .glyph-smartPause { background: #c44ca4; }
 
@@ -427,6 +429,24 @@ h2 {
 
 .text small.problem { color: var(--danger); }
 
+/* A setting that something else switches off: it can't be used, so it doesn't look as if it could. */
+.off > .text > span { color: var(--ink-soft); }
+.off .segmented { opacity: 0.5; }
+
+.off .number {
+  background: none;
+  border-color: var(--edge-subtle);
+}
+
+/* WebKit draws a disabled field's text in a colour and strength of its own. */
+.off .number input {
+  color: var(--ink-soft);
+  -webkit-text-fill-color: currentColor;
+  opacity: 1;
+}
+
+.off .number .steps { opacity: 0.4; }
+
 p.hint {
   margin: 0;
   padding: 0 2px;
@@ -448,26 +468,26 @@ p.hint {
 .trow { min-height: 54px; }
 
 .reminders .thead,
-.reminders .trow { grid-template-columns: minmax(0, 1fr) 98px 98px 36px; }
+.reminders .trow { grid-template-columns: minmax(0, 1fr) var(--number-w) var(--number-w) 36px; }
 
-.shortcuts .thead,
 .shortcuts .trow { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* A number and a switch in one row stand together at its end, as in the table. */
+.row.away { gap: 12px; }
+.row.away .text { flex: 1; }
 
 /* The numbers sit in the table's columns; "every" and "for" are said by the headings. */
 .reminder-fields { display: contents; }
 .reminder-fields .word { display: none; color: var(--ink-soft); }
-.reminders .number { width: 100%; }
-.reminders .number input { flex: 1; width: 0; min-width: 0; }
 .reminders .toggle { justify-self: end; }
 
 /* ── status ────────────────────────────────────────────── */
 
-.hero {
-  padding: 18px;
-  border-radius: 10px;
-  border: 1px solid var(--edge);
-  background: var(--panel);
-}
+/* The first panel of the overview: what Blink is doing, why (if there is something to say), and
+   what can be started. Rows like any other, the first one larger. */
+.status { border-color: var(--edge); }
+
+.status-head { padding: 16px 14px; }
 
 .status .headline {
   font-size: 22px;
@@ -481,69 +501,50 @@ p.hint {
 .status .headline:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 
 .status .sub {
-  margin-top: 4px;
   font-size: 13px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
 
 .status .note {
-  margin-top: 12px;
-  padding: 9px 12px;
-  border-radius: 7px;
-  background: var(--surface);
-  border: 1px solid var(--edge-subtle);
+  min-height: 0;
   color: var(--ink-soft);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
-.status .note.held {
-  background: var(--warn-bg);
-  border-color: var(--warn-edge);
-  color: var(--warn);
-}
-
-.status .buttons { margin-top: 14px; }
-.status p.hint { margin-top: 8px; padding: 0; }
-
-/* A link to the page a note speaks of: the note's own colour, underlined. */
+/* A link to a setting that a sentence speaks of. */
 .app button.link {
   padding: 0;
   border: 0;
   border-radius: 3px;
   background: none;
   box-shadow: none;
-  color: inherit;
+  color: var(--ink);
   font-size: inherit;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: var(--edge-strong);
+  text-underline-offset: 3px;
 }
 
-.app button.link:hover,
+.app button.link:hover { background: none; text-decoration-color: currentColor; }
 .app button.link:active { background: none; }
 
-/* ── cells: a few numbers side by side in one panel ────── */
+/* ── cells: a few readings side by side in one panel ───── */
 
-.tiles,
 .signals {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.signals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-
-.rows.tiles > *,
 .rows.signals > * {
   border-top: 0;
   border-left: 1px solid var(--edge-subtle);
 }
 
-.rows.tiles > :first-child,
 .rows.signals > :first-child { border-left: 0; }
 
-.tile,
 .signal {
   display: grid;
   gap: 2px;
@@ -552,16 +553,6 @@ p.hint {
   font-size: 12px;
   color: var(--ink-soft);
 }
-
-.tile b {
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.tile small { font-size: 11.5px; }
 
 .signal b {
   font-size: 14px;
@@ -622,7 +613,7 @@ p.hint {
 .week button.step[aria-disabled="true"]:hover { background: var(--control); border-color: var(--edge); }
 .week button.step[aria-disabled="true"]:active { background: var(--control); }
 
-.plot-panel { padding: 18px 14px 12px; }
+.plot-panel { padding: 18px 14px 14px; }
 
 .chart {
   display: grid;
@@ -635,7 +626,7 @@ p.hint {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  height: 96px;
+  height: 124px;
   margin: -7px 0;
   font-size: 11px;
   line-height: 14px;
@@ -650,8 +641,8 @@ p.hint {
   /* Hairlines at the top and the middle, and the baseline the bars stand on. */
   background:
     linear-gradient(var(--grid), var(--grid)) 0 0 / 100% 1px no-repeat,
-    linear-gradient(var(--grid), var(--grid)) 0 41px / 100% 1px no-repeat,
-    linear-gradient(var(--edge), var(--edge)) 0 82px / 100% 1px no-repeat;
+    linear-gradient(var(--grid), var(--grid)) 0 55px / 100% 1px no-repeat,
+    linear-gradient(var(--edge), var(--edge)) 0 110px / 100% 1px no-repeat;
 }
 
 .week button.day {
@@ -676,7 +667,7 @@ p.hint {
   display: flex;
   align-items: flex-end;
   width: 100%;
-  height: 82px;
+  height: 110px;
   justify-content: center;
 }
 
@@ -699,20 +690,29 @@ p.hint {
 .day.shown .name { color: var(--ink); }
 .day.today .name { font-weight: 600; }
 
-.readout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 12px 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--edge-subtle);
-  color: var(--ink-soft);
-  font-size: 12.5px;
+/* One day's numbers over the week's, under the names they share. The columns keep their width
+   while the day changes. */
+.rows > .numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.35fr) repeat(5, minmax(0, 1fr));
+  gap: 7px 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
-.readout b { color: var(--ink); font-weight: 600; }
-.readout .when { flex-basis: 100%; }
+.numbers > div { display: contents; }
+
+.numbers .names {
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.numbers .names > * { align-self: end; }
+.numbers .day-row { font-weight: 600; }
+.numbers .week-row { color: var(--ink-soft); }
 
 .week .empty {
   margin: 0;
@@ -798,8 +798,12 @@ button.primary:hover {
   background: var(--accent-active);
 }
 
-/* A button at the end of a row is a size smaller than one that stands alone. */
-.row > button { padding: 5px 11px; border-radius: 6px; }
+/* Buttons, choices and numbers at the end of a row are of one height. */
+.row > button:not(.link),
+.row .buttons button {
+  min-height: var(--control-h);
+  padding: 4px 11px;
+}
 
 /* A choice from a list that opens: the system's own menu, in the window's colours. */
 .select {
@@ -811,8 +815,9 @@ button.primary:hover {
 .select select {
   min-width: 0;
   max-width: 100%;
-  padding: 5px 28px 5px 10px;
-  border-radius: 6px;
+  min-height: var(--control-h);
+  padding: 4px 28px 4px 11px;
+  border-radius: 7px;
   border: 1px solid var(--edge);
   background: var(--control);
   color: var(--ink);
@@ -825,6 +830,9 @@ button.primary:hover {
   -webkit-appearance: none;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
+
+/* "Pause" reads as a button: as wide as its name, not as the longest choice in its menu. */
+.select.pause select { width: 84px; }
 
 /* Its arrow. */
 .select::after {
@@ -849,10 +857,13 @@ button.primary:hover {
 .select select[aria-invalid="true"] { border-color: var(--danger); }
 
 .number {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 0 2px;
+  width: var(--number-w);
+  height: var(--control-h);
+  padding-right: 20px;
   border-radius: 7px;
   background: var(--sunken);
   border: 1px solid var(--edge);
@@ -864,24 +875,71 @@ button.primary:hover {
 .number.invalid:focus-within { border-color: var(--danger); box-shadow: 0 0 0 2px rgb(251 113 133 / 0.24); }
 
 .number input {
-  width: 56px;
-  padding: 6px;
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 6px;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
+  font-size: 13.5px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
 }
 
-/* A time of day: as wide as the system's 12- or 24-hour form needs. */
-.number.time { padding-right: 2px; }
-.number.time input { width: auto; text-align: left; }
+.number input::-webkit-inner-spin-button,
+.number input::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
 
 .number .unit {
   font-size: 12px;
   color: var(--ink-soft);
+}
+
+/* The arrows: small, at the end of the field, one over the other. */
+.number .steps {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 19px;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  touch-action: none;
+}
+
+.number .steps i {
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+  opacity: 0.7;
+}
+
+.number .steps i::before {
+  content: "";
+  width: 4.5px;
+  height: 4.5px;
+  border: solid currentColor;
+  border-width: 1.4px 0 0 1.4px;
+  transform: translateY(2px) rotate(45deg);
+}
+
+.number .steps i:last-child::before { transform: translateY(-2px) rotate(225deg); }
+.number .steps i:hover { color: var(--ink); opacity: 1; }
+.number input:disabled ~ .steps { pointer-events: none; }
+
+/* A time of day: as wide as the system's 12- or 24-hour form needs, and with no arrows. */
+.number.time {
+  width: auto;
+  padding-right: 2px;
+}
+
+.number.time input {
+  flex: none;
+  width: auto;
+  text-align: left;
 }
 
 /* "from 09:00 to 18:00" */
@@ -895,6 +953,7 @@ button.primary:hover {
 /* A choice between a few options, all in view. */
 .segmented {
   display: inline-flex;
+  min-height: var(--control-h);
   padding: 2px;
   gap: 2px;
   border-radius: 8px;
@@ -903,7 +962,10 @@ button.primary:hover {
 }
 
 .segmented button {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;
@@ -914,6 +976,10 @@ button.primary:hover {
   white-space: nowrap;
 }
 
+.segmented svg { width: 16px; height: 12px; flex-shrink: 0; }
+.segmented button[aria-pressed="true"] svg { color: var(--accent-2); }
+.segmented button:disabled { opacity: 1; }
+.segmented button:disabled:not([aria-pressed="true"]):hover { background: none; border-color: transparent; color: var(--ink-soft); }
 .segmented button:hover { background: var(--control-hover); border-color: transparent; color: var(--ink); }
 .segmented button:active { background: var(--control-hover); }
 .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -958,6 +1024,9 @@ button.primary:hover {
 .toggle input:checked + .switch { background: var(--switch-on); }
 .toggle input:checked + .switch::after { transform: translateX(16px); }
 .toggle input:focus-visible + .switch { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+.toggle.off { cursor: default; }
+.toggle input:disabled + .switch { opacity: 0.5; }
 
 .app .toggle .switch { transition: background 150ms ease; }
 .app .toggle .switch::after {
@@ -1005,6 +1074,7 @@ button.primary:hover {
 .shortcut.empty,
 .shortcut.recording { padding: 3px 10px; }
 .shortcut.empty { color: var(--ink-soft); }
+.shortcut.recording small { margin-left: 6px; color: var(--ink-soft); font-size: 12px; }
 .shortcut.recording {
   border-color: var(--accent);
   background: var(--sunken);
@@ -1088,15 +1158,24 @@ footer button { flex-shrink: 0; }
 /* Rows stack: the control goes under its text. The reminders table drops its headings. */
 @media (max-width: 600px) {
   .row.hours,
+  .row.start,
   .row.segmented-field { flex-direction: column; align-items: flex-start; gap: 8px; }
   .segmented { flex-wrap: wrap; }
-  .tiles,
+  .segmented button { padding: 3px 6px; font-size: 12.5px; }
   .signals { grid-template-columns: 1fr; }
-  .rows.tiles > *,
   .rows.signals > * { border-left: 0; border-top: 1px solid var(--edge-subtle); }
-  .rows.tiles > :first-child,
   .rows.signals > :first-child { border-top: 0; }
+  /* The day and the week side by side, the names down the left. */
+  .rows > .numbers {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: repeat(7, auto);
+    grid-auto-flow: column;
+    column-gap: 20px;
+  }
+  .numbers .names { font-size: 12.5px; }
+  .numbers > :not(.names) > * { text-align: right; }
   .reminders .thead { display: none; }
+  .reminders .thead + .trow { border-top: 0; }
   .reminders .trow { grid-template-columns: minmax(0, 1fr) auto; }
   .reminder-fields {
     display: flex;
@@ -1106,8 +1185,9 @@ footer button { flex-shrink: 0; }
     grid-column: 1 / -1;
   }
   .reminder-fields .word { display: inline; }
-  .reminders .number { width: auto; }
-  .reminders .number input { flex: none; width: 56px; }
+  .row.away { flex-wrap: wrap; }
+  .row.away .text { flex: 1 0 60%; }
+  .row.away .number { order: 1; margin-right: auto; }
 }
 
 /* With the OS "reduce motion" setting on, switches and the save bar change without sliding. (The

@@ -31,7 +31,7 @@ describe("describeUpdate", () => {
 
   it("offers a restart once the download is ready", () => {
     expect(describeUpdate({ state: "ready", version: "0.2.0", notes: null }, NOW)).toEqual({
-      text: "Blink 0.2.0 is ready. It installs when Blink restarts.",
+      text: "Blink 0.2.0 is ready.",
       action: "install",
     });
   });
