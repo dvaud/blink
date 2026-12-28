@@ -49,8 +49,8 @@ pub fn run() {
             let app = app.clone();
             std::thread::spawn(move || surfaces::open_settings(&app));
         }))
-        // Logs go to the terminal and to Blink.log in the OS log folder (see README), where
-        // testers on Windows and macOS can find them. The pages log here too (ui/src/lib/log.ts).
+        // Logs go to the terminal and to Blink.log in the OS log folder (see README, "Help"),
+        // where users on Windows and macOS can find them. The pages log here too (ui/src/lib/log.ts).
         .plugin(
             tauri_plugin_log::Builder::new()
                 .targets([
@@ -69,7 +69,9 @@ pub fn run() {
                 .level_for("wry", log::LevelFilter::Warn)
                 .timezone_strategy(TimezoneStrategy::UseLocal)
                 .max_file_size(2_000_000)
-                .rotation_strategy(RotationStrategy::KeepOne)
+                // The full log is kept (`Blink_<date>.log`) until the next one is full: with
+                // `KeepOne` a tester's log could lose everything it said a minute ago.
+                .rotation_strategy(RotationStrategy::KeepSome(1))
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(

@@ -428,10 +428,18 @@ pub fn take(window: &WebviewWindow, focus: bool) {
         .settings()
         .smart_pause
         .fullscreen;
-    if policy != RemindPolicy::Always && platform::fullscreen().in_front {
-        log::info!("skipping screen take: a fullscreen app is in front");
-        platform::hide(window);
-        return;
+    if policy != RemindPolicy::Always {
+        let fullscreen = platform::fullscreen();
+        if fullscreen.in_front {
+            log::info!("a fullscreen app came to the front: the break gives way to it");
+            // On every display at once: the app may be on another one than this window.
+            for screen in windows_with(app, BREAK) {
+                platform::hide(&screen);
+            }
+            // Not hidden alone: the break would run on unseen, and end with its chime over the app.
+            engine::give_way(app, fullscreen);
+            return;
+        }
     }
     if focus && !settings_focused(app) {
         show(window, true);

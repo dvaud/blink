@@ -102,6 +102,11 @@ impl Sampler {
         }
         self.fullscreen.clone()
     }
+
+    /// Takes over a fullscreen reading made elsewhere, for the ticks until the next probe.
+    pub fn saw_fullscreen(&mut self, seen: &Fullscreen) {
+        self.fullscreen.clone_from(seen);
+    }
 }
 
 /// The apps open now, for the user to choose the ones to exclude from: each once, by name.

@@ -1,7 +1,7 @@
 # Blink: notes for coding agents
 
 A cross-platform (Windows, macOS) desktop app that reminds people to blink and rest their eyes. Tauri 2 shell,
-Rust core, TypeScript frontend. Read `README.md` for the architecture.
+Rust core, TypeScript frontend. Read `docs/development.md` for the architecture.
 
 ## Layout
 
@@ -28,9 +28,10 @@ cargo fmt --all && cargo clippy -p blink-core --all-targets
 CHECK_ARGS=-j2 scripts/check-targets.sh                   # lint src-tauri for Windows and macOS (run after shell changes)
 scripts/linux-smoke.sh                                    # run the real app in a container: screenshots + log checks (CI runs all six variants)
 npm run build && node scripts/settings-preview.mjs        # settings window states: screenshots + axe audit
+node scripts/third-party-licenses.mjs                     # rewrite THIRD-PARTY-LICENSES.txt after adding or removing a dependency (CI checks it)
 uvx --from actionlint-py actionlint                       # lint .github/workflows after changing them
 node scripts/render-icon.mjs                              # rebuild src-tauri/icons (app, tray, menu bar) from design/icon.html and menu-bar-icon.html (--preview: target/icon only)
-scripts/set-version.sh 0.2.0                              # bump the version for a release (README, "Releases")
+scripts/set-version.sh 0.2.0                              # bump the version for a release (docs/development.md, "Releases")
 ```
 
 ## Rules
@@ -58,6 +59,9 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   and a calm break every other frame at 60 Hz. The user found 1.4.1's 30 fps cap on the eye break's fade-in
   and 10 fps silk stuttery and wants smooth by default; the fewer frames are only for
   `Settings::power_saving` (the "Power saving" switch on "Advanced", off by default).
+- The pages run under a strict content security policy (`tauri.conf.json`): no inline scripts or styles, no `data:`
+  or `blob:` addresses, nothing from the network. Set styles through the DOM (`el.style`, React's `style`), and widen
+  the policy only for something the app needs. `lib/log.ts` logs what it blocks.
 - Log with the `log` macros (Rust) or `lib/log.ts` (pages), not `eprintln!` or `console`: release builds have no
   console, and testers send `Blink.log`.
 - Overlay animations derive progress from shared timestamps (`startedAt`, `endsAt`) so windows on different
@@ -342,12 +346,15 @@ scripts/set-version.sh 0.2.0                              # bump the version for
   `scripts/linux-smoke.sh minimal` does the same with the minimal reminder style, and
   `scripts/linux-smoke.sh recover` kills the pages' web processes half-way and checks that the next reminder
   is still drawn: run it after changing how the overlays are created, checked or rebuilt.
-  `scripts/linux-smoke.sh first-run` launches twice from no settings file: run it after changing startup.
+  `scripts/linux-smoke.sh first-run` launches twice from no settings file, once with damaged files, and once
+  clicking through the welcome tour to "Start Blink": run it after changing startup, how files are read
+  (`persist.rs`), the tour, or what the settings window is allowed to do (`capabilities/`).
   `scripts/linux-smoke.sh displays` plays the full session on two displays with a fullscreen app on the
   second (stand-ins from `platform/other.rs`, the only code for several displays that runs here): run it
   after changing how reminders are laid out over the displays or what the windows are told.
   `scripts/linux-smoke.sh long` plays a long break in the eye break's place: run it after changing the
-  long break or its open first seconds (`show_open`, `take`).
+  long break or its open first seconds (`show_open`, `take`). It then plays two breaks that find a fullscreen
+  app in front when they would take the screen (`engine::give_way`).
 - What a global shortcut does lives in `blink_core::shortcuts` (`ShortcutAction::run`), with tests; the shell
   only registers them. The accelerator strings the settings window records (`ui/src/settings/shortcut.ts`) must
   stay in the canonical form `Accelerator` prints.

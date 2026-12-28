@@ -234,6 +234,8 @@ enum Step {
     TakeBreak(BreakKind),
     Skip,
     Snooze,
+    /// A break about to take the screen finds a fullscreen app in front.
+    GiveWay,
     Pause(Option<Millis>),
     Resume,
     TriggerBlink,
@@ -277,6 +279,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
         3 => arb_kind().prop_map(Step::TakeBreak),
         3 => Just(Step::Skip),
         3 => Just(Step::Snooze),
+        2 => Just(Step::GiveWay),
         3 => prop_oneof![
             Just(None),
             (1..=10 * MIN).prop_map(Some),
@@ -566,6 +569,7 @@ impl Harness {
             Step::TakeBreak(kind) => self.take_break(kind),
             Step::Skip => self.skip_or_snooze(false),
             Step::Snooze => self.skip_or_snooze(true),
+            Step::GiveWay => self.give_way(),
             Step::Pause(duration) => self.pause(duration),
             Step::Resume => self.resume(),
             Step::TriggerBlink => self.trigger_blink(),
@@ -1515,6 +1519,49 @@ impl Harness {
 
     fn before(&self) -> (Status, Snapshot) {
         (self.s.status(), self.s.snapshot(self.wall))
+    }
+
+    /// A full break becomes its minimal form or goes, as the setting for fullscreen apps says;
+    /// there is nothing else to give way.
+    fn give_way(&mut self) {
+        let now = self.wall;
+        let before = self.before();
+        let full = before
+            .0
+            .current
+            .filter(|c| c.phase == PhaseKind::Break && !c.minimal);
+        let policy = self.settings().smart_pause.fullscreen;
+        let events = self.s.give_way(now);
+        let Some(c) = full.filter(|_| policy != RemindPolicy::Always) else {
+            assert!(events.is_empty());
+            return;
+        };
+        let ended = Event::BreakEnded {
+            kind: c.kind,
+            outcome: Outcome::Cancelled,
+        };
+        assert_eq!(events[0], ended);
+        assert_eq!(
+            events.len(),
+            1 + usize::from(policy == RemindPolicy::Minimal)
+        );
+        if let Some(started) = events.get(1) {
+            assert!(matches!(*started, Event::BreakStarted { kind, .. } if kind == c.kind));
+            self.check_start(started, now, true);
+        }
+        // The one way out of a strict break: it never had the screen.
+        if let Some(open) = &mut self.open {
+            open.strict = false;
+        }
+        // It is not dealt with: its timers and snoozes stay as they were.
+        let since = self.since;
+        self.apply(&events, now, false);
+        self.since = since;
+        let after = self.s.snapshot(now);
+        assert_eq!(
+            (after.short_ms, after.long_ms, after.snoozes),
+            (before.1.short_ms, before.1.long_ms, before.1.snoozes)
+        );
     }
 
     fn take_break(&mut self, kind: BreakKind) {

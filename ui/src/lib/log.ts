@@ -27,4 +27,9 @@ function describe(value: unknown): string {
 }
 
 window.addEventListener("error", (e) => log.error(`uncaught: ${describe(e.error ?? e.message)}`));
+// What the content security policy (tauri.conf.json) blocked: without this it would only show as something
+// missing on the page.
+document.addEventListener("securitypolicyviolation", (e) =>
+  log.error(`content security policy: ${e.violatedDirective} blocked ${e.blockedURI || "inline code"} (${e.sourceFile}:${e.lineNumber})`),
+);
 window.addEventListener("unhandledrejection", (e) => log.error(`unhandled rejection: ${describe(e.reason)}`));

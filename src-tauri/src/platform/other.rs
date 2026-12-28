@@ -15,15 +15,19 @@ pub fn screen_asleep() -> bool {
 
 /// Nothing is detected. For the smoke test (`scripts/linux-smoke.sh displays`),
 /// `BLINK_TEST_FULLSCREEN` names displays that count as showing a fullscreen app the user is
-/// not in, each as `x,y,width,height` in pixels, separated by `;`.
+/// not in, each as `x,y,width,height` in pixels, separated by `;`. For the `long` one, a fullscreen
+/// app is in front for as long as the file `BLINK_TEST_FULLSCREEN_FRONT` names is there.
 pub fn fullscreen() -> Fullscreen {
+    let in_front = std::env::var_os("BLINK_TEST_FULLSCREEN_FRONT")
+        .is_some_and(|file| std::path::Path::new(&file).exists());
     let displays: Vec<Rect> = std::env::var("BLINK_TEST_FULLSCREEN")
         .map(|list| list.split(';').filter_map(rect).collect())
         .unwrap_or_default();
     Fullscreen {
-        open: !displays.is_empty(),
+        in_front,
+        open: in_front || !displays.is_empty(),
         displays,
-        ..Fullscreen::default()
+        front_display: None,
     }
 }
 

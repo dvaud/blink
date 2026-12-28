@@ -205,7 +205,7 @@
           "const": "started"
         },
         {
-          "description": "Ended by a pause, by the user being away, or by another break replacing it.",
+          "description": "Ended by a pause, by the user being away, by another break replacing it, or by giving way\nto a fullscreen app.",
           "type": "string",
           "const": "cancelled"
         }

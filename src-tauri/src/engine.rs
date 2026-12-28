@@ -56,6 +56,8 @@ pub struct Engine {
     /// The name of the excluded app that is open, which is why Blink is paused
     /// (`State::Excluded`); `None` while none is.
     pub excluded_app: Option<String>,
+    /// A fullscreen reading newer than the ticker's own, for its next tick (`give_way`).
+    fullscreen_seen: Option<Fullscreen>,
     stats_dirty: bool,
     stats_revision: u64,
     outbox: Sender<(Event, Fullscreen)>,
@@ -146,6 +148,7 @@ pub fn start(app: &AppHandle, scheduler: Scheduler, stats: Stats) {
         fullscreen: Fullscreen::default(),
         fullscreen_elsewhere: false,
         excluded_app: None,
+        fullscreen_seen: None,
         stats_dirty: false,
         stats_revision: 0,
         outbox,
@@ -376,7 +379,7 @@ fn run_ticker(app: &AppHandle) {
             }
             // Asked outside the engine lock as well: it may ask for the displays.
             let fullscreen_elsewhere = elsewhere(app, &mut seen_fullscreen, &fullscreen);
-            let signals = Signals {
+            let mut signals = Signals {
                 // Asked outside the engine lock: it asks the settings window whether it is shown.
                 tour: surfaces::tour_showing(app),
                 ..signals
@@ -384,6 +387,12 @@ fn run_ticker(app: &AppHandle) {
             log_excluded(&mut logged_excluded, &excluded_app);
             let (status, light_due) = {
                 let mut engine = lock(app);
+                if let Some(seen) = engine.fullscreen_seen.take() {
+                    sampler.saw_fullscreen(&seen);
+                    signals.fullscreen = seen.in_front;
+                    signals.fullscreen_open = seen.open;
+                    fullscreen = seen;
+                }
                 let now = now_ms();
                 match utc_offset_ms(now) {
                     Some(o) => offset = Some(o),
@@ -450,6 +459,20 @@ pub fn command(
         ..TickOutput::default()
     });
     Ok(())
+}
+
+/// A break that was about to take the screen gives way to a fullscreen app (`Scheduler::give_way`).
+/// `seen` is the reading that found the app. The ticker gets it too: it probes only every other
+/// tick, and with its older reading it would start the warning again at once, over the app.
+pub fn give_way(app: &AppHandle, seen: Fullscreen) {
+    let mut engine = lock(app);
+    engine.fullscreen.clone_from(&seen);
+    engine.fullscreen_seen = Some(seen);
+    let events = engine.scheduler.give_way(now_ms());
+    engine.absorb(TickOutput {
+        events,
+        ..TickOutput::default()
+    });
 }
 
 /// Opens and closes windows for one event and forwards it to the pages. What starts a reminder

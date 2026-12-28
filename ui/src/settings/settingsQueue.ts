@@ -13,6 +13,9 @@ export interface QueueState<T> {
   error: unknown;
 }
 
+/** A copy a patch may change. Not `structuredClone`: the WebKit of macOS 12.0 to 12.2 has none. */
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
 const same = <T>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
 
 export class SettingsQueue<T> {
@@ -30,7 +33,7 @@ export class SettingsQueue<T> {
   }
 
   get state(): QueueState<T> {
-    const draft = this.patches.reduce((value, { patch }) => patch(structuredClone(value)), this.saved);
+    const draft = this.patches.reduce((value, { patch }) => patch(copy(value)), this.saved);
     return { saved: this.saved, draft, error: this.error };
   }
 
@@ -62,7 +65,7 @@ export class SettingsQueue<T> {
   private async run() {
     while (this.patches.length > 0) {
       const { patch, done } = this.patches[0];
-      const next = patch(structuredClone(this.saved));
+      const next = patch(copy(this.saved));
       if (same(next, this.saved)) {
         this.patches.shift();
         if (this.error !== null) {

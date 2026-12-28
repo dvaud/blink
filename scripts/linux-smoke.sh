@@ -7,15 +7,18 @@
 #   scripts/linux-smoke.sh minimal      # the same session with the minimal reminder style
 #   scripts/linux-smoke.sh recover      # the minimal session with the pages' web processes killed
 #                                       # half-way: the next reminder must be shown all the same
-#   scripts/linux-smoke.sh first-run    # two launches from no settings file: the first writes it
-#                                       # and opens settings, the second opens nothing
+#   scripts/linux-smoke.sh first-run    # launches from no settings file: the first writes it
+#                                       # and opens settings, the second opens nothing, a third
+#                                       # finds its files damaged and keeps a copy of them, and
+#                                       # a fourth is clicked through the welcome tour
 #   scripts/linux-smoke.sh displays     # the full session on two displays with a fullscreen app
 #                                       # on the second: the reminders play in full on the first
 #                                       # and as their line on the second (both are stand-ins:
 #                                       # the virtual display split in two, see platform/other.rs)
 #   scripts/linux-smoke.sh long         # the full session with a long break in the eye break's
 #                                       # place: its first seconds leave the screen to the user
-#                                       # (shown open), then it takes it
+#                                       # (shown open), then it takes it; and two that give way
+#                                       # to a fullscreen app (a stand-in) instead
 #
 # Results go to target/linux-smoke/ (target/linux-smoke-minimal/, -recover/, -first-run/,
 # -displays/, -long/): a screenshot and window list per step, Blink.log, stdout.

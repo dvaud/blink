@@ -4,12 +4,14 @@
 # reminder style to run it with: full (the default) or minimal. "recover" is the minimal session
 # with the pages' web processes killed after the nudge: the break must be drawn all the same.
 # "first-run" starts without a settings file instead: the first launch writes it and opens the
-# settings window (the welcome), the second launch does neither.
+# settings window (the welcome), the second launch does neither, a third finds its files damaged, and
+# a fourth, a first run again, is clicked through the welcome tour to "Start Blink".
 # "displays" is the full session on a screen twice as wide that counts as two displays, with a
 # fullscreen app on the right one (BLINK_TEST_DISPLAYS, BLINK_TEST_FULLSCREEN: stand-ins in
 # platform/other.rs): the reminders must play in full on the left and as their line on the right.
 # "long" is the full session with a 12 s long break in the eye break's place: for its first 5 s
-# its screen is shown open (click-through, the keyboard left where it was), then it takes it.
+# its screen is shown open (click-through, the keyboard left where it was), then it takes it. After it,
+# two breaks that must give way to a fullscreen app instead (BLINK_TEST_FULLSCREEN_FRONT).
 set -uo pipefail
 out=/out
 mode="${SMOKE_STYLE:-full}"
@@ -58,6 +60,37 @@ if [ "$mode" = first-run ]; then
   cp "$config/settings.json" "$out/" 2> /dev/null
   echo "==> second launch"
   launch 2-second-launch
+  # Damaged files: settings that aren't even text, stats cut off half-way.
+  printf '{"style": "minimal\377' > "$config/settings.json"
+  printf '{"days":{"2026-01-01":{"blink' > "$data/stats.json"
+  cp "$config/settings.json" "$out/damaged-settings.json"
+  cp "$data/stats.json" "$out/damaged-stats.json"
+  echo "==> third launch, damaged settings and stats"
+  launch 3-damaged-files
+  # A first run again, gone through with the pointer to its end: "See how it works", then the button
+  # at the bottom right, which is the way on from every page and "Start Blink" on the last. Clicks
+  # during a page turn do nothing, so it is clicked until the window has gone.
+  echo "==> fourth launch, through the welcome tour"
+  rm -f "$config/settings.json"
+  # shellcheck disable=SC2329 # also called through expect
+  tour_window() { xwininfo -root -tree | grep -E '"Blink": \("blink" "Blink"\) +880x660'; }
+  "$app" > "$out/stdout-4-tour.log" 2>&1 &
+  pid=$!
+  sleep 8
+  read -r x y < <(tour_window | sed -nE 's/.* \+([0-9]+)\+([0-9]+)$/\1 \2/p' | head -1)
+  click() { xdotool mousemove "$((x + $1))" "$((y + $2))" click 1; }
+  tour_window > "$out/4-tour-open.windows.txt"
+  click 440 372
+  for _ in $(seq 15); do
+    sleep 2
+    tour_window > /dev/null || break
+    click 800 625
+  done
+  import -window root "$out/4-tour-done.png" 2> /dev/null
+  xwininfo -root -tree > "$out/4-tour-done.windows.txt"
+  sleep 1
+  kill "$pid" 2> /dev/null
+  wait "$pid" 2> /dev/null
   kill %1 2> /dev/null
   cp "$data/logs/Blink.log" "$out/" 2> /dev/null
   echo "==> checking"
@@ -70,8 +103,10 @@ if [ "$mode" = first-run ]; then
   # shellcheck disable=SC2329 # called through expect
   not() { ! "$@"; }
   # The checks below that something is absent mean nothing without the files they look in.
-  expect "both launches logged" test -s "$out/Blink.log" -a -s "$out/stdout-1-first-launch.log" -a -s "$out/stdout-2-second-launch.log"
-  expect "no panic" not grep -q "panicked" "$out/stdout-1-first-launch.log" "$out/stdout-2-second-launch.log"
+  for log in Blink stdout-1-first-launch stdout-2-second-launch stdout-3-damaged-files stdout-4-tour; do
+    expect "$log.log is there" test -s "$out/$log.log"
+  done
+  expect "no panic" not grep -q "panicked" "$out"/stdout-*.log
   expect "no errors logged" not grep -q "\]\[ERROR\]" "$out/Blink.log"
   expect "the first launch writes the settings" grep -q '"shortBreak"' "$out/settings.json"
   # The settings window is titled "Blink" while the welcome tour fills it, as on a first run, and
@@ -81,6 +116,13 @@ if [ "$mode" = first-run ]; then
   expect "with the welcome tour, which holds the reminders" grep -q "holding reminders, the welcome tour is open" "$out/Blink.log"
   expect "and the tour's first page is shown" grep -Eq "welcome tour (shown under the closed lids|fades in)" "$out/Blink.log"
   expect "the second launch doesn't" not grep -Eq "$settings_window" "$out/2-second-launch.windows.txt"
+  expect "damaged settings are kept as a copy" cmp -s "$out/damaged-settings.json" "$config/settings.json.bak"
+  expect "damaged stats are kept as a copy" cmp -s "$out/damaged-stats.json" "$data/stats.json.bak"
+  expect "Blink starts all the same" test "$(grep -c "reminders: style" "$out/Blink.log")" -eq 4
+  expect "and doesn't take it for a first run" not grep -Eq "$settings_window" "$out/3-damaged-files.windows.txt"
+  expect "the tour opens" test -s "$out/4-tour-open.windows.txt"
+  expect "Start Blink closes the window at the end of the tour" not grep -Eq "$settings_window" "$out/4-tour-done.windows.txt"
+  expect "and Blink goes on, free to remind" test "$(grep -E "state: " "$out/stdout-4-tour.log" | tail -1 | grep -c "state: active")" -eq 1
   exit "$failed"
 fi
 # Short intervals: a nudge at 30 s, a warning at 90 s, a 6 s break after it. The minimal style
@@ -187,6 +229,46 @@ wait "$pid" 2> /dev/null
 kill %1 2> /dev/null
 cp "$data/logs/Blink.log" "$out/" 2> /dev/null
 
+# A long break that finds a fullscreen app in front when it would take the screen (a stand-in, see
+# platform/other.rs, that opens half a second before): with its own home and display, from timers that
+# are nearly due. $1: "Reminders in fullscreen apps", $2: the display.
+gives_way() {
+  local dir="$out/gives-way-$1" front="$out/gives-way-$1/fullscreen-app" begun left
+  mkdir -p "$dir/config/com.blinkreminder.desktop" "$dir/data/com.blinkreminder.desktop"
+  cat > "$dir/config/com.blinkreminder.desktop/settings.json" <<JSON
+{ "blink": {"enabled": false, "intervalSecs": 300, "durationSecs": 3}, "shortBreak": $short, "longBreak": $long,
+  "preBreakWarningSecs": 5, "smartPause": {"fullscreen": "$1"} }
+JSON
+  printf '{"savedAt":%s,"blinkMs":0,"shortMs":0,"longMs":85000,"snoozes":0,"snoozedKind":null,"paused":false,"pausedUntil":null}' \
+    "$(date +%s%3N)" > "$dir/data/com.blinkreminder.desktop/state.json"
+  Xvfb ":$2" -screen 0 1600x1000x24 > "$dir/xvfb.log" 2>&1 &
+  local xvfb=$!
+  sleep 1
+  DISPLAY=":$2" XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" BLINK_TEST_FULLSCREEN_FRONT="$front" \
+    dbus-run-session "$app" > "$dir/stdout.log" 2>&1 &
+  local app_pid=$!
+  for _ in $(seq 300); do
+    begun="$(sed -nE 's/.*BreakStarted .*started_at: ([0-9]+).*/\1/p' "$dir/stdout.log" | head -1)"
+    [ -n "$begun" ] && break
+    sleep 0.1
+  done
+  left=$((${begun:-0} + 4500 - $(date +%s%3N)))
+  [ "$left" -gt 0 ] && sleep "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))"
+  touch "$front"
+  sleep 6
+  DISPLAY=":$2" import -window root "$dir/after.png" 2> /dev/null
+  pkill -P "$app_pid" 2> /dev/null
+  kill "$app_pid" "$xvfb" 2> /dev/null
+  wait "$app_pid" "$xvfb" 2> /dev/null
+}
+if [ "$mode" = long ]; then
+  echo "==> two long breaks that find a fullscreen app in front"
+  gives_way never 97 &
+  never=$!
+  gives_way minimal 98 &
+  wait "$never" "$!"
+fi
+
 echo "==> checking"
 log="$out/Blink.log"
 failed=0
@@ -233,6 +315,18 @@ if [ "$mode" = long ]; then
     -gt "$(grep -n "is shown open" "$log" | head -1 | cut -d: -f1)"
   expect "it is on the screen while open" grep -Eq '"Long break": \("blink" "Blink"\) +1600x1000\+0\+0' "$out/4-break-open.windows.txt"
   expect "the keyboard is not the break's while it is open" not grep -q "Long break" "$out/4-break-open.focus.txt"
+  for policy in never minimal; do
+    way="$out/gives-way-$policy/stdout.log"
+    # What came after the break had given way.
+    sed -n '/the break gives way/,$p' "$way" > "$out/gives-way-$policy/after.log"
+    after="$out/gives-way-$policy/after.log"
+    expect "a break gives way to a fullscreen app ($policy)" grep -q "event: BreakEnded { kind: Long, outcome: Cancelled }" "$after"
+    expect "and never takes the screen" not grep -q "has taken the screen" "$way"
+    expect "with no error" not grep -Eq "\]\[ERROR\]|panicked" "$way"
+    expect "and no warning over the app" not grep -q "event: WarningStarted" "$after"
+  done
+  expect "it goes on as its line where reminders are minimised" grep -q "event: BreakStarted { kind: Long.*minimal: true" "$out/gives-way-minimal/after.log"
+  expect "and not at all where they are off" not grep -q "event: BreakStarted" "$out/gives-way-never/after.log"
 fi
 if [ "$mode" = displays ]; then
   # The left display is the one in use, the right one has the fullscreen app. A window list

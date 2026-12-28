@@ -36,9 +36,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # For the licences: `cargo metadata` lists the app's crates.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: node scripts/third-party-licenses.mjs --check
 
   # The real app on Linux: scripts/linux-smoke.sh builds it in a podman container (WebKitGTK) and
   # plays a short session on a virtual display. The only end-to-end test of the shell.
@@ -170,7 +174,7 @@ jobs:
       - name: Lint the app
         run: npm run build && cargo clippy -p blink-app -- -D warnings
       # Signed when the signing secrets are set (not for pull requests from forks); see
-      # README, "Releases". Update packages are built by the release workflow only.
+      # docs/development.md, "Releases". Update packages are built by the release workflow only.
       - name: Set up code signing
         shell: bash
         run: scripts/ci-signing.sh
