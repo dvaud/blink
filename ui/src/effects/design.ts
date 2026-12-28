@@ -154,6 +154,8 @@ export function cssVariables(roles: Roles): Record<string, string> {
     "--glass": css(night, 0.9),
     "--lead": css(lead),
     "--lead-glow": css(lead, 0.34),
+    // Behind the primary button while the pointer is on it.
+    "--lead-wash": css(lead, 0.16),
     // The primary button: the leading light, softened.
     "--lead-soft": css(towardsWhite(lead, 0.38)),
     // The line of light runs from the leading light to the body light, each a little brighter.

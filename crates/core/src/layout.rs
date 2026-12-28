@@ -549,6 +549,9 @@ pub struct FrontWindow {
     /// Windows' own (the Start menu, the search, the taskbar, the Alt+Tab switcher): the user is
     /// still where they were before it opened.
     pub shell: bool,
+    /// The desktop itself (nothing open, everything minimised, or a click beside the windows):
+    /// the user is in no app at all.
+    pub desktop: bool,
 }
 
 /// Windows: a window of another program on view (not minimised, not on another virtual desktop).
@@ -582,7 +585,7 @@ fn spans(window: Rect, display: Rect) -> bool {
 /// maximised window doesn't, it overhangs the display by its frame. The shell's word decides
 /// whether the user is in a fullscreen app, as it always has, with one exception: it is not
 /// about the user when the window in front plainly leaves its display open (it does not reach
-/// every edge, or is merely maximised) while something else covers a display: a fullscreen
+/// every edge, is merely maximised, or is the desktop) while something else covers a display: a fullscreen
 /// app on another display, or one of Blink's own windows. The shell counts any window that
 /// covers a display as a fullscreen app, a transparent click-through one too, so Blink's light
 /// over the screen or its break screen on a display the user is not typing in would otherwise
@@ -605,14 +608,16 @@ pub fn fullscreen_on_top(
                 .is_some_and(|&w| fills(w, d, 0.0))
         })
         .collect();
-    let front_at = front.and_then(|f| {
+    let on_desktop = front.is_some_and(|f| f.desktop);
+    let front_at = front.filter(|f| !f.desktop).and_then(|f| {
         displays
             .iter()
             .position(|&d| is_on(f.rect, d))
             .map(|at| (at, f))
     });
-    let open = front_at
-        .is_some_and(|(at, f)| !covered[at] && (f.maximised || !spans(f.rect, displays[at])));
+    let open = on_desktop
+        || front_at
+            .is_some_and(|(at, f)| !covered[at] && (f.maximised || !spans(f.rect, displays[at])));
     let front_at = front_at.map(|(at, _)| at);
     let ours = displays
         .iter()

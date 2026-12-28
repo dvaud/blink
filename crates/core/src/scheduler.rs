@@ -164,7 +164,8 @@ pub enum Outcome {
     Started,
     Skipped,
     Snoozed,
-    /// Ended by a pause, by the user being away, or by another break replacing it.
+    /// Ended by a pause, by the user being away, by another break replacing it, or by giving way
+    /// to a fullscreen app.
     Cancelled,
 }
 
@@ -1110,6 +1111,35 @@ impl Scheduler {
             }
         }
         Ok(events)
+    }
+
+    /// A break that was still leaving the screen to the user (a long break's first seconds) finds
+    /// a fullscreen app in front when it would take the screen. It gives way like a warning does:
+    /// it starts over in its minimal form, or, when no reminder may play over such an app, it is
+    /// withdrawn and its timer stays due, so it is warned about again once the app is gone. Also in
+    /// strict mode, which is about leaving a break that has the screen. Returns no events when
+    /// there is nothing to give way.
+    pub fn give_way(&mut self, now: Millis) -> Vec<Event> {
+        let mut events = Vec::new();
+        let policy = self.settings.smart_pause.fullscreen;
+        if let Phase::Break {
+            kind,
+            minimal: false,
+            ..
+        } = self.phase
+            && policy != RemindPolicy::Always
+        {
+            self.phase = Phase::Working;
+            self.sync_activity();
+            events.push(Event::BreakEnded {
+                kind,
+                outcome: Outcome::Cancelled,
+            });
+            if policy == RemindPolicy::Minimal {
+                self.start_break(kind, true, now, &mut events);
+            }
+        }
+        events
     }
 
     /// Postpones the running warning or break by the snooze time. It comes back with its warning

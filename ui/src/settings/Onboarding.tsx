@@ -972,7 +972,7 @@ function Act4Ready(props: {
           {draft.menuBarIcon ? (
             <>
               <div className="ob-ref-text">
-                <strong>{mac ? "Click the menu bar icon" : "Click the tray icon"}</strong>
+                <strong>{mac ? "Click the menu bar icon" : "Click the icon in the notification area"}</strong>
               </div>
               <span className="ob-key-group" aria-hidden="true">
                 <span className="ob-key">
@@ -991,7 +991,7 @@ function Act4Ready(props: {
             // The icon is turned off: there is nothing to click, and opening Blink again is the way back.
             <div className="ob-ref-text">
               <strong>Blink runs in the background</strong>
-              <small>Its {mac ? "menu bar" : "tray"} icon is off. Open Blink again to reach Settings</small>
+              <small>{mac ? "Its menu bar icon is off." : "Its icon in the notification area is off."} Open Blink again to reach Settings</small>
             </div>
           )}
         </div>

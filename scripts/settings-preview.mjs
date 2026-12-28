@@ -6,6 +6,10 @@
 // For checking the settings window's look and accessibility without a Mac or Windows build.
 //
 //   npm run build && node scripts/settings-preview.mjs        # results in target/settings-preview/
+//   node scripts/settings-preview.mjs 1/3                     # a part of the states, to run all parts side by side; the
+//                                                             # welcome tour is all in the first (see `part`)
+//
+// The pages are served under the app's content security policy; anything it blocks is an error here.
 //
 // Chromium is not WebKit: what only macOS's WebKit does (Tab skipping buttons unless keyboard
 // navigation is on, for instance) can't be seen here. Needs Playwright (`npm i -g playwright`,
@@ -19,6 +23,12 @@ import { execSync } from "node:child_process";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = join(root, "dist");
+// Some states by name (`node scripts/settings-preview.mjs light-page-general`), a part of them, or all.
+const part = /^(\d+)\/(\d+)$/.exec(process.argv[2] ?? "");
+if (part && !(Number(part[1]) >= 1 && Number(part[1]) <= Number(part[2]))) {
+  console.error(`There is no part ${process.argv[2]}: use 1/n to n/n.`);
+  process.exit(2);
+}
 const out = join(root, "target", "settings-preview");
 await mkdir(out, { recursive: true });
 // The settings window uses the system font, which Linux renders as DejaVu Sans. For pictures that look
@@ -32,12 +42,17 @@ const playwrightPath =
   process.env.PLAYWRIGHT ?? join(execSync("npm root -g").toString().trim(), "playwright", "index.mjs");
 const { chromium } = await import(playwrightPath);
 
+const policy = JSON.parse(await readFile(join(root, "src-tauri", "tauri.conf.json"), "utf8")).app.security.csp;
+/** What the settings window may ask of Tauri, as `window|close`: the app refuses the rest, so the stand-in does too. */
+const allowed = JSON.parse(await readFile(join(root, "src-tauri", "capabilities", "settings.json"), "utf8")).permissions.map((p) =>
+  p.replace(/^core:(\w+):allow-/, "$1|").replaceAll("-", "_"),
+);
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".mp3": "audio/mpeg" };
 const server = createServer(async (req, res) => {
   const path = join(dist, decodeURIComponent(new URL(req.url, "http://x").pathname));
   try {
     const body = await readFile(path);
-    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", "content-security-policy": policy });
     res.end(body);
   } catch {
     res.writeHead(404).end();
@@ -918,8 +933,12 @@ async function checkOnboardingDemo(page) {
   const played = await page.evaluate(() => window.__played.slice(0, 2).join(","));
   if (played !== "nudge,short") failures.push(`the preview played ${played}, not the nudge and then the eye break by itself`);
   const label = { nudge: "Blink nudge", short: "Eye break", long: "Long break" };
-  const now = await page.evaluate(() => document.querySelector(".ob-act2 .ob-screen").dataset.kind);
-  if ((await playing()) !== label[now]) failures.push(`the tab pressed (${await playing()}) is not the reminder playing (${now})`);
+  // Both read at once: the preview moves on by itself.
+  const [now, pressed] = await tabs.evaluate((group) => [
+    document.querySelector(".ob-act2 .ob-screen").dataset.kind,
+    [...group.querySelectorAll('[aria-pressed="true"]')].map((b) => b.textContent.trim()).join(","),
+  ]);
+  if (pressed !== label[now]) failures.push(`the tab pressed (${pressed}) is not the reminder playing (${now})`);
 
   // The style switch is the real setting.
   const style = page.getByRole("group", { name: "Reminder style" });
@@ -1128,7 +1147,7 @@ function checkOnboardingReady({ icon = "menu bar" } = {}) {
       if (firstText !== "Blink runs in the background") failures.push(`with the icon off, Act IV's first row reads ${JSON.stringify(firstText)}`);
       if (await first.locator(".ob-key").count()) failures.push("with the icon off, Act IV's first row still shows a key cap");
     } else {
-      const expected = icon === "tray" ? "Click the tray icon" : "Click the menu bar icon";
+      const expected = icon === "tray" ? "Click the icon in the notification area" : "Click the menu bar icon";
       if (firstText !== expected) failures.push(`Act IV's first row reads ${JSON.stringify(firstText)}, not ${expected}`);
       if (capped !== 1) failures.push("the icon is not drawn inside a key cap on Act IV's first row");
     }
@@ -1250,6 +1269,14 @@ async function checkOnboardingOutro(page) {
   return failures;
 }
 
+/** If the window can't be closed after the tour, Settings takes its place: the tour has faded out by then. */
+async function checkOutroRefused(page) {
+  await page.evaluate(() => (window.__failClose = true));
+  await page.getByRole("button", { name: /Start Blink/ }).click();
+  await page.waitForFunction(() => !document.querySelector(".ob-root") && document.querySelector(".sidebar"), null, { timeout: 5000 }).catch(() => {});
+  return (await page.locator(".ob-root").count()) ? ["a window that couldn't be closed after the tour was left on the faded tour"] : [];
+}
+
 /** Picks another chime, then none, then one again: "Off" keeps the sound chosen before, and a sound turns the chime on. */
 async function chooseChime(page) {
   const failures = [];
@@ -1303,6 +1330,7 @@ const states = [
   ["onboarding-jumps", overview({ busy: false, welcome: true, status: touring }), settings, undefined, checkJumps],
   ["onboarding-replay", overview({ status: touring }), settings, undefined, checkReplayedTour, "dark", { cues: "hold" }],
   ["onboarding-outro", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", checkOnboardingOutro)],
+  ["onboarding-outro-refused", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("ready", checkOutroRefused)],
   ["onboarding-narrow", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("light")],
   ["onboarding-narrow-rhythm", overview({ busy: false, welcome: true }), settings, NARROW, onboardingStep("rhythm", checkOnboardingRhythm)],
   ["onboarding-narrow-ready", overview({ busy: false, welcome: true, status: touring }), settings, NARROW, onboardingStep("ready")],
@@ -1370,17 +1398,31 @@ const states = [
   ["light-onboarding-more-contrast", overview({ busy: false, welcome: true }), settings, undefined, onboardingStep("rhythm", contrastAndMotion), "light", { contrast: "more", reducedMotion: "reduce" }],
 ];
 
-const browser = await chromium.launch();
 const report = [];
-// One state by name (`node scripts/settings-preview.mjs light-page-general`), or all of them.
-const only = process.argv.slice(2);
+// The tour draws with WebGL, in software here: two of its pages at once slow each other down until the
+// checks run out of time. So the first part has all of them, and the others share the rest.
+const inPart = (nth, of) => {
+  const [tour, rest] = [true, false].map((want) => states.map(([name]) => name).filter((name) => /onboarding|first-run|tour/.test(name) === want));
+  return nth === 1 ? [...tour, ...(of === 1 ? rest : [])] : rest.filter((_, i) => i % (of - 1) === nth - 2);
+};
+const only = part ? inPart(Number(part[1]), Number(part[2])) : process.argv.slice(2);
+const unknown = only.filter((name) => !states.some(([known]) => known === name));
+if (unknown.length > 0) {
+  console.error(`There is no state ${unknown.join(", ")}.`);
+  process.exit(2);
+}
+const browser = await chromium.launch();
 // The window's size as it opens (`surfaces::open_settings`).
 for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = "dark", { cues = "lid", ...media } = {}] of states.filter(([name]) => only.length === 0 || only.includes(name))) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 2, colorScheme: scheme, ...media });
   const errors = [];
   page.on("pageerror", (e) => errors.push(process.env.STACK ? e.stack : e.message));
+  await page.addInitScript(() => {
+    window.__blocked = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__blocked.push(`${e.violatedDirective}: ${e.blockedURI || "inline"} (${e.sourceFile}:${e.lineNumber})`));
+  });
   await page.addInitScript(
-    ({ ov, st, weeks, cues, openApps }) => {
+    ({ ov, st, weeks, cues, openApps, allowed }) => {
       let saved = structuredClone(st);
       let recording = false;
       window.__saved = saved;
@@ -1392,6 +1434,7 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
       };
       let next = 1;
       window.__invoked = [];
+      window.__refused = [];
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "settings" }, currentWebview: { label: "settings" } },
@@ -1402,6 +1445,12 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
         },
         async invoke(cmd, args) {
           window.__invoked.push({ cmd, args });
+          // Beyond `core:default`, which covers events, logging and asking a window how it is.
+          const own = /^plugin:((?:window|webview)\|(?!is_|inner_|outer_|scale_factor|title$|theme|current_monitor|primary_monitor|available_monitors).+)/.exec(cmd);
+          if (own && !allowed.includes(own[1])) {
+            window.__refused.push(own[1]);
+            throw `${own[1]} not allowed`;
+          }
           switch (cmd) {
             case "get_settings":
               return structuredClone(saved);
@@ -1438,6 +1487,9 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
               return { x: 100, y: 100 };
             case "plugin:window|current_monitor":
               return { name: "Built-in", scaleFactor: 1, size: { width: 1512, height: 982 }, position: { x: 0, y: 0 }, workArea: { position: { x: 0, y: 37 }, size: { width: 1512, height: 945 } } };
+            case "plugin:window|close":
+              if (window.__failClose) throw "refused";
+              return null;
             case "record_shortcut":
               recording = args.active;
               return null;
@@ -1464,13 +1516,16 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
         },
       };
     },
-    { ov, st, cues, openApps: OPEN_APPS, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
+    { ov, st, cues, allowed, openApps: OPEN_APPS, weeks: Array.from({ length: EARLIER_WEEKS + 1 }, (_, w) => history(true, w)) },
   );
   await page.goto(`${base}/settings.html`);
   if (uiFont) {
-    await page.addStyleTag({ content: `@font-face { font-family: "Preview UI"; font-weight: 100 900; src: url(data:font/woff2;base64,${uiFont}); }
-      :root { font-family: "Preview UI", sans-serif !important; }` });
-    await page.evaluate(() => document.fonts.ready);
+    // From script: the policy would block a style element and a font's `data:` address.
+    await page.evaluate(async (font) => {
+      const bytes = Uint8Array.from(atob(font), (c) => c.charCodeAt(0));
+      document.fonts.add(await new FontFace("Preview UI", bytes, { weight: "100 900" }).load());
+      document.documentElement.style.setProperty("font-family", '"Preview UI", sans-serif', "important");
+    }, uiFont);
   }
   await page.waitForSelector(".pane main > *, .ob-root");
   await page.waitForTimeout(300);
@@ -1479,7 +1534,11 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
   await page.setViewportSize({ width: viewport.width, height });
   await page.screenshot({ path: join(out, `${name}.png`) });
-  await page.addScriptTag({ content: axeSource });
+  // Before the audit, which brings a script and styles of its own.
+  errors.push(...(await page.evaluate(() => window.__blocked)).map((b) => `blocked by the content security policy: ${b}`));
+  errors.push(...(await page.evaluate(() => window.__refused)).map((r) => `not permitted in src-tauri/capabilities/settings.json: ${r}`));
+  // Not as a script element: the policy would block it.
+  await page.evaluate(axeSource);
   const axe = await page.evaluate(async () => {
     const result = await window.axe.run(document, { resultTypes: ["violations"] });
     const list = (items) => items.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.map((n) => n.target.join(" ")).slice(0, 6) }));
@@ -1543,6 +1602,6 @@ for (const [name, ov, st, viewport = { width: 880, height: 660 }, act, scheme = 
 }
 await browser.close();
 server.close();
-await writeFile(join(out, "report.json"), JSON.stringify(report, null, 2));
-console.log(`${report.length} states. Screenshots and report.json in ${out}`);
+await writeFile(join(out, part ? `report-${part[1]}-of-${part[2]}.json` : "report.json"), JSON.stringify(report, null, 2));
+console.log(`${report.length} states. Screenshots and report in ${out}`);
 process.exitCode = report.some((r) => r.axe.length || r.contrast.length || r.errors.length || r.untabbable.length) ? 1 : 0;

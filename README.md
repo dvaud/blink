@@ -8,9 +8,9 @@
   </p>
   <p>
     <a href="#install">Install</a> ·
-    <a href="#minimal-mode">Minimal mode</a> ·
     <a href="#staying-out-of-the-way">Features</a> ·
     <a href="#shortcuts">Shortcuts</a> ·
+    <a href="#help">Help</a> ·
     <a href="#development">Development</a>
   </p>
 </div>
@@ -22,7 +22,7 @@
     <td width="50%" align="center">
       <img src="docs/images/nudge.png" alt="Blink nudge: translucent aurora light dipping from the top edge over a workspace" />
       <br />
-      <sub><strong>Blink nudge</strong> · every 5 min — translucent, click-through light that dips like an eyelid</sub>
+      <sub><strong>Blink nudge</strong> · every 5 min — a click-through light that blinks</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/warning.png" alt="Pre-break warning pill at the top of the screen with Start now, Snooze, and Skip" />
@@ -32,27 +32,17 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/eye-break.png" alt="Eye break screen with a calm aurora night sky and 20-second countdown" />
+      <img src="docs/images/eye-break.png" alt="Eye break screen: teal aurora curtains over the night with the countdown in thin numerals" />
       <br />
-      <sub><strong>Eye break</strong> · 20 s every 20 min — dims every screen with a soft closing chime</sub>
+      <sub><strong>Eye break</strong> · 20 s every 20 min — dims screens, a soft chime</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/long-break.png" alt="Long break screen: folds of dark violet silk with the countdown over them" />
       <br />
-      <sub><strong>Long break</strong> · 5 min every hour — aurora light that settles into slow folds of silk</sub>
+      <sub><strong>Long break</strong> · 5 min every hour — aurora that settles into silk</sub>
     </td>
   </tr>
 </table>
-
-## Minimal mode
-
-<p align="center">
-  <img src="docs/images/minimal.png" alt="Minimal eye break hairline running around the edges of a fullscreen video" width="720" />
-</p>
-
-Over fullscreen apps and during calls — or everywhere, with **Always minimised** — reminders shrink to a thin hairline on the screen edges. Nothing is covered, nothing steals focus, and no sound plays. With a fullscreen app on one display and your work on another, the break covers only the display you work on; the fullscreen app gets the hairline.
-
-A break you snooze twice in a row comes back this way too (**Minimise on second snooze**, on by default): the first return closes the screen as promised, and after a second "not now" Blink stops covering it.
 
 ## Staying out of the way
 
@@ -64,7 +54,8 @@ A break you snooze twice in a row comes back this way too (**Minimise on second 
   </picture>
 </p>
 
-- **Smart pause** — Stops while you're away, and switches to minimal mode during calls and over fullscreen apps.
+- **Smart pause** — Stops while you're away and switches to minimal mode during calls.
+- **Minimal mode** — Over fullscreen apps, during calls, or always if you prefer, reminders shrink to a hairline on the screen edges: nothing covered, no focus taken, no sound. A break snoozed twice in a row comes back this way too.
 - **Excluded apps** — Choose apps that pause Blink completely for as long as they are open.
 - **Work hours** — Optional schedule by day and time, including overnight shifts and automatic time-zone updates.
 - **Honest stats** — 400-day local history separating breaks you rested from breaks you worked through.
@@ -73,18 +64,18 @@ A break you snooze twice in a row comes back this way too (**Minimise on second 
 
 ## Install
 
-Download from **[GitHub Releases](https://github.com/dvaud/blink/releases)**:
+Download from **[GitHub Releases](https://github.com/dvaud/blink/releases/latest)**:
 
-- **macOS** *(12+, Apple Silicon & Intel)* — universal `.dmg`
-- **Windows** *(10 / 11)* — `.exe` or `.msi`
+- **macOS** *(12+, Apple Silicon & Intel)* — the `.dmg`
+- **Windows** *(10 / 11)* — the `-setup.exe` (or the `.msi`, if you prefer that kind of installer)
 
-<details>
-<summary>Opening unsigned preview builds</summary>
+Blink isn't code-signed yet, so your system warns you the first time:
 
-- **macOS**: Drag Blink to **Applications**, then run `xattr -dr com.apple.quarantine /Applications/Blink.app` once.
-- **Windows**: Click **More info → Run anyway** in SmartScreen.
+- **macOS** says that Blink is damaged or can't be checked. Drag it to **Applications**, open **Terminal** and run
+  this once: `xattr -dr com.apple.quarantine /Applications/Blink.app`
+- **Windows** shows a blue SmartScreen window. Click **More info → Run anyway**.
 
-</details>
+Later versions install from within Blink.
 
 ## Shortcuts
 
@@ -97,9 +88,24 @@ Global shortcuts work from any app and can be changed in **Settings → Shortcut
 | Skip break | `⌥⇧⌘S` | `Ctrl+Alt+Shift+S` |
 | Snooze break | `⌥⇧⌘N` | `Ctrl+Alt+Shift+N` |
 
+## Help
+
+**Something isn't right?** [Open an issue](https://github.com/dvaud/blink/issues) and attach Blink's log, which says why a
+reminder came or didn't. It can name apps you had open, so look through it first.
+
+- **macOS**: `~/Library/Logs/com.blinkreminder.desktop/Blink.log`
+- **Windows**: `%LOCALAPPDATA%\com.blinkreminder.desktop\logs\Blink.log`
+
+**Uninstall**: turn off **Settings → General → Launch Blink at login** and quit Blink. Then move it from **Applications** to the
+Trash (macOS), or remove it under **Settings → Apps** (Windows). Your settings and history stay in
+`~/Library/Application Support/com.blinkreminder.desktop` (macOS) or `%APPDATA%\com.blinkreminder.desktop` (Windows)
+until you delete that folder.
+
+For a security problem, see [SECURITY.md](SECURITY.md).
+
 ## Development
 
-Built with Rust (`crates/core`), [Tauri 2](https://v2.tauri.app/) (`src-tauri`), and TypeScript + React + WebGL2 (`ui`). Requires Rust 1.90+ and Node 22.
+Built with Rust (`crates/core`), [Tauri 2](https://v2.tauri.app/) (`src-tauri`), and TypeScript + React + WebGL2 (`ui`). Requires Rust 1.92+ and Node 22.
 
 ```bash
 npm ci
@@ -111,7 +117,6 @@ Architecture, Linux smoke testing, manual checklist, logs, and release signing a
 
 ## License
 
-MIT
-
-The reminders are set in [Josefin Sans](https://fonts.google.com/specimen/Josefin+Sans) (SIL Open Font License 1.1),
-which ships with the app together with its licence (`ui/public/licenses/josefin-sans.txt`).
+[MIT](LICENSE). The software Blink is built with, and its licences, are in
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt), which is installed with the app. The reminders are set in
+[Josefin Sans](https://fonts.google.com/specimen/Josefin+Sans) (SIL Open Font License 1.1).

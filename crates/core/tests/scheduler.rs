@@ -2035,6 +2035,72 @@ fn a_fullscreen_app_that_stays_withdraws_a_warning_when_reminders_never_play_ove
     assert_eq!(sim.s.status().held_by, Some(Hold::Fullscreen));
 }
 
+/// A long break that has just begun, as its screen is still the user's.
+fn long_break_begun(mut s: Settings) -> Sim {
+    s.blink.enabled = false;
+    s.short_break.enabled = false;
+    s.long_break.enabled = true;
+    let mut sim = Sim::new(s);
+    let limit = secs_of(sim.s.settings().long_break.interval_secs) + MIN;
+    let (_, minimal) = work_until_break(&mut sim, limit);
+    assert!(!minimal);
+    sim.take();
+    sim
+}
+
+fn secs_of(secs: u32) -> Millis {
+    Millis::from(secs) * SEC
+}
+
+#[test]
+fn a_long_break_gives_way_to_a_fullscreen_app_and_goes_on_as_its_line() {
+    let mut sim = long_break_begun(minimal_in_fullscreen());
+    let events = sim.s.give_way(sim.now);
+    assert!(matches!(
+        events[..],
+        [
+            Event::BreakEnded {
+                kind: BreakKind::Long,
+                outcome: Outcome::Cancelled
+            },
+            Event::BreakStarted {
+                kind: BreakKind::Long,
+                minimal: true,
+                ..
+            }
+        ]
+    ));
+    // Its other screens ask too: there is nothing left to give way.
+    assert!(sim.s.give_way(sim.now).is_empty());
+}
+
+#[test]
+fn a_long_break_is_withdrawn_for_a_fullscreen_app_that_gets_no_reminders_and_comes_back() {
+    let mut sim = long_break_begun(never_in_fullscreen());
+    let events = sim.s.give_way(sim.now);
+    assert!(matches!(
+        events[..],
+        [Event::BreakEnded {
+            outcome: Outcome::Cancelled,
+            ..
+        }]
+    ));
+    // Nothing while the app is there; the break is warned about again some time after.
+    sim.run(sim.now + 30 * MIN, FULLSCREEN, false);
+    assert!(sim.take().is_empty());
+    sim.run(sim.now + 5 * MIN, Signals::default(), false);
+    assert_eq!(kinds(&sim.take())[..2], ["warning", "warning-end"]);
+}
+
+#[test]
+fn a_long_break_keeps_the_screen_when_reminders_always_play_in_full() {
+    let mut s = minimal_in_fullscreen();
+    s.smart_pause.fullscreen = RemindPolicy::Always;
+    let mut sim = long_break_begun(s);
+    assert!(sim.s.give_way(sim.now).is_empty());
+    assert!(sim.s.current().is_some_and(|c| !c.minimal));
+}
+
 #[test]
 fn a_fullscreen_app_in_front_when_a_break_is_due_still_gets_no_warning() {
     // Only a warning already showing waits for the app to stay: one in front when the break is

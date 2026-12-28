@@ -57,7 +57,7 @@ Commands reject with an `AppError` (`{ code, message, fields }`), so pages can r
 
 ## Development
 
-Requirements: Rust (stable, 1.90+), Node 22.
+Requirements: Rust (stable, 1.92+), Node 22.
 
 ```bash
 npm ci
@@ -72,6 +72,13 @@ npm run tauri build                           # installers for the current OS
 
 After changing core types shared with the frontend, run `cargo run -p blink-core --example codegen` to
 regenerate `ui/src/lib/bindings.ts` and `schema/` (a core test fails while they are stale).
+
+After adding or removing a dependency (Rust or npm), run `node scripts/third-party-licenses.mjs` to rewrite
+`THIRD-PARTY-LICENSES.txt`, which is installed with the app (CI fails while it is stale).
+
+The pages run under a content security policy (`app.security.csp` in `src-tauri/tauri.conf.json`): scripts, styles,
+fonts and sounds from the app itself, and nothing from the network. What it blocks is logged to `Blink.log` as an error
+(`content security policy: …`), which fails the Linux smoke test. `npm run tauri dev` loads the pages from Vite, without it.
 
 Settings live in the OS config folder (`settings.json`); stats (`stats.json`) and the timers saved for the next
 start (`state.json`, rewritten every minute) live in the data folder, under the app identifier
@@ -102,7 +109,9 @@ for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
 - `scripts/linux-smoke.sh recover` is the minimal session with the pages' web processes killed after the nudge:
   the break must be drawn all the same, by overlays built anew (`target/linux-smoke-recover/`).
 - `scripts/linux-smoke.sh first-run` launches twice from no settings file: the first launch must write it and
-  open the settings window, the second neither (`target/linux-smoke-first-run/`).
+  open the settings window, the second neither (`target/linux-smoke-first-run/`). A third launch finds its
+  settings and stats damaged: it must keep a copy of both and start all the same. A fourth, a first run again, is
+  clicked through the welcome tour: "Start Blink" must close the window.
 - `scripts/linux-smoke.sh displays` plays the full session on two displays with a fullscreen app on the second:
   the nudge, the warning and the break must play in full on the first, and the nudge and the break as their
   line on the second (`target/linux-smoke-displays/`). Both are stand-ins, since a virtual display has one
@@ -112,7 +121,9 @@ for errors, and leaves a screenshot of each step, `Blink.log` and stdout in
   told, where the pill and the break screen open.
 - `scripts/linux-smoke.sh long` plays the full session with a 12 s long break in the eye break's place
   (`target/linux-smoke-long/`): its screen must be shown open first (on the screen, the keyboard left where it
-  was) and take the screen 5 s later.
+  was) and take the screen 5 s later. Two more long breaks find a fullscreen app in front at that moment
+  (a stand-in again, `BLINK_TEST_FULLSCREEN_FRONT`): with "Reminders in fullscreen apps" off the break must be
+  withdrawn, with "Minimised" go on as its line, and no warning may follow over the app.
 
 The windows, pages, commands and events are the same code as on Windows and macOS, so it is a quick end-to-end
 check after changing the shell or the pages. The first run builds the image and the app (a few minutes); later
@@ -129,7 +140,14 @@ npm run build && node scripts/settings-preview.mjs
 
 Renders the settings window and welcome tour in headless Chromium with a stand-in backend, writes screenshots of
 all states (dark, light, narrow, high contrast, first run) into `target/settings-preview/`, and runs an
-`axe-core` accessibility audit on each.
+`axe-core` accessibility audit on each. The pages are served under the app's content security policy, and what it
+blocks counts as an error. All of it takes about seven minutes, most of that the welcome tour. In parts side by side,
+the settings window (parts 2 and 3) is done in about one; the tour is all in part 1, which takes about six, because
+two of its pages at once are too slow for the checks:
+
+```bash
+for n in 1 2 3; do node scripts/settings-preview.mjs $n/3 & done; wait
+```
 
 Linux draws the window's system font as DejaVu Sans. For the README's pictures (`docs/images/settings-dark.png`
 and `settings-light.png`, the states `default` and `light-default`), `UI_FONT` sets Inter in its place, the
@@ -149,8 +167,7 @@ demand ("Run workflow"). Download them from the run's **Artifacts**: `Blink-Wind
 Builds are code-signed once the signing secrets are set up (see [Code signing](#code-signing)); until then:
 
 - **Windows**: SmartScreen warns about an unknown publisher — click **More info → Run anyway**.
-- **macOS**: drag Blink to Applications, then run `xattr -dr com.apple.quarantine /Applications/Blink.app` once
-  (or right-click the app → **Open**).
+- **macOS**: drag Blink to Applications, then run `xattr -dr com.apple.quarantine /Applications/Blink.app` once.
 
 A signed Windows build shows the publisher in the installer's UAC prompt and in the file's
 Properties → Digital Signatures. A signed and notarized macOS build opens without any warning;
@@ -304,6 +321,9 @@ Blink writes `Blink.log` (also the pages' errors) to the OS log folder; attach i
 - **Windows**: `%LOCALAPPDATA%\com.blinkreminder.desktop\logs\Blink.log`
 - **macOS**: `~/Library/Logs/com.blinkreminder.desktop/Blink.log`
 
+At 2 MB, which takes a week or more, the log is set aside as `Blink_<date>.log` and a new one begins; the one before
+that is deleted. So right after that, ask for both.
+
 When a reminder didn't come, the log says why. At the start it has the settings that decide it
 (`reminders: style …, over fullscreen apps …`, and `work hours: Mon Tue Wed Thu Fri 09:00-18:00` or `off`, also
 logged when they change). Every change of state is a line (`state: active`, `state: away, timers stopped`,
@@ -383,7 +403,8 @@ git commit -am "Blink 0.2.0" && git tag v0.2.0 && git push origin main v0.2.0
 
 The workflow checks that the tag matches the version, builds signed installers for Windows and macOS (universal)
 plus the signed update packages, and attaches them with `latest.json` (the update feed) to a **draft** GitHub
-release. Review it and click **Publish**: installed copies only see a release once it is published and marked
+release. Review it (once installers are signed, take the note about the warnings out of `releaseBody` and the README's
+"Install") and click **Publish**: installed copies only see a release once it is published and marked
 latest.
 
 ### Update feed and key
@@ -395,9 +416,9 @@ repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file's contents) and `TA
 A release without them fails. Losing the private key means installed copies can't be updated any more (they
 would need a manual reinstall of a build with a new public key), so keep a backup of it.
 
-The feed must be reachable without signing in. While this repository is private, GitHub release downloads are
-not; either make it public, or publish releases from a public repository and set the repository variable
-`BLINK_UPDATE_URL` to that repository's `latest.json` URL (the release workflow builds it into the app).
+The feed must be reachable without signing in, which it is while this repository is public. To serve it from
+elsewhere, set the repository variable `BLINK_UPDATE_URL` to that `latest.json` URL (the release workflow builds
+it into the app).
 
 Only builds made by the release workflow update themselves (it sets `BLINK_SELF_UPDATE` when building). Test
 builds from CI and local builds show "This build doesn't update itself" and never contact the feed. On Windows

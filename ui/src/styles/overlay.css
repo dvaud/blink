@@ -246,7 +246,7 @@ body.nudge.no-webgl::after {
 .toast button.primary:hover,
 .toast button.primary:active {
   color: var(--lead-hi);
-  background: color-mix(in srgb, var(--lead) 16%, transparent);
+  background: var(--lead-wash);
 }
 
 .sr-only {

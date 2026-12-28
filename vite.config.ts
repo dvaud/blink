@@ -15,6 +15,10 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   build: {
+    // The oldest web views Blink runs in: macOS 12 came with Safari 15's WebKit, and WebView2 on Windows
+    // updates itself. Vite's own default is newer, and would write CSS that this WebKit ignores, such as
+    // `(width <= 680px)`.
+    target: ["safari15", "edge111"],
     outDir: fileURLToPath(new URL("./dist", import.meta.url)),
     emptyOutDir: true,
     rollupOptions: {

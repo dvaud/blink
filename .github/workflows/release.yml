@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag such as v0.2.0 (scripts/set-version.sh first) to build signed installers and update
 # packages for Windows and macOS and attach them, with latest.json for the updater, to a draft
-# GitHub release. Publishing the draft is what makes installed copies update. See README,
-# "Releases".
+# GitHub release. Publishing the draft is what makes installed copies update. See
+# docs/development.md, "Releases".
 
 on:
   push:
@@ -75,7 +75,10 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Blink ${{ github.ref_name }}
-          releaseBody: Download the installer for your system below. Installed copies of Blink update themselves once this release is published.
+          releaseBody: |
+            **macOS**: download the `.dmg`. **Windows**: download the `-setup.exe` (or the `.msi`). The other files are for Blink's own updates; installed copies update themselves.
+
+            Blink isn't code-signed yet, so your system warns you the first time: [how to open it](https://github.com/dvaud/blink#install).
           releaseDraft: true
           includeUpdaterJson: true
           args: ${{ matrix.args }} ${{ env.TAURI_BUILD_ARGS }}

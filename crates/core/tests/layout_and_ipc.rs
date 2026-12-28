@@ -562,6 +562,7 @@ fn front(rect: Rect) -> Option<FrontWindow> {
         rect,
         maximised: false,
         shell: false,
+        desktop: false,
     })
 }
 
@@ -596,6 +597,7 @@ fn windows_a_film_on_the_other_monitor_is_not_the_user_in_a_fullscreen_app() {
         rect: wide,
         maximised: true,
         shell: false,
+        desktop: false,
     });
     let seen = layout::fullscreen_on_top(&displays, &[wide, LEFT], &[], in_editor, true);
     assert!(!seen.in_front);
@@ -694,6 +696,37 @@ fn windows_blinks_own_light_is_no_fullscreen_app() {
     assert!(!layout::fullscreen_on_top(&displays, &[chat], &light, front(chat), false).in_front);
 }
 
+#[test]
+fn windows_blinks_break_over_the_desktop_is_no_fullscreen_app() {
+    // Everything minimised, or a click on the desktop, as a long break begins: its screen covers
+    // the monitor without taking the keyboard, and the shell may count it as a fullscreen app. The
+    // user is in no app at all, so the break must not give way to one.
+    let displays = [RIGHT, LEFT];
+    let whole = Rect {
+        x: LEFT.x.min(RIGHT.x),
+        y: 0.0,
+        width: LEFT.width + RIGHT.width,
+        height: LEFT.height.max(RIGHT.height),
+    };
+    let desktop = Some(FrontWindow {
+        id: 0,
+        rect: whole,
+        maximised: false,
+        shell: false,
+        desktop: true,
+    });
+    for own in [&[RIGHT, LEFT][..], &[LEFT][..]] {
+        let seen = layout::fullscreen_on_top(&displays, &[], own, desktop, true);
+        assert_eq!(seen, Fullscreen::default());
+    }
+    // A film on the left monitor while the user is on the desktop: open, but they are not in it.
+    let seen = layout::fullscreen_on_top(&displays, &[LEFT], &[], desktop, true);
+    assert!(seen.open && !seen.in_front);
+    assert_eq!(seen.displays, [LEFT]);
+    // With nothing of Blink's or an app's over a monitor, the shell's word stands.
+    assert!(layout::fullscreen_on_top(&displays, &[], &[], desktop, true).in_front);
+}
+
 /// The handles of the windows in the tests below.
 const GAME: isize = 1;
 const START: isize = 2;
@@ -723,6 +756,7 @@ fn reading(
         rect,
         maximised: false,
         shell: id == START,
+        desktop: false,
     });
     let seen = layout::fullscreen_on_top(displays, &rects, &[], front, shell_says);
     apps.follow(displays, &viewed, front, seen)
@@ -846,6 +880,7 @@ fn windows_a_fullscreen_app_stays_open_behind_other_windows_until_it_is_gone() {
             rect: LEFT,
             maximised: true,
             shell: false,
+            desktop: false,
         }),
         Fullscreen::default(),
     );

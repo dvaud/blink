@@ -95,11 +95,10 @@ pub fn fullscreen() -> Fullscreen {
         state = 0;
     }
     let shell_says = !own && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN);
-    // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone; the
-    // shell's desktop (`Progman` / `WorkerW`) is no app's window.
+    // SAFETY: plain calls on a window handle, which fail harmlessly if the window is gone.
     let front = unsafe {
         let front = GetForegroundWindow();
-        (!front.is_null() && !desktop_window(front))
+        (!front.is_null())
             .then(|| window_rect(front))
             .flatten()
             .map(|rect| FrontWindow {
@@ -107,6 +106,7 @@ pub fn fullscreen() -> Fullscreen {
                 rect,
                 maximised: is_maximised(front),
                 shell: shell_window(front),
+                desktop: desktop_window(front),
             })
     };
     let monitors = monitors();
@@ -115,6 +115,8 @@ pub fn fullscreen() -> Fullscreen {
     let seen = layout::fullscreen_on_top(&monitors, &apps, &own_windows, front, shell_says);
     log_shell_state(state, own);
     log_fullscreen(shell_says, &seen);
+    // The shell's desktop (`Progman` / `WorkerW`) is no app's window: nothing to follow.
+    let front = front.filter(|f| !f.desktop);
     let seen = APPS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

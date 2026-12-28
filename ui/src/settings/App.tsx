@@ -376,6 +376,15 @@ export function App() {
     </footer>
   );
 
+  /** The tour makes way for the settings page. */
+  const leaveTour = () => {
+    setWelcomed(true);
+    setTourOpen(false);
+    setTourShown(false);
+    // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
+    window.requestAnimationFrame(() => headline.current?.focus());
+  };
+
   const onboarding =
     showOnboarding && draft && overview ? (
       <Onboarding
@@ -387,14 +396,16 @@ export function App() {
         onShown={() => setTourShown(true)}
         onOpenSettings={(viaCurtain = false) => {
           if (viaCurtain) setRevealRun({ id: Date.now(), mode: "reveal" });
-          setWelcomed(true);
-          setTourOpen(false);
-          setTourShown(false);
-          // Keep keyboard and VoiceOver anchored on the settings page once onboarding closes.
-          window.requestAnimationFrame(() => headline.current?.focus());
+          leaveTour();
         }}
         onStartBlink={() => {
-          void getCurrentWindow().close();
+          // The tour has faded out by now: if the window can't close, Settings must take its place.
+          void getCurrentWindow()
+            .close()
+            .catch((err) => {
+              log.error(`closing the window after the tour: ${errorMessage(err)}`);
+              leaveTour();
+            });
         }}
       />
     ) : null;
